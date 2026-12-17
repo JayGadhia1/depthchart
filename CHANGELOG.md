@@ -2,6 +2,12 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## 0.2.2 - 2026-12-17
+
+### Fixed
+
+- A command whose output is cut short by a closed pipe, such as `| head`, now stops quietly instead of printing a crash. It ends with the exit code it would have had. A running `depthchart start` whose terminal is gone keeps serving and recording.
+
 ## 0.2.1 - 2026-12-17
 
 The first version on npm, as `depthchart-cli` (0.2.0 was never published). It adds ways to report a bug or ask for a feature from the first day.
