@@ -6,6 +6,10 @@ Depth Chart is a free, local tool for developers whose apps call language models
 
 It sits between your app and the provider, saves every call as a plain file in your project, groups the calls by the prompt they came from, and shows them in a browser tab. For each prompt it keeps a depth chart: the model your app uses today (the starter) and every model you tried in its place, closest answers first.
 
+![Depth Chart replaying one prompt's recorded calls on other models: the list of prompts, the models ranked against the one the app uses, the cost estimate shown before anything is sent, and the answers side by side with changed words marked. Recorded with the demo's fake models and made-up prices.](docs/media/demo.gif)
+
+<sub>The demo, on a fake provider with made-up prices. Nothing is billed.</sub>
+
 ## Install
 
 Depth Chart needs Node 22 or later.
