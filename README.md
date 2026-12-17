@@ -230,7 +230,7 @@ Depth Chart reads only plain files here. A symbolic link, or anything that is no
 
 ## Safety
 
-- **Local only.** Depth Chart listens on `127.0.0.1` and sends nothing except your app's calls to the provider you configured, and the replays you confirm. No account, no telemetry, no update check.
+- **Local only.** Depth Chart listens on `127.0.0.1` and sends nothing except your app's calls to the provider you configured, and the replays you confirm. No account, no telemetry, no update check. `depthchart feedback` and the app's Feedback link only open a GitHub page in your browser.
 - **Keys are never stored.** Your app's key passes through to the provider in the request header and is not written to disk or to a log. A replay key is read from the environment or held in memory for the session, and is sent only to the address configured for its provider, never to an address taken from a recording. Query-string values are stored as `REDACTED` (apart from `api-version` and `beta`), and so are the credential fields an app can put in a request body: key and token fields in any spelling, header bags, and tokens inside tool and MCP server definitions. In an MCP server's URL, the user info, the query, the fragment and long runs of letters and digits in the path are blanked; a URL that cannot be read keeps only its scheme.
 - **A key quoted back is blanked too.** Before a recording is written, served or kept, any credential the app sent this session, any replay key, and any value blanked from the body is replaced with `REDACTED` wherever it appears, in an error or an answer, streamed or not. The call's notes say when that happened. Recordings an older build wrote are cleaned the same way when they are shown or kept.
 - **Nothing is replayed without your confirmation** of an estimate for exactly those calls and models. A run is capped at 200 requests unless you raise the cap, to at most 5,000.
@@ -281,7 +281,17 @@ pnpm test:build    # builds, then checks the built UI and server
 pnpm site:check    # builds the landing page's image and checks what it serves; needs Docker
 ```
 
-What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the look is in [docs/brand.md](docs/brand.md). The landing page is in `site/`; [site/README.md](site/README.md) says how it is built and served.
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the look is in [docs/brand.md](docs/brand.md). The landing page is in `site/`; [site/README.md](site/README.md) says how it is built and served. [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for a change.
+
+## Feedback and support
+
+- **A bug, an idea, or a model to support:** open an issue with one of [the forms](https://github.com/JayGadhia1/depthchart/issues/new/choose), or run `depthchart feedback` (`--idea` for a feature, `--model` for a model or provider). It prints the address of the bug form, or the one you chose, and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version. Nothing else goes in it, and nothing is sent until you submit the form; `--no-open` prints the address only. The Feedback link at the right of the app's status bar opens the bug form with the version.
+- **A question:** ask in [Discussions](https://github.com/JayGadhia1/depthchart/discussions/categories/q-a).
+- **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
+
+Never paste an API key into an issue or a discussion, and paste only prompts or recordings you are free to share. Depth Chart never needs your key to debug.
+
+A paid add-on for teams is planned; say what you would want from it: https://github.com/JayGadhia1/depthchart/discussions/1
 
 ## Licence
 

@@ -1,6 +1,6 @@
 // What GitHub shows someone who wants to report a bug, ask for a feature or a model, ask a
-// question, or report a security problem: the issue forms, their chooser, SECURITY.md and
-// CONTRIBUTING.md. None of it goes to npm.
+// question, or report a security problem: the issue forms, their chooser, SECURITY.md,
+// CONTRIBUTING.md and the README's "Feedback and support". None but the README goes to npm.
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -10,6 +10,35 @@ const read = (path: string) => readFileSync(new URL(path, ROOT), 'utf8');
 const REPO = 'https://github.com/JayGadhia1/depthchart';
 const QUESTIONS = `${REPO}/discussions/categories/q-a`;
 const ADVISORY = `${REPO}/security/advisories/new`;
+const CHOOSE = `${REPO}/issues/new/choose`;
+/** The discussion that asks what a paid add-on for teams should do. */
+const TEAMS = `${REPO}/discussions/1`;
+
+describe('the README', () => {
+  const readme = read('README.md');
+  /** One `## ` section's text, without its heading. */
+  const section = (title: string) => readme.split(/^## /m).find((part) => part.startsWith(`${title}\n`))?.slice(title.length + 1) ?? '';
+
+  it('says where feedback, questions and security reports go', () => {
+    const text = section('Feedback and support');
+    expect(text).not.toBe('');
+    expect(text).toContain(`(${CHOOSE})`);
+    expect(text).toContain('`depthchart feedback`');
+    expect(text).toContain(`(${QUESTIONS})`);
+    expect(text).toContain('[SECURITY.md](SECURITY.md)');
+    expect(text).toMatch(/privately/);
+    expect(text).toMatch(/Never paste an API key/);
+  });
+
+  it('asks what a paid add-on for teams should do, with the discussion for it', () => {
+    expect(readme).toContain(`A paid add-on for teams is planned; say what you would want from it: ${TEAMS}`);
+    expect(readme).not.toContain('<DISCUSSION_URL>');
+  });
+
+  it('lists the feedback command with the others', () => {
+    expect(section('Command line')).toContain('`depthchart feedback [--bug \\| --idea \\| --model]`');
+  });
+});
 
 /** The ids of a form's fields, in order. */
 const fieldIds = (form: string) => [...form.matchAll(/^ {4}id: ([a-z-]+)$/gm)].map((m) => m[1]);
