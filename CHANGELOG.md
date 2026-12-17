@@ -2,6 +2,21 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## 0.2.1 - 2026-12-17
+
+The first version on npm, as `depthchart-cli` (0.2.0 was never published). It adds ways to report a bug or ask for a feature from the first day.
+
+### Added
+
+- **`depthchart feedback`** prints the address of a new GitHub issue and opens it in your browser: the bug form by default, `--idea` for a feature, `--model` for a model or provider. The form is filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version, and nothing else: no folder, prompt, recording or key. The command sends nothing itself; nothing leaves your machine until you submit the form. `--no-open` prints the address only.
+- **A Feedback link** at the right of the app's status bar, after the version, opens the bug form with the version filled in, in a new tab that is given no referrer and no way back to the app. The app makes no new request and its content security policy is unchanged.
+- **Issue forms** for a bug, a feature, and a model or provider to support, each saying never to paste an API key, and to paste only prompts or recordings you are free to share. Questions go to Discussions and security problems to a private report.
+- **SECURITY.md** says how to report a security problem privately and what is in scope: keys, the local server and its browser boundary, recordings and kept cases, where requests go, and the estimate's guard on what a replay sends. **CONTRIBUTING.md** says how to set up, test and open a pull request.
+
+### Changed
+
+- On Windows, Depth Chart opens the browser with `rundll32 url.dll,FileProtocolHandler` instead of `cmd /c start`, which ended an address at its first `&`.
+
 ## 0.2.0 - 2026-12-17
 
 Replay and compare: the second half of what Depth Chart is for.

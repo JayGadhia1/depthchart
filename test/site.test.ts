@@ -223,6 +223,12 @@ describe('site/index.html', () => {
     expect(css).toMatch(/\.price p a \{[^}]*text-decoration: underline;/);
   });
 
+  it('names the version being released in the footer, as package.json has it', () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(html).toContain(`<span>Depth Chart ${version}</span>`);
+    expect(read('README.md')).toContain(`("Depth Chart ${version}")`);
+  });
+
   it('puts Feedback in the footer, beside GitHub', () => {
     const footer = withoutComments(html).split('<footer>')[1] ?? '';
     expect(footer).toContain(`<a href="${REPO}">GitHub</a>\n  <a href="${FEEDBACK}">Feedback</a>`);

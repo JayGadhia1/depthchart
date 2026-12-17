@@ -25,7 +25,7 @@ The open items of the draft page, as the owner decided them on 17 December 2026.
 | Feedback | "Feedback" in the footer, after "GitHub". | `https://github.com/JayGadhia1/depthchart/issues/new/choose`: the issue forms (a bug, a feature, a model or provider), with questions sent to Discussions and security reports to a private advisory. |
 | Licence | The right of the footer. | "MIT licence", linked to `https://github.com/JayGadhia1/depthchart/blob/main/LICENSE` |
 
-Still by hand: the version in the footer ("Depth Chart 0.2.0") is written in the page, so it needs changing with each release.
+Still by hand: the version in the footer ("Depth Chart 0.2.1") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`.
 
 Not yet: Open Graph and Twitter card tags. Their image needs an absolute URL on the page's final domain, so they are added once the page has one.
 
