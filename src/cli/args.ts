@@ -3,9 +3,10 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_CAP, MAX_CAP, MAX_MODEL_LENGTH, MAX_TARGETS } from '../replay/engine.js';
 import { makeTarget, type Target, type TargetProvider } from '../replay/types.js';
+import type { FeedbackKind } from '../shared/feedback.js';
 import { CliUsageError, shown } from './io.js';
 
-export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay'] as const;
+export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay', 'feedback'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 export const isCommand = (word: string): word is Command => (COMMANDS as readonly string[]).includes(word);
@@ -288,4 +289,29 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
     ...upstreamsOf(values),
     help,
   };
+}
+
+// ---- feedback --------------------------------------------------------------------------
+
+export interface FeedbackOptions {
+  kind: FeedbackKind;
+  open: boolean;
+  help: boolean;
+}
+
+const FEEDBACK_KINDS: readonly FeedbackKind[] = ['bug', 'idea', 'model'];
+
+/** `depthchart feedback [--bug | --idea | --model] [--no-open]`: a bug report unless told otherwise. */
+export function parseFeedbackArgs(argv: string[]): FeedbackOptions {
+  const { values } = read(() =>
+    parseArgs({
+      args: argv,
+      strict: true,
+      allowPositionals: false,
+      options: { bug: { type: 'boolean' }, idea: { type: 'boolean' }, model: { type: 'boolean' }, 'no-open': { type: 'boolean' }, ...HELP },
+    }),
+  );
+  const kinds = FEEDBACK_KINDS.filter((kind) => values[kind] === true);
+  if (kinds.length > 1) throw new CliUsageError('Choose one of --bug, --idea and --model');
+  return { kind: kinds[0] ?? 'bug', open: values['no-open'] !== true, help: values.help === true };
 }

@@ -281,9 +281,13 @@ describe('the demo models', () => {
     const best = async (model: string) => Math.min(await timed(model), await timed(model), await timed(model));
     const small = await best('fake-small');
     for (const model of ['fake-slow', 'fake-terse-slow']) {
-      const extra = (await best(model)) - small;
-      expect(extra, model).toBeGreaterThanOrEqual(280);
-      expect(extra, model).toBeLessThan(1000);
+      const slow = await best(model);
+      // Never under its 300 ms: a busy machine can only add to a time, so this bound is exact.
+      // It is all extra, since fake-small answers at once here (test/demo.test.ts checks that).
+      // Taking fake-small's time from it instead would fail whenever fake-small alone was slowed.
+      expect(slow, model).toBeGreaterThanOrEqual(295);
+      // and not far over: a loose ceiling on the difference, both measured on the same machine
+      expect(slow - small, model).toBeLessThan(1_500);
     }
   });
 

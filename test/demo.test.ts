@@ -426,7 +426,7 @@ it('gives each demo model a fixed time to answer, and other models none', () => 
   expect(demoLatencyMs('gpt-x')).toBe(0);
 });
 
-/** How long a request takes, the faster of two, so a busy machine's pause counts against neither. */
+/** How long a request takes, the fastest of three, so a busy machine's pauses count against none. */
 async function answerTime(fake: FakeProvider, model: string, stream = false): Promise<number> {
   const once = async () => {
     const started = performance.now();
@@ -436,27 +436,37 @@ async function answerTime(fake: FakeProvider, model: string, stream = false): Pr
     await res.text();
     return performance.now() - started;
   };
-  return Math.min(await once(), await once());
+  return Math.min(await once(), await once(), await once());
 }
 
+// A busy machine (the whole suite at once, or a slow CI runner) can only add time to an
+// answer, never take it away. So each time is held to its fixed time from below, exactly;
+// from above only loosely, as "not stuck"; and the models to one another by their order,
+// which a delay common to all of them does not change.
 it('answers in those times when the demo starts the fake, streamed or not', async () => {
   expect(DEMO_FAKE_OPTIONS).toMatchObject({ demoLatency: true });
   const fake = await startFakeProvider(DEMO_FAKE_OPTIONS);
   cleanup.push(() => fake.close());
+  const took: Record<string, number> = {};
   for (const [model, ms] of [['fake-terse', 250], ['fake-small', 400], ['fake-wordy', 900]] as const) {
-    const took = await answerTime(fake, model);
-    expect(took, model).toBeGreaterThanOrEqual(ms - 10);
-    expect(took, model).toBeLessThan(ms + 250);
+    took[model] = await answerTime(fake, model);
+    expect(took[model], model).toBeGreaterThanOrEqual(ms - 10);
+    expect(took[model], model).toBeLessThan(ms + 2_000);
   }
-  // a stream takes the same in all, its pauses between chunks included
+  // quickest to slowest, as the demo shows them
+  expect(took['fake-terse']).toBeLessThan(took['fake-small']);
+  expect(took['fake-small']).toBeLessThan(took['fake-wordy']);
+  // a stream takes the same in all, its pauses between chunks included rather than added on
+  // top: never under fake-small's time, and still well under fake-wordy's
   const streamed = await answerTime(fake, 'fake-small', true);
   expect(streamed).toBeGreaterThanOrEqual(390);
-  expect(streamed).toBeLessThan(800);
+  expect(streamed).toBeLessThan(took['fake-wordy']);
   // pnpm demo:fake starts the fake with these options
   expect(await readFile('scripts/demo-fake.ts', 'utf8')).toMatch(/startFakeProvider\(\{ \.\.\.DEMO_FAKE_OPTIONS, port \}\)/);
-}, 15_000);
+}, 30_000);
 
 it('answers at once when the tests start the fake', async () => {
   const fake = await fakeProvider();
-  expect(await answerTime(fake, 'fake-wordy')).toBeLessThan(150);
+  // fake-wordy's 900 ms are the demo's alone: here it answers in a fraction of them, even on a busy machine
+  expect(await answerTime(fake, 'fake-wordy')).toBeLessThan(demoLatencyMs('fake-wordy') / 2);
 });

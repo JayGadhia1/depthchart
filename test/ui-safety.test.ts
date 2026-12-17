@@ -36,12 +36,14 @@ it('never injects HTML', async () => {
 /**
  * What is wrong with the links in one component's source. Every href in the UI is an
  * in-app hash route built by the UI itself: a '#/...' literal, a call to one of the href
- * helpers, or a name that the same file types as `HashHref`.
+ * helpers, or a name that the same file types as `HashHref`. The one exception is the
+ * Feedback link, built by `feedbackHref` from the repository's address and the version
+ * (see the test after the next).
  */
 function linkProblems(src: string): string[] {
   const problems: string[] = [];
   for (const [, value] of src.matchAll(/href=\{([^}]*)\}/g)) {
-    if (/^(`#\/|'#\/|"#\/|groupHref\(|groupCallHref\(|callHref\(|runHref\()/.test(value)) continue;
+    if (/^(`#\/|'#\/|"#\/|groupHref\(|groupCallHref\(|callHref\(|runHref\(|feedbackHref\()/.test(value)) continue;
     // `href={closeHref}` or `href={item.href}`: that name (the last part) must be declared
     // `HashHref` here, as a variable, a parameter or a field
     const name = /^[\w.]+$/.test(value) ? value.split('.').pop()! : null;
@@ -62,6 +64,32 @@ it('never links recorded text as a URL', async () => {
   expect(links).toBeGreaterThan(10);
   // the type is what makes a name safe: an address that is not '#/...' does not compile
   expect(await readFile('ui/src/format.ts', 'utf8')).toContain('export type HashHref = `#/${string}`;');
+});
+
+// The one link out of the app. It opens GitHub's bug form in a new tab, which must learn
+// nothing of the app: no window.opener to reach back with, and no Referer naming its address.
+it('links out of the app only to the bug form, in a new tab with no opener and no referrer', async () => {
+  const links: string[] = [];
+  for (const file of (await listFiles('ui/src')).filter((f) => f.endsWith('.tsx'))) {
+    const src = await readFile(file, 'utf8');
+    let here = 0;
+    for (const [element] of src.matchAll(/<a\b[^>]*?href=\{feedbackHref\([^)]*\)\}[^>]*>/g)) {
+      here += 1;
+      links.push(file);
+      for (const attribute of ['target="_blank"', 'rel="noopener noreferrer"', 'referrerPolicy="no-referrer"']) {
+        expect(element, `${file}: a Feedback link without ${attribute}`).toContain(attribute);
+      }
+      // filled in with the version the app was given, and nothing else it knows
+      expect(element, file).toContain('href={feedbackHref(state.version)}');
+    }
+    // every use of the helper is such a link
+    expect([...src.matchAll(/feedbackHref\(/g)].length, file).toBe(here);
+  }
+  expect(links).toEqual([join('ui', 'src', 'components', 'StatusBar.tsx')]);
+  // the helper builds the bug form's address from the version alone
+  expect(await readFile('ui/src/format.ts', 'utf8')).toContain(
+    "export const feedbackHref = (version: string): FeedbackUrl => feedbackUrl('bug', { version });",
+  );
 });
 
 it('accepts a link by name only when that very name is typed as an in-app address', () => {

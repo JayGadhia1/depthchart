@@ -50,6 +50,8 @@
 /* ---------- status bar ---------- */
 .status { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--side); font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
 .status span { display: inline-flex; align-items: center; gap: 6px; } .status .sp { flex: 1; } .status b { font-weight: 500; color: var(--text-2); }
+/* Feedback, the one link out: a quiet word, a shade stronger than the facts beside it */
+.status a { color: var(--text-2); } .status a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 /* the recording state is the Pause/Resume control */
 .rec-toggle { display: inline-flex; align-items: center; gap: 6px; height: 20px; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; font-size: inherit; cursor: pointer; }
 .rec-toggle:hover { background: var(--hover); } .rec-toggle:hover b { color: var(--text); }

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +5,7 @@ import { AlreadyRunningError } from '../server/instance.js';
 import { PortInUseError, startServer, type RunningServer } from '../server/server.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { parseCliArgs, requireFolder, upstreamWarnings } from './args.js';
+import { openBrowser } from './browser.js';
 import { serverAfterClose } from './folder.js';
 import { fullHelp, helpFor } from './help.js';
 import { shown, type CliIo, type Signal, type Signals } from './io.js';
@@ -34,25 +34,6 @@ export function uiDir(): { path: string; built: boolean } {
 }
 
 export const alreadyRunning = (url: string) => new AlreadyRunningError(url).message;
-
-export function openBrowser(url: string): void {
-  const [command, args] =
-    process.platform === 'darwin'
-      ? ['open', [url]]
-      : process.platform === 'win32'
-        ? ['cmd', ['/c', 'start', '', url]]
-        : ['xdg-open', [url]];
-  try {
-    // an argument array, never a shell string
-    const child = spawn(command as string, args as string[], { stdio: 'ignore', detached: true });
-    child.on('error', () => {
-      // no browser opener on this machine: the URL is in the banner
-    });
-    child.unref();
-  } catch {
-    // same
-  }
-}
 
 const SAVING = 'Saving recordings before stopping… (press Ctrl+C again to stop now)';
 /** A close quicker than this says nothing. */
@@ -128,7 +109,7 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
   for (const warning of upstreamWarnings(opts)) io.err(warning);
   const upgrade = await upgradeNotice(opts.dir);
   if (upgrade) io.err(shown(upgrade));
-  if (opts.open) openBrowser(server.url);
+  if (opts.open) (io.open ?? openBrowser)(server.url);
 
   const signals = io.signals ?? process;
   await interrupted(signals);
