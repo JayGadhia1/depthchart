@@ -22,7 +22,7 @@ body:
     id: os
     attributes:
       label: Operating system
-      description: Its name and release, for example macOS 15.5, Ubuntu 24.04 or Windows 11.
+      description: Its name and release as Node reports them, which `depthchart feedback` fills in, for example Darwin 25.6.0, Linux 6.8.0 or Windows_NT 10.0.22631.
   - type: input
     id: node
     attributes:

@@ -101,6 +101,13 @@ describe('the issue forms', () => {
     expect(firstNote(form)).toContain('SECURITY.md');
   });
 
+  it('the bug form gives OS examples in the form `depthchart feedback` fills in: the name and release Node reports', () => {
+    const form = read('.github/ISSUE_TEMPLATE/bug.yml');
+    const os = /^ {4}id: os\n {4}attributes:\n(?: {6}.*\n)*? {6}description: (.+)$/m.exec(form)?.[1] ?? '';
+    for (const example of ['Darwin 25.6.0', 'Linux 6.8.0', 'Windows_NT 10.0.22631']) expect(os).toContain(example);
+    expect(os).not.toMatch(/macOS|Ubuntu|Windows 11/);
+  });
+
   it('the model form is the one that asks for a model or provider', () => {
     expect(read('.github/ISSUE_TEMPLATE/model.yml')).toMatch(/^name: Support a model or provider$/m);
   });
