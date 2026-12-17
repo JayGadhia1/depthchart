@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">
+  <title>Depth Chart</title>
+  <!-- First, second and third string: three bars that get shorter and fainter, in the colour of the text
+       around them. The sidebar draws these bars (components/Logo.tsx) and the favicon puts them on a
+       dark square; test/ui-safety.test.ts keeps the three the same. -->
+  <rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/>
+  <rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/>
+  <rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/>
+</svg>

@@ -1,0 +1,177 @@
+import type { ReactNode } from 'react';
+import type { AppState, StatusInfo, TargetProvider } from '../../../src/shared/types';
+import { cx } from '../components/cx';
+import { Notice } from '../components/Notice';
+import { Prop, Props } from '../components/Props';
+import { Table } from '../components/Table';
+import { TopBar } from '../components/TopBar';
+import { destinationHost, formatBytes, formatCount, formatTime, providerLabel, timeAgo } from '../format';
+import { formatUptime, keySource } from '../status';
+import { useStatus } from '../useStatus';
+
+const KEY_PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
+
+/**
+ * What Depth Chart has seen since it started: the server, where calls go and how they
+ * went, where each key comes from (never the key), what is stored, and recent notices.
+ * It tests nothing and sends nothing. `changes` refetches it; it also refreshes on its own.
+ */
+export function Status({ state, changes, now }: { state: AppState | null; changes: string; now: Date }) {
+  const { status, error } = useStatus(changes);
+  return (
+    <>
+      <TopBar title="Status" />
+      {error && <Notice level="error">{error}</Notice>}
+      <div className="body">
+        <div className="pane">
+          {status ? <StatusSections status={status} state={state} now={now} /> : !error && <p className="status-line">Loading…</p>}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** One part of the page: a quiet heading, then its rows or facts. */
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section className="status-section" aria-labelledby={`status-${id}`}>
+      <h2 className="status-head" id={`status-${id}`}>
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** A time as "2 min ago", with the full date in its title; a dash when there is none. */
+function Ago({ at, now, className }: { at: string | null; now: Date; className?: string }) {
+  if (at === null) return <span className="t3">–</span>;
+  return (
+    <span className={className} title={formatTime(at)}>
+      {timeAgo(at, now)}
+    </span>
+  );
+}
+
+/** The page's sections, for what the server reported. */
+export function StatusSections({ status, state, now }: { status: StatusInfo; state: AppState | null; now: Date }) {
+  const { storage } = status;
+  return (
+    <>
+      <Section id="server" title="Server">
+        <Props>
+          <Prop label="Version" className="num">
+            {status.version}
+          </Prop>
+          <Prop label="Running for">
+            <span title={`since ${formatTime(status.startedAt)}`}>{formatUptime(status.uptimeSeconds)}</span>
+          </Prop>
+          <Prop label="Folder" className="mono">
+            <span title={status.dir}>{status.dir}</span>
+          </Prop>
+          <Prop label="Address" className="mono">
+            {status.url}
+          </Prop>
+          <Prop label="Node">
+            {status.node} on {status.platform}
+          </Prop>
+        </Props>
+      </Section>
+
+      <Section id="upstreams" title="Where calls go">
+        <Table label="Where calls go">
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>Address</th>
+              <th className="r">Calls</th>
+              <th className="r">Errors</th>
+              <th className="r">Last call</th>
+              <th>Last error</th>
+            </tr>
+          </thead>
+          <tbody>
+            {status.upstreams.map((upstream) => (
+              <tr key={upstream.provider}>
+                <td>{providerLabel(upstream.provider)}</td>
+                <td className="mono">{upstream.url}</td>
+                <td className="r num">{formatCount(upstream.calls)}</td>
+                <td className={cx('r', 'num', upstream.errors > 0 && 'bad')}>{formatCount(upstream.errors)}</td>
+                <td className="r t3">
+                  <Ago at={upstream.lastCallAt} now={now} />
+                </td>
+                <td className="wide" title={upstream.lastError ?? undefined}>
+                  {upstream.lastError === null ? (
+                    <span className="t3">–</span>
+                  ) : (
+                    <>
+                      {upstream.lastError}{' '}
+                      {upstream.lastErrorAt !== null && <Ago at={upstream.lastErrorAt} now={now} className="t3" />}
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </Section>
+
+      <Section id="keys" title="Keys">
+        <Table label="Keys">
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>Key</th>
+              <th className="wide">Replays sent to</th>
+            </tr>
+          </thead>
+          <tbody>
+            {KEY_PROVIDERS.map((provider) => (
+              <tr key={provider}>
+                <td>{providerLabel(provider)}</td>
+                <td className={status.keys[provider] === null ? 't3' : undefined}>{keySource(provider, status.keys[provider])}</td>
+                <td className="wide mono">{state ? destinationHost(provider, state.upstreams) : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </Section>
+
+      <Section id="storage" title="Storage">
+        <Props>
+          <Prop label="Recordings" className="num">
+            {formatCount(storage.recordings)}
+          </Prop>
+          <Prop label="Kept cases" className="num">
+            {formatCount(storage.kept)}
+          </Prop>
+          <Prop label="Prompts" className="num">
+            {formatCount(storage.groups)}
+          </Prop>
+          <Prop label="Runs" className="num">
+            {formatCount(storage.runs)}
+          </Prop>
+          <Prop label="Size on disk" className="num">
+            {formatBytes(storage.bytes)}
+          </Prop>
+        </Props>
+      </Section>
+
+      <Section id="notices" title="Recent notices">
+        {status.notices.length === 0 ? (
+          <p className="status-line">None</p>
+        ) : (
+          <ul className="notices">
+            {status.notices.map((notice, index) => (
+              <li key={`${notice.at}-${index}`}>
+                <Notice level={notice.level} announce={false}>
+                  {notice.message} <span className="t3" title={formatTime(notice.at)}>{timeAgo(notice.at, now)}</span>
+                </Notice>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </>
+  );
+}

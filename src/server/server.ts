@@ -1,0 +1,509 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { extname, join, relative, resolve, sep } from 'node:path';
+import { createGrouper } from '../group/grouper.js';
+import { forward } from '../proxy/forward.js';
+import { matchRoute, splitRequestUrl, UpstreamEscapeError, type Route } from '../proxy/upstream.js';
+import { createRecorder } from '../record/recorder.js';
+import { bareUpstream, createSecrets, safeUpstream } from '../record/redact.js';
+import { createEngine } from '../replay/engine.js';
+import { createKeys } from '../replay/keys.js';
+import { createRunStore, failInterruptedRuns } from '../replay/runs.js';
+import type { AppState, ServerEvent } from '../shared/types.js';
+import { upgradeNotice } from '../store/legacy.js';
+import { createStore, pricesFileNotice } from '../store/store.js';
+import { VERSION } from '../version.js';
+import { handleApi, sendJson, type ApiContext } from './api.js';
+import { createBoard } from './board.js';
+import { createEventHub } from './events.js';
+import { watchForeignRuns } from './foreignRuns.js';
+import {
+  AlreadyRunningError,
+  folderHash,
+  FolderLockedError,
+  lockFolder,
+  prepareFolder,
+  refuseIfRunning,
+  removeInstance,
+  STALE_LOCK_NOTICE,
+  writeInstance,
+  type FolderLock,
+  type InstanceFile,
+} from './instance.js';
+import {
+  CORP,
+  isAllowedHost,
+  isAllowedOrigin,
+  isCrossSiteFetch,
+  isFromBrowser,
+  SECURITY_HEADERS,
+  tokenMatches,
+} from './security.js';
+import { createStatus } from './status.js';
+
+export class PortInUseError extends Error {
+  constructor(readonly port: number) {
+    super(`port ${port} is in use`);
+  }
+}
+
+export interface ServerOptions {
+  /** The project folder: recordings go under <dir>/.depthchart. */
+  dir: string;
+  /** 0 picks a free port. */
+  port: number;
+  openaiUpstream: string;
+  anthropicUpstream: string;
+  /**
+   * Where replays on Google go, ending in /v1beta; Google's own address when left out.
+   * Not a command-line flag: only the no-cost demo and tests set it, to the fake provider.
+   */
+  googleUpstream?: string;
+  /** Folder holding the built UI. */
+  uiDir: string;
+  /** Where replay keys are read from, once, at start. process.env unless replaced (tests). */
+  env?: NodeJS.ProcessEnv;
+  /** Started by `run` for as long as its command runs. Said in server.json, so another `run` does not lean on it. */
+  temporary?: boolean;
+}
+
+export interface RunningServer {
+  port: number;
+  /** Session token the UI sends with every API request. Never logged. */
+  token: string;
+  url: string;
+  close(): Promise<void>;
+}
+
+/** Responses larger than this are still delivered to the app, just not recorded. */
+const MAX_CAPTURE_BYTES = 20 * 1024 * 1024;
+const TOKEN_PLACEHOLDER = '__DEPTHCHART_TOKEN__';
+/** Where Google replays go when no other address is given: the provider package's own default. */
+export const GOOGLE_UPSTREAM = 'https://generativelanguage.googleapis.com/v1beta';
+/** On close, how long to wait for recordings that are still being written. */
+const CLOSE_GRACE_MS = 10_000;
+/** Notices kept while no UI is connected. Older ones win: they say what went wrong first. */
+const MAX_PENDING_NOTICES = 50;
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function parseUpstream(value: string, label: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    // not repeated: an address can carry a key
+    throw new Error(`the ${label} upstream is not a URL`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`the ${label} upstream must be an http or https URL`);
+  }
+  // Stripped here, once: the proxy, the replay engine and the status all hold the bare form.
+  return bareUpstream(url);
+}
+
+interface Upstreams {
+  openai: URL;
+  anthropic: URL;
+  google: URL | null;
+}
+
+/** The server's socket, open before the folder is loaded. Its handler is swapped in once loading is done. */
+interface Listener {
+  server: http.Server;
+  port: number;
+  use(handler: http.RequestListener): void;
+  close(): Promise<void>;
+}
+
+/**
+ * While the server is starting or shutting down: /healthz answers as this folder's server, so that
+ * no other start takes the folder, and everything else gets 503 with `error`.
+ */
+function healthOnly(health: Record<string, unknown>, port: () => number, error: string): http.RequestListener {
+  return (req, res) => {
+    res.setHeader(CORP.name, CORP.value);
+    if (!isAllowedHost(req.headers.host, port())) return sendJson(res, 403, { error: 'forbidden host' });
+    if (splitRequestUrl(req.url ?? '/').pathname === '/healthz' && req.method === 'GET') return sendJson(res, 200, health);
+    sendJson(res, 503, { error });
+  };
+}
+
+/**
+ * Listens on 127.0.0.1. Until a handler is put in place, it answers only /healthz (so that another
+ * start can see a server still loading the folder is a real one) and 503 to everything else.
+ */
+async function listen(requested: number, health: Record<string, unknown>): Promise<Listener> {
+  let port = requested;
+  let handler = healthOnly(health, () => port, 'Depth Chart is still starting');
+  const server = http.createServer((req, res) => handler(req, res));
+  // Model streams can run for minutes.
+  server.requestTimeout = 0;
+  await new Promise<void>((resolveListen, reject) => {
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      reject(err.code === 'EADDRINUSE' ? new PortInUseError(requested) : err);
+    });
+    server.listen(requested, '127.0.0.1', resolveListen);
+  });
+  port = (server.address() as AddressInfo).port;
+  return {
+    server,
+    port,
+    use(next) {
+      handler = next;
+    },
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const upstreams: Upstreams = {
+    openai: parseUpstream(opts.openaiUpstream, 'OpenAI'),
+    anthropic: parseUpstream(opts.anthropicUpstream, 'Anthropic'),
+    google: opts.googleUpstream === undefined ? null : parseUpstream(opts.googleUpstream, 'Google'),
+  };
+  // Before anything in the folder is touched: a live server may be writing to it.
+  await refuseIfRunning(opts.dir);
+  await prepareFolder(opts.dir);
+  /** What /healthz says this server serves, so a command can tell it from another project's. */
+  const health = { ok: true, name: 'depthchart', version: VERSION, folder: (await folderHash(opts.dir)) ?? '' };
+  // Listening comes before the lock, which records this port: from now on /healthz answers here,
+  // so another start can tell this server's lock, while it loads the folder, from a stale one.
+  const listener = await listen(opts.port, health);
+  // One server per folder, held from before anything is read until close. The check above only
+  // names a server already up; the lock is what stops two that start at once.
+  let lock: FolderLock;
+  try {
+    lock = await lockFolder(opts.dir, listener.port, opts.temporary === true);
+  } catch (err) {
+    await listener.close();
+    if (err instanceof FolderLockedError) throw new AlreadyRunningError(`http://127.0.0.1:${err.port}`, err.temporary);
+    throw err;
+  }
+  try {
+    return await serveFolder(opts, upstreams, listener, lock, health);
+  } catch (err) {
+    await listener.close();
+    await lock.release().catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Everything once the folder is locked: load it, serve it, and say where in server.json. */
+async function serveFolder(
+  opts: ServerOptions,
+  upstreams: Upstreams,
+  listener: Listener,
+  lock: FolderLock,
+  health: Record<string, unknown>,
+): Promise<RunningServer> {
+  const { openai: openaiUpstream, anthropic: anthropicUpstream, google: googleUpstream } = upstreams;
+  const routes: Route[] = [
+    { provider: 'openai', prefix: '/openai/v1', upstream: openaiUpstream },
+    { provider: 'anthropic', prefix: '/anthropic', upstream: anthropicUpstream },
+  ];
+  const uiDir = resolve(opts.uiDir);
+  const indexFile = join(uiDir, 'index.html');
+  const startedAt = new Date();
+
+  const keys = createKeys(opts.env ?? process.env);
+  // what no recording may hold when it is written, served or kept: the replay keys, and the credentials apps send
+  const secrets = createSecrets(() => keys.values());
+  const store = createStore(opts.dir, { secrets: () => secrets.values() });
+  await store.init();
+  const repaired = await store.repairGroupsFile();
+  const upgrade = await upgradeNotice(opts.dir);
+  const skipped: Array<{ file: string; reason: string }> = [];
+  // The grouper's advice waits with the other start-up notices until the hub exists.
+  const groupingNotices: string[] = [];
+  let groupingNotice: (message: string) => void = (message) => groupingNotices.push(message);
+  const grouper = createGrouper(store, { notice: (message) => groupingNotice(message) });
+  // a few recordings in memory at once, bounded by count and bytes, however many there are
+  await grouper.load(store.stream(skipped));
+  const runs = createRunStore(opts.dir);
+  // none of this server's runs can be running yet; another process's may be
+  await failInterruptedRuns(runs);
+  const events = createEventHub();
+  const recorder = createRecorder({ store, grouper, events, secrets });
+  const engine = createEngine({
+    dir: opts.dir,
+    readCall: (id) => store.readCall(id),
+    grouper,
+    keys,
+    upstreams: { openai: openaiUpstream, anthropic: anthropicUpstream },
+    ...(googleUpstream && { googleBaseUrl: googleUpstream.href }),
+    events,
+  });
+  const token = randomBytes(32).toString('base64url');
+
+  let pending: ServerEvent[] = skipped.slice(0, MAX_PENDING_NOTICES).map(({ file, reason }) => ({
+    type: 'notice',
+    level: 'error',
+    message: `Skipped a damaged file: ${relative(opts.dir, file)} (${reason})`,
+  }));
+  if (repaired) pending.unshift({ type: 'notice', level: 'error', message: repaired });
+  // first: without it, a folder recorded with 0.1.0 looks empty
+  if (upgrade) pending.unshift({ type: 'notice', level: 'info', message: upgrade });
+  if (lock.replaced) pending.push({ type: 'notice', level: 'info', message: STALE_LOCK_NOTICE });
+  // said once: without it every cost reads "unknown" with no reason given
+  const prices = await pricesFileNotice(opts.dir);
+  if (prices) pending.push({ type: 'notice', level: 'error', message: prices });
+  for (const message of groupingNotices) if (pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message });
+  // Notices raised while nobody is listening wait for the first subscriber.
+  let listeners = 0;
+  events.subscribe((event) => {
+    if (listeners === 0 && event.type === 'notice' && pending.length < MAX_PENDING_NOTICES) pending.push(event);
+  });
+  groupingNotice = (message) => events.emit({ type: 'notice', level: 'info', message });
+
+  const { port, server } = listener;
+  const url = `http://127.0.0.1:${port}`;
+  /** Recordings, kept cases and replay runs: everything Depth Chart wrote that can grow. */
+  const sizeOnDisk = async () => (await store.sizeBytes()) + (await runs.sizeBytes());
+  const totals = () => {
+    const groups = grouper.groups();
+    return {
+      calls: groups.reduce((total, group) => total + group.calls, 0),
+      kept: groups.reduce((total, group) => total + group.kept, 0),
+      groups: groups.length,
+    };
+  };
+  const state = async (): Promise<AppState> => ({
+    recording: !recorder.isPaused(),
+    dir: opts.dir,
+    port,
+    baseUrls: { openai: `${url}/openai/v1`, anthropic: `${url}/anthropic` },
+    upstreams: {
+      openai: safeUpstream(openaiUpstream),
+      anthropic: safeUpstream(anthropicUpstream),
+      google: googleUpstream ? safeUpstream(googleUpstream) : GOOGLE_UPSTREAM,
+    },
+    calls: totals().calls,
+    bytes: await sizeOnDisk(),
+    version: VERSION,
+  });
+
+  const status = createStatus({
+    routes,
+    version: VERSION,
+    startedAt,
+    dir: opts.dir,
+    address: () => ({ port, url }),
+    recording: () => !recorder.isPaused(),
+    keys: () => keys.status(),
+    storage: async () => {
+      const { calls, kept, groups } = totals();
+      return { recordings: calls, kept, groups, runs: (await runs.listRuns()).length, bytes: await sizeOnDisk() };
+    },
+  });
+  for (const event of pending) if (event.type === 'notice') status.noticed(event);
+  events.subscribe((event) => {
+    if (event.type === 'notice') status.noticed(event);
+  });
+
+  const streams = new Set<ServerResponse>();
+  /** Recordings being written right now. close() waits for them, so stopping Depth Chart loses nothing. */
+  const recording = new Set<Promise<unknown>>();
+  const record = (exchange: Parameters<typeof recorder.handle>[0]) => {
+    const pending = recorder.handle(exchange);
+    recording.add(pending);
+    void pending.finally(() => recording.delete(pending));
+    // counted whether or not recording is paused: the status reports what was forwarded
+    status.forwarded(exchange);
+  };
+  const ctx: ApiContext = {
+    dir: opts.dir,
+    store,
+    grouper,
+    recorder,
+    events,
+    engine,
+    keys,
+    runs,
+    status,
+    board: createBoard({ dir: opts.dir, grouper, runs }),
+    state,
+    streams,
+    takePendingNotices() {
+      const out = pending;
+      pending = [];
+      return out;
+    },
+  };
+  const trackListeners = (res: ServerResponse) => {
+    listeners += 1;
+    res.on('close', () => {
+      listeners -= 1;
+    });
+  };
+
+  async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD', ...SECURITY_HEADERS });
+      return void res.end();
+    }
+    let wanted = '/';
+    try {
+      wanted = decodeURIComponent(pathname);
+    } catch {
+      // not a valid path: fall through to the page
+    }
+    let file = wanted.includes('\0') ? indexFile : resolve(uiDir, `.${wanted.startsWith('/') ? '' : '/'}${wanted}`);
+    // anything outside the UI folder, a folder, or a missing file gets the page
+    if (file !== uiDir && !file.startsWith(uiDir + sep)) file = indexFile;
+    const isFile = await fs.stat(file).then(
+      (stat) => stat.isFile(),
+      () => false,
+    );
+    if (!isFile) file = indexFile;
+
+    let body: Buffer;
+    try {
+      body = await fs.readFile(file);
+    } catch {
+      res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+      return void res.end('The Depth Chart UI is not built. Run: pnpm build');
+    }
+    if (file === indexFile) body = Buffer.from(body.toString('utf8').replaceAll(TOKEN_PLACEHOLDER, token), 'utf8');
+    res.writeHead(200, {
+      'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': String(body.length),
+      ...SECURITY_HEADERS,
+    });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  const fail = (res: ServerResponse) => {
+    if (res.headersSent) res.destroy();
+    else sendJson(res, 500, { error: 'something went wrong inside Depth Chart' });
+  };
+
+  listener.use((req, res) => {
+    try {
+      // Depth Chart's own answers, the page holding the session token among them, may never be
+      // loaded by another site, even as an image or a script. Set first, so no early refusal lacks it.
+      res.setHeader(CORP.name, CORP.value);
+
+      // 1. only requests addressed to this machine by name
+      if (!isAllowedHost(req.headers.host, port)) return sendJson(res, 403, { error: 'forbidden host' });
+
+      const { pathname, search } = splitRequestUrl(req.url ?? '/');
+
+      // 2. "is a Depth Chart for this folder here?": no token, and nothing in it but the name, the version and the folder's hash
+      if (pathname === '/healthz' && req.method === 'GET') return sendJson(res, 200, health);
+
+      // 3. the proxy: for the app's SDK, never for a web page
+      const match = matchRoute(routes, pathname);
+      if (match) {
+        // A proxied answer is served on the UI's own origin, so no browser may ever load one.
+        if (isFromBrowser(req)) return sendJson(res, 403, { error: 'browser requests are not accepted' });
+        // the provider's answer reaches the app with the provider's headers only
+        res.removeHeader(CORP.name);
+        try {
+          forward(
+            req,
+            res,
+            { route: match.route, rest: match.rest, search },
+            { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record },
+          );
+        } catch (err) {
+          if (!(err instanceof UpstreamEscapeError)) throw err;
+          sendJson(res, 400, { error: 'path is not allowed' });
+        }
+        return;
+      }
+
+      // 4. the UI's API: same origin and the session token
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
+        if (!isAllowedOrigin(req.headers.origin, port) || isCrossSiteFetch(req)) {
+          return sendJson(res, 403, { error: 'forbidden origin' });
+        }
+        const given = req.headers['x-depthchart-token'];
+        if (!tokenMatches(Array.isArray(given) ? given[0] : given, token)) {
+          return sendJson(res, 401, { error: 'missing or wrong session token' });
+        }
+        if (pathname === '/api/events' && req.method === 'GET') trackListeners(res);
+        return void handleApi(req, res, pathname, ctx).catch(() => fail(res));
+      }
+
+      // 5. the UI itself
+      void serveStatic(req, res, pathname).catch(() => fail(res));
+    } catch {
+      fail(res);
+    }
+  });
+
+  const instance: InstanceFile = {
+    pid: process.pid,
+    port,
+    url,
+    version: VERSION,
+    startedAt: startedAt.toISOString(),
+    temporary: opts.temporary === true,
+    // so that `run` can tell an address it is handed from the one this server forwards to
+    upstreams: { openai: safeUpstream(openaiUpstream), anthropic: safeUpstream(anthropicUpstream) },
+  };
+  // the caller closes the socket and lets the lock go if this fails
+  await writeInstance(opts.dir, instance);
+
+  // a replay from the command line writes its run here too: an open page hears of it
+  const foreignRuns = watchForeignRuns({ dir: opts.dir, runs, events });
+
+  return {
+    port,
+    token,
+    url,
+    close: async () => {
+      foreignRuns.stop();
+      for (const stream of streams) stream.end();
+      // Until everything it was writing is written, the folder is still this server's: /healthz
+      // answers for it, so no other start takes the folder meanwhile, and the rest is refused. The
+      // calls in progress end now, as they did when the socket closed first.
+      // `closing` lets a start or run that meets it wait for it, rather than call it running
+      listener.use(healthOnly({ ...health, closing: true }, () => port, 'Depth Chart is shutting down'));
+      server.closeAllConnections();
+      // Runs first, so a run stopped here ends as "cancelled", not as a run that never finished.
+      const stopping = engine.cancelAll();
+      // A finished call is handed to the recorder one tick after its connection ends.
+      await new Promise((tick) => setImmediate(tick));
+      const drained = (async () => {
+        await stopping;
+        while (recording.size > 0) await Promise.allSettled([...recording]);
+      })();
+      let timer: NodeJS.Timeout | undefined;
+      const grace = new Promise<void>((giveUp) => {
+        timer = setTimeout(giveUp, CLOSE_GRACE_MS);
+      });
+      await Promise.race([drained, grace]);
+      clearTimeout(timer);
+      await removeInstance(opts.dir, instance).catch(() => {
+        // left behind, it is stale: the next start sees no live server and replaces it
+      });
+      // only now, so no other server starts on the folder while this one still writes to it
+      await lock.release().catch(() => {
+        // left behind, it names a process that has gone, and the next start replaces it
+      });
+      await new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+        server.closeAllConnections();
+      });
+    },
+  };
+}

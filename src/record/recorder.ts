@@ -1,0 +1,243 @@
+import type { IncomingHttpHeaders } from 'node:http';
+import type { Grouper } from '../group/grouper.js';
+import type { Exchange } from '../proxy/forward.js';
+import { splitRequestUrl } from '../proxy/upstream.js';
+import type { EventHub } from '../server/events.js';
+import type { Recording } from '../shared/types.js';
+import { newRecordingId } from '../store/paths.js';
+import { DATA_FILE_BYTES } from '../store/safeRead.js';
+import { TooLargeToStoreError, type Store } from '../store/store.js';
+import { assembleStream, isStreamComplete } from './assemble.js';
+import { decodeBody } from './decode.js';
+import { detectKind } from './detect.js';
+import { createSecrets, credentialsIn, redactBody, redactPath, safeUpstream, scrubbed, type Secrets } from './redact.js';
+import { SseParser } from './sse.js';
+import { estimateUsage, extractUsage } from './usage.js';
+
+/** The only request headers that are ever written to disk. Credentials are not among them. */
+export const STORED_REQUEST_HEADERS = [
+  'content-type',
+  'accept',
+  'user-agent',
+  'anthropic-version',
+  'anthropic-beta',
+  'openai-beta',
+] as const;
+
+const MAX_TEXT_CHARS = 100_000;
+
+/** A size as a notice says it: "25 MB", "195 KB". */
+const sizeOf = (bytes: number) => (bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : `${Math.round(bytes / 1024)} KB`);
+const MAX_PROMPT_NAME_CHARS = 80;
+
+export interface Recorder {
+  /** Never throws: a failure becomes a notice, and the app's request is unaffected. */
+  handle(e: Exchange): Promise<Recording | null>;
+  setPaused(paused: boolean): void;
+  isPaused(): boolean;
+}
+
+const header = (headers: IncomingHttpHeaders, name: string): string | undefined => {
+  const value = headers[name];
+  return Array.isArray(value) ? value.join(', ') : value;
+};
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * Node reads a header's bytes one character each (Latin-1). A client sending a non-ASCII
+ * name sends its UTF-8 bytes, so they are read as UTF-8 when they are valid UTF-8.
+ */
+function decodedHeader(raw: string): string {
+  try {
+    return utf8.decode(Buffer.from(raw, 'latin1'));
+  } catch {
+    return raw;
+  }
+}
+
+function promptNameOf(headers: IncomingHttpHeaders): string | undefined {
+  // the name 0.1.0 gave the header, for apps still sending it
+  const raw = header(headers, 'x-depthchart-prompt') ?? header(headers, 'x-sapphire-prompt') ?? '';
+  // C1 controls too: \u009b starts an escape sequence on some terminals
+  // eslint-disable-next-line no-control-regex
+  const clean = decodedHeader(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+  // cut by characters, not UTF-16 units, so no emoji is left half
+  return [...clean].slice(0, MAX_PROMPT_NAME_CHARS).join('').trim() || undefined;
+}
+
+export function createRecorder(deps: {
+  store: Store;
+  grouper: Grouper;
+  events: EventHub;
+  /** The keys the server holds for replays, and where the credentials apps send are remembered. */
+  secrets?: Secrets;
+  now?: () => Date;
+}): Recorder {
+  const { store, grouper, events } = deps;
+  const secrets = deps.secrets ?? createSecrets();
+  const now = deps.now ?? (() => new Date());
+  let paused = false;
+
+  const notice = (level: 'error' | 'info', message: string) => events.emit({ type: 'notice', level, message });
+
+  async function record(e: Exchange): Promise<Recording | null> {
+    if (paused) return null;
+    const kind = detectKind(e.route.provider, e.method, splitRequestUrl(e.path).pathname);
+
+    if (e.outcome === 'upstream-error') {
+      const origin = e.route.upstream.origin;
+      const neverAnswered = e.firstByteAt === null && Object.keys(e.responseHeaders).length === 0;
+      notice(
+        'error',
+        neverAnswered
+          ? `Could not reach ${origin}; the call was not recorded.`
+          : `The connection to ${origin} broke mid-response; the call was not recorded.`,
+      );
+      return null;
+    }
+    if (!kind) return null;
+
+    // The app hung up before the provider finished. That is a cancelled call,
+    // unless the stream had already delivered its final event (see below).
+    const aborted = e.outcome === 'client-aborted';
+    const cancelled = () => {
+      notice('info', 'A call was cancelled before it finished and was not recorded.');
+      return null;
+    };
+    if (e.responseBody === null) {
+      if (aborted) return cancelled();
+      notice('error', `A call whose answer is over ${sizeOf(e.maxCaptureBytes)} was not recorded.`);
+      return null;
+    }
+
+    const notes: string[] = [];
+
+    const requestText = e.requestBody.toString('utf8');
+    let requestBody: unknown;
+    try {
+      requestBody = JSON.parse(requestText);
+    } catch {
+      requestBody = requestText.slice(0, MAX_TEXT_CHARS);
+      notes.push('request body was not JSON');
+    }
+    const model =
+      typeof requestBody === 'object' && requestBody !== null && typeof (requestBody as any).model === 'string'
+        ? ((requestBody as any).model as string)
+        : null;
+    // What is stored, as opposed to what was sent: an app can put credentials in the body too.
+    const stored = redactBody(requestBody);
+    if (stored.redacted) notes.push('credentials in the request body were replaced with REDACTED');
+
+    const streamed = (header(e.responseHeaders, 'content-type') ?? '').toLowerCase().startsWith('text/event-stream');
+    let responseBody: unknown | null = null;
+    let responseText: string | undefined;
+    /** The provider closed the response before the stream's final event. */
+    let cutShort = false;
+    let decoded: Buffer | null = null;
+    try {
+      // after a hang-up a compressed stream has no end marker yet; read what arrived
+      decoded = decodeBody(e.responseBody, header(e.responseHeaders, 'content-encoding'), { partial: aborted });
+    } catch (err) {
+      if (aborted) return cancelled();
+      notes.push(`response could not be decoded: ${(err as Error).message}`);
+    }
+    if (decoded && streamed && e.status < 400) {
+      const parser = new SseParser();
+      const events = [...parser.push(decoded), ...parser.end()];
+      // The OpenAI SDK disconnects as soon as it reads [DONE]: a whole answer, not a cancellation.
+      if (aborted && !isStreamComplete(kind, events)) return cancelled();
+      try {
+        responseBody = assembleStream(kind, events);
+        if (!isStreamComplete(kind, events)) {
+          cutShort = true;
+          notes.push('the stream ended before its final event; the answer may be incomplete');
+        }
+      } catch (err) {
+        responseText = decoded.toString('utf8').slice(0, MAX_TEXT_CHARS);
+        notes.push(`stream could not be assembled: ${(err as Error).message}`);
+      }
+    } else if (decoded) {
+      // without a stream's final event there is no telling whether a cut-off body is whole
+      if (aborted) return cancelled();
+      const asText = decoded.toString('utf8');
+      try {
+        responseBody = JSON.parse(asText);
+      } catch {
+        responseText = asText.slice(0, MAX_TEXT_CHARS);
+      }
+    }
+
+    const headers: Record<string, string> = {};
+    for (const name of STORED_REQUEST_HEADERS) {
+      const value = header(e.requestHeaders, name);
+      if (value !== undefined) headers[name] = value;
+    }
+
+    const at = now();
+    const promptName = promptNameOf(e.requestHeaders);
+    const draft: Recording = {
+      version: 1,
+      id: newRecordingId(at),
+      recordedAt: at.toISOString(),
+      provider: e.route.provider,
+      kind,
+      // cleaned: a key can ride in the query string or in the upstream URL
+      upstream: safeUpstream(e.route.upstream),
+      path: redactPath(e.path),
+      model,
+      ...(promptName ? { promptName } : {}),
+      request: { headers, body: stored.body },
+      response: {
+        status: e.status,
+        streamed,
+        body: responseBody,
+        ...(responseText !== undefined ? { text: responseText } : {}),
+      },
+      timing: {
+        firstByteMs: e.firstByteAt === null ? null : e.firstByteAt - e.startedAt,
+        totalMs: e.endedAt - e.startedAt,
+      },
+      // a stream that was cut short never got to report its final counts
+      usage:
+        e.status < 400 && responseBody !== null
+          ? ((cutShort ? null : extractUsage(kind, responseBody)) ?? estimateUsage(kind, requestBody, responseBody))
+          : null,
+      ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
+    };
+    // A provider or gateway can quote the app's key back, in an error or an answer. The key
+    // must not reach disk however it arrived: this request's credentials (its headers and
+    // query, and every value blanked from its body), the replay keys, and the credentials
+    // apps sent earlier this session are scrubbed from every field.
+    const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
+    secrets.remember(carried);
+    const rec = scrubbed(draft, [...carried, ...secrets.values()]);
+
+    await store.saveRecording(rec);
+    const call = await grouper.assign(rec);
+    events.emit({ type: 'call', call });
+    events.emit({ type: 'groups' });
+    return rec;
+  }
+
+  return {
+    async handle(e) {
+      try {
+        return await record(e);
+      } catch (err) {
+        if (err instanceof TooLargeToStoreError) {
+          notice('error', `A call over ${sizeOf(DATA_FILE_BYTES)} was not recorded.`);
+          return null;
+        }
+        notice('error', `Recording failed: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      }
+    },
+    setPaused(value) {
+      paused = value;
+    },
+    isPaused() {
+      return paused;
+    },
+  };
+}

@@ -1,0 +1,17 @@
+{
+  "name": "support-bot",
+  "version": "0.0.0",
+  "description": "A sample app with mocked prompts, for trying Depth Chart.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "openai": "^7.75.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
+  }
+}

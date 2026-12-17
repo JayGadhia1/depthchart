@@ -1,0 +1,49 @@
+/*
+ * Depth Chart design tokens. docs/brand.md explains them and lists the contrast of
+ * every text pair; test/ui-safety.test.ts measures those pairs from this file, so a
+ * change here is checked. Neutral greys, one accent (amber: the starter's mark, the
+ * selected cell, the focus ring), and a colour for each way an answer can compare.
+ *
+ * Some values differ from mockup 4, each nudged just far enough to keep text at 4.5:1,
+ * blended and rounded as a screen draws it, on a hovered or selected row and on the run
+ * grid's selected cell, whose wash lies over its row's selection: --text-3 (light #6c6c74,
+ * dark #8c8c94), --same (light #6c6c74, dark #8c8c94), --accent (light #a56a00),
+ * --accent-wash (light .14, dark .15), in light --differs #1a66d6, --flag #a85400 and
+ * --fail #c62b34, and in dark --fail #f47078. docs/brand.md lists them.
+ */
+
+/* Both themes. The fonts are bundled (ui/src/fonts.ts); each package names its family "... Variable". */
+:root {
+  --sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Light, the default. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --side: #f7f7f8; --raised: #ffffff; --hover: rgba(0,0,0,.045); --sel: rgba(0,0,0,.075);
+  --line: rgba(0,0,0,.08); --line-2: rgba(0,0,0,.16); --edge: #8b8b93;
+  --text: #1f1f22; --text-2: #55555c; --text-3: #65656d;
+  --accent: #985d00; --accent-wash: rgba(203,138,0,.10);
+  --same: #64646c; --differs: #1961ca; --flag: #9f4f00; --fail: #bf2a32; --good: #177a48; --rec: #d9363e;
+  --bar-same: #b4b4bb; --bar-differs: #3b82f6; --bar-flag: #e8892b; --bar-fail: #e5484d;
+  --add: #dafbe1; --add-ink: #116329; --del: #ffebe9; --del-ink: #a0111f;
+  --btn: #1f1f22; --btn-text: #ffffff; --code: #f7f7f8; --scrim: rgba(0,0,0,.32);
+  --shadow: 0 12px 40px rgba(0,0,0,.18), 0 0 0 1px rgba(0,0,0,.08);
+}
+
+/* Dark, when the system asks for it. Every token above has its dark value here. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #1b1b1d; --side: #161618; --raised: #232326; --hover: rgba(255,255,255,.05); --sel: rgba(255,255,255,.09);
+    --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.16); --edge: #74747c;
+    --text: #e4e4e7; --text-2: #a3a3aa; --text-3: #9999a1;
+    --accent: #e3ad42; --accent-wash: rgba(227,173,66,.06);
+    --same: #a1a1a9; --differs: #6ea8ff; --flag: #f0a04b; --fail: #f57d84; --good: #4fc98f; --rec: #f0575e;
+    --bar-same: #5d5d65; --bar-differs: #4f8ff7; --bar-flag: #e8892b; --bar-fail: #e5484d;
+    --add: rgba(46,160,67,.2); --add-ink: #8ddfa5; --del: rgba(248,81,73,.17); --del-ink: #ffa39e;
+    --btn: #e4e4e7; --btn-text: #1b1b1d; --code: #161618; --scrim: rgba(0,0,0,.32);
+    --shadow: 0 16px 48px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.1);
+  }
+}

@@ -1,0 +1,387 @@
+import type { Estimate, KeySources, TargetProvider } from '../../src/shared/types.js';
+import { formatCount, formatUsd, modelInText, plural, providerLabel, sharedIds } from './format.js';
+
+// The server's limits (src/replay/engine.ts). It checks them again; these let the page say so before
+// asking. test/ui-replay.test.ts compares each with the server's.
+export const MAX_TARGETS = 3;
+export const DEFAULT_CAP = 200;
+export const MAX_CAP = 5000;
+export const MAX_MODEL_LENGTH = 200;
+/** How long an estimate's confirmation code can start a run. */
+export const ESTIMATE_MINUTES = 10;
+
+export const PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
+
+export interface TargetDraft {
+  provider: TargetProvider;
+  model: string;
+}
+
+/** What decides which requests a run sends: the models, how many calls, and the cap. */
+export interface Selection {
+  targets: TargetDraft[];
+  /** All of the prompt's calls, or the newest this many. */
+  calls: 'all' | number;
+  /** Null for the default cap. */
+  cap: number | null;
+}
+
+/**
+ * Equal for two targets the server takes for one model. Its ids (makeTarget in
+ * src/replay/types.ts) add a short hash of the name wherever making it file-safe changed it,
+ * so they are equal only for the same provider and the same model id, as sent: trimmed.
+ */
+export const targetKey = (provider: TargetProvider, model: string) => `${provider}:${model.trim()}`;
+
+/** What is wrong with each target, in order; undefined where nothing is. */
+export function targetErrors(drafts: TargetDraft[]): Array<string | undefined> {
+  const seen = new Set<string>();
+  return drafts.map(({ provider, model }) => {
+    const name = model.trim();
+    if (name === '') return 'Type a model id.';
+    if (name.length > MAX_MODEL_LENGTH) return `A model id has at most ${MAX_MODEL_LENGTH} characters.`;
+    if (/[\x00-\x1f\x7f]/.test(name)) return 'A model id cannot contain control characters.';
+    const key = targetKey(provider, name);
+    if (seen.has(key)) return 'This model is already in the list.';
+    seen.add(key);
+    return undefined;
+  });
+}
+
+/** Equal for two selections that would send the same run. An estimate is good only for the key it was made for. */
+export const selectionKey = (selection: Selection) =>
+  JSON.stringify([selection.targets.map((t) => [t.provider, t.model.trim()]), selection.calls, selection.cap]);
+
+const SAMPLES = [10, 25, 50, 100, 250, 500, 1000, 2500];
+
+/** The choices for how many calls to replay. Values are strings, for a <select>. */
+export function callChoices(total: number): Array<{ value: string; label: string }> {
+  const all = { value: 'all', label: total === 1 ? 'The only call' : `All ${formatCount(total)} calls` };
+  return [all, ...SAMPLES.filter((n) => n < total).map((n) => ({ value: String(n), label: `The newest ${formatCount(n)}` }))];
+}
+
+/** The ids to replay. `calls` is the prompt's calls, newest first, as the API lists them. */
+export const callIdsFor = (calls: ReadonlyArray<{ id: string }>, choice: 'all' | number) =>
+  (choice === 'all' ? calls : calls.slice(0, choice)).map((call) => call.id);
+
+/** Providers among the targets that have no key. Nothing is asked until the key status is known. */
+export function keysToAsk(targets: TargetDraft[], keys: KeySources | null): TargetProvider[] {
+  if (!keys) return [];
+  return PROVIDERS.filter((p) => targets.some((t) => t.provider === p) && keys[p] === null);
+}
+
+const joinNames = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/**
+ * Whether Run may be pressed, and if not, why. Only an estimate made for exactly the
+ * current choices counts; keys saved since the estimate count at once, because the
+ * server checks keys again when the run starts.
+ */
+export function readiness(input: {
+  estimate: Estimate | null;
+  /** The selection key the estimate was made for. */
+  estimateKey: string | null;
+  /** The current selection's key. */
+  key: string;
+  keys: KeySources | null;
+  starting: boolean;
+  /** A newer estimate is on its way: the one on screen is about to be replaced. */
+  estimating?: boolean;
+}): { ready: boolean; blockers: string[] } {
+  const { estimate } = input;
+  if (!estimate || input.estimateKey === null) {
+    return { ready: false, blockers: ['Estimate first: nothing is sent until you have seen what the run would send and cost.'] };
+  }
+  if (input.estimateKey !== input.key) return { ready: false, blockers: ['The choices changed since the estimate. Estimate again.'] };
+  if (input.estimating) return { ready: false, blockers: ['Wait for the new estimate.'] };
+  const blockers: string[] = [];
+  if (estimate.requests === 0) blockers.push('None of these calls can be replayed, so there is nothing to send.');
+  if (estimate.overCap) blockers.push('The run is over the cap. Raise the cap for this run, or replay fewer calls.');
+  const missing = estimate.missingKeys.filter((p) => !input.keys || input.keys[p] === null);
+  if (missing.length > 0) blockers.push(`Save an API key for ${joinNames(missing.map(providerLabel))} first.`);
+  return { ready: blockers.length === 0 && !input.starting, blockers };
+}
+
+/** For a run over the cap: the cap in force, and what to raise it to, or null when even the largest cap is too small. */
+export function capAdvice(estimate: Estimate, cap: number | null): { cap: number; raiseTo: number | null } | null {
+  if (!estimate.overCap) return null;
+  return { cap: cap ?? DEFAULT_CAP, raiseTo: estimate.requests <= MAX_CAP ? estimate.requests : null };
+}
+
+/** The calls that cannot be replayed, counted by reason, most common first. */
+export function reasonsOf(cannotReplay: Estimate['cannotReplay']): Array<{ reason: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const { reason } of cannotReplay) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  // a stable sort: equal counts keep the order they first appeared in
+  return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
+}
+
+// ---- the estimate-and-run flow. Everything that decides whether a request costs money is here, tested,
+// so that the panel holds only markup and calls to these.
+
+export interface EstimateBody {
+  groupId: string;
+  callIds: string[];
+  targets: Array<{ provider: TargetProvider; model: string }>;
+  cap?: number;
+}
+
+/**
+ * The estimate request for a selection, and the key of that same selection. They are made
+ * together so that the key an estimate is filed under always names exactly what was sent.
+ * `calls` is the prompt's calls, newest first.
+ */
+export function estimateRequest(groupId: string, calls: ReadonlyArray<{ id: string }>, selection: Selection): { body: EstimateBody; key: string } {
+  return {
+    body: {
+      groupId,
+      callIds: callIdsFor(calls, selection.calls),
+      targets: selection.targets.map((t) => ({ provider: t.provider, model: t.model.trim() })),
+      ...(selection.cap !== null && { cap: selection.cap }),
+    },
+    key: selectionKey(selection),
+  };
+}
+
+/** An estimate, with the key of the choices it was made for and the cap it was made with. */
+export interface Estimated {
+  key: string;
+  estimate: Estimate;
+  cap: number | null;
+}
+
+export interface Flow {
+  /** The newest estimate that came back. */
+  estimated: Estimated | null;
+  /** The ticket of the estimate request on its way; null when none is. */
+  pending: number | null;
+  /** Run was pressed and the server has not answered yet. */
+  starting: boolean;
+  error: string;
+}
+
+export const initialFlow: Flow = { estimated: null, pending: null, starting: false, error: '' };
+
+/** Each estimate request has a ticket, a number larger than any before it; only the newest request's answer counts. */
+export type FlowAction =
+  | { type: 'estimate-sent'; ticket: number }
+  | { type: 'estimate-received'; ticket: number; estimated: Estimated }
+  | { type: 'estimate-failed'; ticket: number; error: string }
+  | { type: 'start-sent' }
+  | { type: 'start-refused'; error: string };
+
+export function flowReducer(flow: Flow, action: FlowAction): Flow {
+  switch (action.type) {
+    case 'estimate-sent':
+      return { ...flow, pending: action.ticket, error: '' };
+    case 'estimate-received':
+      // an older request finishing late, after a newer one was sent, is dropped
+      return action.ticket === flow.pending ? { ...flow, estimated: action.estimated, pending: null } : flow;
+    case 'estimate-failed':
+      return action.ticket === flow.pending ? { ...flow, estimated: null, pending: null, error: action.error } : flow;
+    case 'start-sent':
+      return { ...flow, starting: true, error: '' };
+    case 'start-refused':
+      // the code was refused, or is used up: it cannot start a run again
+      return { ...flow, estimated: null, starting: false, error: action.error };
+  }
+}
+
+/** What the panel shows and allows, for the flow and the choices now on screen. */
+export interface FlowView {
+  /** The estimate to show: one made for exactly the current choices. */
+  current: Estimated | null;
+  /** An estimate came back, but for choices since changed. */
+  stale: boolean;
+  estimating: boolean;
+  ready: boolean;
+  blockers: string[];
+  canEstimate: boolean;
+  canRaiseCap: boolean;
+  /** The confirmation code Run sends: null whenever Run must not be pressed. */
+  confirm: string | null;
+}
+
+export function flowView(flow: Flow, key: string, keys: KeySources | null): FlowView {
+  const { estimated } = flow;
+  const current = estimated && estimated.key === key ? estimated : null;
+  const estimating = flow.pending !== null;
+  const { ready, blockers } = readiness({
+    estimate: estimated?.estimate ?? null,
+    estimateKey: estimated?.key ?? null,
+    key,
+    keys,
+    starting: flow.starting,
+    estimating,
+  });
+  const idle = !estimating && !flow.starting;
+  return {
+    current,
+    stale: estimated !== null && current === null,
+    estimating,
+    ready,
+    blockers,
+    canEstimate: idle,
+    canRaiseCap: idle,
+    confirm: ready && current ? current.estimate.confirm : null,
+  };
+}
+
+// ---- what the dialog says before anything is spent, worked out here so it is tested
+
+/**
+ * How long Run ignores a click once an estimate arrives. Estimate and Run sit in the
+ * same place, so without this the second click of a double-click on Estimate would
+ * land on Run before anyone had read the estimate.
+ */
+export const RUN_SETTLE_MS = 600;
+
+/** Whether a click on Run counts: not within RUN_SETTLE_MS of the estimate arriving, and not the second click of a double-click (`detail` is 0 from the keyboard). */
+export const runClickCounts = (arrivedAt: number, now: number, clickDetail: number): boolean =>
+  clickDetail <= 1 && now - arrivedAt >= RUN_SETTLE_MS;
+
+/** The dialog's title: how many of the prompt's `total` calls the chosen replay sends. */
+export const replayTitle = (total: number, choice: 'all' | number): string =>
+  `Replay ${plural(choice === 'all' ? total : Math.min(choice, total), 'call')}`;
+
+/** One model's cost for the run: "about $0.021", or "~$0.021" when it rests on estimated token counts. */
+export function estimateCost(t: { costUsd: number | null; estimated: boolean }): string {
+  if (t.costUsd === null) return 'no price on file';
+  return t.estimated ? formatUsd(t.costUsd, true) : `about ${formatUsd(t.costUsd)}`;
+}
+
+/** What the whole run would cost: the priced models added up, with "+ unknown" when some model has no price. */
+export function estimateTotal(estimate: Estimate): string {
+  const priced = estimate.perTarget.filter((t) => t.costUsd !== null);
+  if (priced.length === 0) return 'unknown';
+  const total = estimateCost({ costUsd: priced.reduce((sum, t) => sum + (t.costUsd ?? 0), 0), estimated: priced.some((t) => t.estimated) });
+  return priced.length < estimate.perTarget.length ? `${total} + unknown` : total;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2026-11-03" as "3 Nov 2026". */
+const dayText = (iso: string) => {
+  const parts = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return parts ? `${Number(parts[3])} ${MONTHS[Number(parts[2]) - 1]} ${parts[1]}` : iso;
+};
+
+type PerTarget = Estimate['perTarget'][number];
+
+/** How a sentence names each model: by its id, with its provider where two share one. */
+function names(perTarget: PerTarget[]): (t: PerTarget) => string {
+  const shared = sharedIds(null, perTarget.map((t) => t.target));
+  return (t) => modelInText(t.target, shared[perTarget.indexOf(t)]);
+}
+
+/**
+ * Where a price came from. One from the project's depthchart/prices.json says whether
+ * Depth Chart could check it against its own: the file can come with a cloned repository.
+ */
+function priceSource(t: PerTarget): { where: string; label: string | null } | null {
+  if (!t.price) return null;
+  if (t.price.source === 'bundled') return { where: 'Depth Chart’s table', label: dayText(t.price.asOf) };
+  const label = t.priceCheck === 'unchecked' ? 'not checked' : t.priceCheck === 'lower' ? 'lower than Depth Chart’s price' : null;
+  return { where: 'depthchart/prices.json', label };
+}
+
+/** Where the estimate's prices came from, each source named once (with its models, when there are several), and the models that have none. */
+export function priceSources(estimate: Estimate): string {
+  const model = names(estimate.perTarget);
+  const sources = new Map<string, string[]>();
+  for (const t of estimate.perTarget) {
+    const source = priceSource(t);
+    if (source === null) continue;
+    const name = source.label === null ? source.where : `${source.where}, ${source.label},`;
+    sources.set(name, [...(sources.get(name) ?? []), model(t)]);
+  }
+  // "…, not checked, for a" when the sources differ; "…, not checked." when there is one
+  const named = [...sources].map(([name, models]) => (sources.size === 1 ? name.replace(/,$/, '') : `${name} for ${joinNames(models)}`));
+  const unpriced = estimate.perTarget.filter((t) => t.costUsd === null).map(model);
+  return [
+    ...(named.length > 0 ? [`Prices from ${named.join('; ')}.`] : []),
+    ...(unpriced.length > 0 ? [`None on file for ${joinNames(unpriced)}: add it to depthchart/prices.json.`] : []),
+  ].join(' ');
+}
+
+/** Said under an estimate with a figure marked ~: here a count can be estimated for more reasons than elsewhere. */
+export const ESTIMATE_TILDE_NOTE =
+  '~ marks a cost built on token counts Depth Chart estimated: where the provider reported none, where the request holds more than was recorded, or where an image or a document is assumed.';
+
+/** The worst case: what each priced model would cost if every answer ran to its output limit, or that nothing bounds it. */
+function worstCase(perTarget: PerTarget[]): string[] {
+  const several = perTarget.length > 1;
+  const name = names(perTarget);
+  const once = (notes: Array<string | null>) => [...new Set(notes.filter((note): note is string => note !== null))];
+  const lines: string[] = [];
+  const bounded = perTarget.filter((t) => t.upToUsd !== null);
+  if (bounded.length > 0) {
+    // A PDF whose pages no provider's count vouches for counts the most pages a provider accepts,
+    // so the worst case can sit far above the expected figure: how much of it that is goes with it.
+    const pdfs = (t: PerTarget) =>
+      t.pdfDocuments > 0 && t.pdfAllowanceUsd !== null ? `of which ${formatUsd(t.pdfAllowanceUsd, t.estimated)} allows for ${plural(t.pdfDocuments, 'PDF')}` : null;
+    const each = bounded.map((t) => {
+      const figure = `${formatUsd(t.upToUsd, t.estimated)}${several ? ` on ${name(t)}` : ''}`;
+      const of = pdfs(t);
+      return of === null ? figure : several ? `${figure} (${of})` : `${figure}, ${of},`;
+    });
+    lines.push(`Up to ${joinNames(each)} if every answer runs to its output limit.`);
+  }
+  // what the counts and the worst case assume, right after it: images, documents, and prices above the base rate
+  lines.push(...once(perTarget.map((t) => t.imageNote)), ...once(perTarget.map((t) => t.documentNote)), ...once(perTarget.flatMap((t) => t.ceilingNotes)));
+  // models with no price have no cost to bound
+  const open = new Map<number, string[]>();
+  for (const t of perTarget) if (t.noOutputLimit > 0 && t.costUsd !== null) open.set(t.noOutputLimit, [...(open.get(t.noOutputLimit) ?? []), name(t)]);
+  for (const [calls, models] of open) {
+    const which = several ? `${joinNames(models)}: ` : '';
+    const whose = models.length > 1 ? 'each model’s' : 'the model’s';
+    lines.push(`${which}${plural(calls, 'call')} ${calls === 1 ? 'sets' : 'set'} no output limit, so the cost has no upper bound short of ${whose} own maximum.`);
+  }
+  return lines;
+}
+
+/**
+ * The quiet lines under the estimate, one per fact that applies: where the prices came
+ * from, the worst case, the most requests with retries, what ~ means, what was assumed
+ * about images and documents, and where the counts came from.
+ */
+export function estimateNotes(estimate: Estimate): string[] {
+  const { perTarget } = estimate;
+  const sources = priceSources(estimate);
+  return [
+    ...(sources ? [sources] : []),
+    ...worstCase(perTarget),
+    ...(estimate.maxRequests > estimate.requests
+      ? [
+          `With retries, at most ${plural(estimate.maxRequests, 'request')} in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.`,
+        ]
+      : []),
+    ...(perTarget.some((t) => t.estimated && t.costUsd !== null) ? [ESTIMATE_TILDE_NOTE] : []),
+    ...(estimate.undercounted > 0
+      ? [
+          estimate.undercounted === 1
+            ? '1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).'
+            : `${formatCount(estimate.undercounted)} calls recorded fewer input tokens than their request holds; the estimate counts the request instead (marked ~).`,
+        ]
+      : []),
+    ...(estimate.fromCases > 0
+      ? [
+          `${plural(estimate.fromCases, 'call')} ${estimate.fromCases === 1 ? 'comes' : 'come'} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`,
+        ]
+      : []),
+  ];
+}
+
+/**
+ * The server refuses a start with 409 and these words when the estimate's code is too old
+ * or already used (src/replay/engine.ts; test/ui-replay-dialog.test.ts checks they match).
+ */
+const OLD_OR_USED = /more than \d+ minutes old|has already started a run/;
+
+/**
+ * What to say when a start fails. For a code that is too old or already used, also how
+ * long an estimate can start a run; anything else (a restart, a lost connection) as it is.
+ */
+export function refusedText(status: number, error: string): string {
+  if (status !== 409 || !OLD_OR_USED.test(error)) return error;
+  return `${error.replace(/\.$/, '')}. An estimate can start one run, within ${ESTIMATE_MINUTES} minutes of being made.`;
+}

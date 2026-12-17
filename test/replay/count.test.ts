@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_PDF_PAGES, pdfPages, requestTokens, roughTokens } from '../../src/replay/count.js';
+
+const pdf = (body: string) => Buffer.from(`%PDF-1.7\n${body}\n%%EOF`);
+
+describe('pdfPages', () => {
+  it('counts page objects, written with or without a space, and not the page tree', () => {
+    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj'))).toBe(2);
+  });
+
+  it('finds none in a PDF that shows none, and counts what shows in one with compressed streams', () => {
+    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj'))).toBe(0);
+    expect(pdfPages(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 >> stream x endstream endobj'))).toBe(1);
+  });
+});
+
+/** The ceiling of one PDF: the most pages a provider accepts in one request, 600, at 4,600 tokens a page. */
+const PDF_CEILING = 600 * 4600;
+const b64 = (bytes: string | Buffer) => Buffer.from(bytes).toString('base64');
+const inChat = (file: Record<string, unknown>) => ({ messages: [{ role: 'user', content: [{ type: 'file', file }, { type: 'text', text: 'Sum it up' }] }] });
+const inClaude = (source: Record<string, unknown>) => ({ messages: [{ role: 'user', content: [{ type: 'document', source }] }] });
+
+describe('a PDF’s ceiling does not depend on reading it (re-review 3)', () => {
+  const visible = '%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF';
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['a page named with an escape', inChat({ file_data: `data:application/pdf;base64,${b64('%PDF-1.7\n1 0 obj << /Type /#50age >> endobj\n%%EOF')}` })],
+    ['pages in compressed objects behind an XRef stream', inChat({ file_data: `data:application/pdf;base64,${b64('%PDF-1.7\n5 0 obj << /Type /ObjStm /N 300 >> stream\nxx\nendstream endobj\n6 0 obj << /Type /XRef >> stream\nyy\nendstream endobj\n%%EOF')}` })],
+    ['a /Count that disagrees with the page objects', inChat({ file_data: `data:application/pdf;base64,${b64('%PDF-1.7\n1 0 obj << /Type /Pages /Count 500 >> endobj\n2 0 obj << /Type /Page >> endobj\n%%EOF')}` })],
+    ['parameters before ;base64', inChat({ file_data: `data:application/pdf;name=report.pdf;charset=binary;base64,${b64(visible)}` })],
+    ['a misleading media type in the data URL', inChat({ file_data: `data:text/plain;base64,${b64(visible)}` })],
+    ['a misleading media type on an Anthropic document', inClaude({ type: 'base64', media_type: 'text/plain', data: b64(visible) })],
+    ['no media type, but a .pdf name', inChat({ filename: 'Q3.PDF', file_data: `data:application/octet-stream;base64,${b64('not a pdf header, but named as one')}` })],
+  ];
+  it.each(cases)('%s: counted as a PDF, with a ceiling of 600 pages', (_name, body) => {
+    const counted = requestTokens(body, 1000, 600);
+    expect(counted).toMatchObject({ pdfs: 1, unboundedFiles: 0, textFiles: 0 });
+    expect(counted.ceiling).toBeGreaterThanOrEqual(PDF_CEILING);
+    // the expected figure counts the pages it shows, at least one
+    expect(counted.tokens).toBeGreaterThanOrEqual(4600);
+    expect(counted.tokens).toBeLessThan(PDF_CEILING);
+  });
+});
+
+describe('the ceiling', () => {
+  it('counts each PDF at the pages it is given, 1,000 for Google, and adds an allowance for tools', () => {
+    const pdfBody = inChat({ file_data: `data:application/pdf;base64,${b64('%PDF-1.7')}` });
+    expect(MAX_PDF_PAGES).toEqual({ anthropic: 600, openai: 600, google: 1000 });
+    expect(requestTokens(pdfBody, 1000, MAX_PDF_PAGES.google).ceiling).toBeGreaterThanOrEqual(1000 * 4600);
+    expect(requestTokens(pdfBody, 1000, MAX_PDF_PAGES.anthropic).ceiling).toBeLessThan(1000 * 4600);
+    const plain = { messages: [{ role: 'user', content: 'Hi' }] };
+    const withTools = { ...plain, tools: [{ name: 'f', input_schema: { type: 'object' } }] };
+    expect(requestTokens(withTools, 1000, 600).ceiling - requestTokens(plain, 1000, 600).ceiling).toBeGreaterThanOrEqual(1000);
+  });
+
+  it('reads images in every content list: a custom tool’s output and a document’s content', () => {
+    const png = `data:image/png;base64,${b64('png')}`;
+    const custom = { input: [{ type: 'custom_tool_call_output', call_id: 'c', output: [{ type: 'input_image', image_url: png }] }] };
+    const inDocument = inClaude({ type: 'content', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'cG5n' } }] });
+    expect(requestTokens(custom, 1000, 600)).toMatchObject({ images: 1 });
+    expect(requestTokens(inDocument, 1000, 600)).toMatchObject({ images: 1 });
+  });
+});
+
+describe('any other inline file', () => {
+  it('is counted by its text when it is UTF-8 text, whatever its media type', () => {
+    const json = JSON.stringify({ rows: Array.from({ length: 200 }, (_, i) => ({ i, name: `row ${i}` })) });
+    const counted = requestTokens(inChat({ file_data: `data:application/json;base64,${b64(json)}` }), 1000, 600);
+    expect(counted).toMatchObject({ pdfs: 0, unboundedFiles: 0, textFiles: 1 });
+  });
+
+  it('has no bound when it is not UTF-8 text', () => {
+    const binary = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0xc3, 0x28, 0xa0, 0xa1]);
+    for (const file_data of [`data:application/zip;base64,${b64(binary)}`, `data:text/plain;base64,${b64(binary)}`]) {
+      expect(requestTokens(inChat({ file_data }), 1000, 600)).toMatchObject({ pdfs: 0, unboundedFiles: 1, textFiles: 0 });
+    }
+  });
+});
+
+describe('requestTokens', () => {
+  it('reads a malformed inline file as text instead of failing', () => {
+    const body = { messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'a.txt', file_data: 'data:text/plain,%E0%A4%A' } }] }] };
+    expect(() => requestTokens(body, 1000, 600)).not.toThrow();
+    expect(requestTokens(body, 1000, 600).tokens).toBeGreaterThan(0);
+  });
+
+  it('never puts the ceiling below the rough count', () => {
+    for (const text of ['plain words here', '東京の天気', '!@#$'.repeat(100)]) {
+      const counted = requestTokens({ messages: [{ role: 'user', content: text }] }, 1000, 600);
+      expect(counted.ceiling).toBeGreaterThanOrEqual(counted.tokens);
+      expect(roughTokens(text)).toBeLessThanOrEqual(Buffer.byteLength(text));
+    }
+  });
+});

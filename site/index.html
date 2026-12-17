@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Depth Chart: know what changes before you switch models</title>
+<meta name="description" content="Depth Chart records the model calls your app really makes, replays them on other models with your own keys, and shows which answers change, what each model costs and how fast it is. It runs on your machine, with no account.">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script src="copy.js" defer></script>
+</head>
+<body>
+<!--
+  Everything on this page is checked by test/site.test.ts: nothing loads from another
+  origin, there is no inline script or style, the only models named are the demo's fake
+  ones, and every link out goes to the repository. site/README.md lists the install
+  command and the links, and what to change with each release.
+-->
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="#"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="#how">How it works</a><a class="l" href="#yours">Privacy</a><a class="l" href="#price">Pricing</a><a class="l" href="https://github.com/JayGadhia1/depthchart#readme">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="#get">Get started</a>
+</div></header>
+
+<main>
+  <section class="hero"><div class="wrap">
+    <h1>Know what changes before you switch models.</h1>
+    <p class="lede">Depth Chart records the model calls your app really makes, replays them on other models with your own keys, and shows which answers change, what each model costs and how fast it is.</p>
+    <div class="cta" id="get">
+      <span class="cmd"><span class="p" aria-hidden="true">$</span><code>npm i -g depthchart-cli</code><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></span>
+      <a class="btn" href="https://github.com/JayGadhia1/depthchart#readme">Read the docs</a>
+    </div>
+    <p class="under">Free. Runs on your machine. No account.</p>
+    <figure class="product">
+      <div class="shot">
+        <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>127.0.0.1:4690</span></div>
+        <img src="assets/run-compare.jpg" width="1540" height="784" alt="A replay run in Depth Chart's demo: four recorded support tickets down the side and the models across, with fake-wordy and fake-terse flagged on every ticket and fake-small the same; below, the recorded answer beside fake-wordy's, its added words marked.">
+      </div>
+      <figcaption>The demo, replaying on a fake provider. Nothing is billed.</figcaption>
+    </figure>
+  </div></section>
+
+  <section class="part" id="how"><div class="wrap">
+    <div class="pair">
+      <div><h2>Record what your app already sends.</h2><p>Point your app's OpenAI or Anthropic base address at Depth Chart and use it as usual. Every call passes straight through, and each chat call is kept as a plain file. Calls to the same prompt are grouped for you.</p></div>
+      <div class="fig"><pre><span class="c"># one line, where your app starts</span>
+export OPENAI_BASE_URL=http://127.0.0.1:4664/openai/v1
+
+<span class="c"># or wrap the command</span>
+depthchart run -- npm start</pre></div>
+    </div>
+    <div class="pair">
+      <div><h2>Replay on other models, with the cost first.</h2><p>Pick the models you are considering. Depth Chart shows how many requests it will send, where they go and, when a price is on file, about what they cost. Nothing is sent until you press Run.</p></div>
+      <div class="fig"><table class="est">
+        <tr><td class="mono">fake-wordy</td><td class="t3 to">to 127.0.0.1:4663</td><td class="r">4 requests</td><td class="r cost">~$0.0018</td></tr>
+        <tr><td class="mono">fake-terse</td><td class="t3 to">to 127.0.0.1:4663</td><td class="r">4 requests</td><td class="r cost">~$0.00044</td></tr>
+        <tr><td class="mono">fake-small</td><td class="t3 to">to 127.0.0.1:4663</td><td class="r">4 requests</td><td class="r cost">~$0.00089</td></tr>
+        <tr class="total"><td colspan="2">Estimate</td><td class="r">12 requests</td><td class="r cost">~$0.0031</td></tr>
+      </table><p class="line">Prices from depthchart/prices.json, not checked.</p><div class="foot"><span class="note">Billed to your provider accounts.</span><span class="btn primary">Run 12 requests</span></div></div>
+    </div>
+    <div class="pair">
+      <div><h2>See which model could start.</h2><p>For each prompt, the model your app uses today is first. The others are ranked by how many answers stayed the same, with what each costs and how fast it is beside it.</p></div>
+      <div class="fig"><table>
+        <tr><td><span class="t3">1</span>  <span class="mono">fake-small</span> <span class="star">★&nbsp;starter</span></td><td class="t3">recorded</td><td class="r">~$0.22</td><td class="r">0.43&nbsp;s</td></tr>
+        <tr><td><span class="t3">2</span>  <span class="mono">fake-small</span> <span class="t3">OpenAI</span></td><td>4 of 4 same</td><td class="r">$0.23 <span class="bad" title="Rests on token counts Depth Chart estimated">+6%</span></td><td class="r">0.40&nbsp;s</td></tr>
+        <tr><td><span class="t3">3</span>  <span class="mono">fake-terse</span></td><td>0 of 4 same<span class="t3">, 4 flagged</span></td><td class="r">$0.089 <span class="good" title="Rests on token counts Depth Chart estimated">−60%</span></td><td class="r">0.26&nbsp;s <span class="good">−41%</span></td></tr>
+        <tr><td><span class="t3">4</span>  <span class="mono">fake-wordy</span></td><td>0 of 4 same<span class="t3">, 4 flagged</span></td><td class="r">$0.84 <span class="bad" title="Rests on token counts Depth Chart estimated">+280%</span></td><td class="r">0.91&nbsp;s <span class="bad">+110%</span></td></tr>
+      </table></div>
+    </div>
+    <div class="pair">
+      <div><h2>Read the differences, not a score.</h2><p>Open any answer beside the original. Changed words are marked the way a code diff marks them, and answers that broke a format, called a different tool or came back much shorter are flagged.</p></div>
+      <div class="fig"><div class="two">
+        <div><span class="who">fake-small, recorded</span>Fake answer from fake-<del>small </del>to: Your <del>site charged my card twice for order 48213 (one pair of</del></div>
+        <div><span class="who">fake-terse, replayed</span>Fake answer from fake-<ins>terse </ins>to: Your<span class="verdict"><span class="flag"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14V2.5M4 3h7.5l-1.8 3 1.8 3H4"/></svg>flagged</span>: much shorter</span></div>
+      </div></div>
+    </div>
+  </div></section>
+
+  <section id="yours"><div class="wrap"><h2 class="vh">Plain facts</h2><div class="facts">
+    <div class="fact"><h3>It runs on your machine.</h3><p>Depth Chart listens on 127.0.0.1 only. There is no account, no server of ours in the path and no telemetry.</p></div>
+    <div class="fact"><h3>Your keys stay yours.</h3><p>Keys pass through to the provider and are never written to disk. Replays use the keys in your environment, or ones you paste into the page for the session.</p></div>
+    <div class="fact"><h3>Plain files, in your project.</h3><p>Recordings and runs are JSON files in a folder. Keep the calls that matter as test cases and commit them.</p></div>
+    <div class="fact"><h3>Works from the terminal.</h3><p><span class="mono">depthchart replay</span> prints the same figures as a table, or as JSON with <span class="mono">--json</span>, so a model change can be checked in a script.</p></div>
+  </div></div></section>
+
+  <section class="price" id="price"><div class="wrap">
+    <h2>Free on your machine.</h2>
+    <p>Everything on this page is free and stays that way. A paid add-on for sharing runs with a team is planned.</p>
+    <div class="cta">
+      <span class="cmd"><span class="p" aria-hidden="true">$</span><code>npm i -g depthchart-cli</code><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></span>
+      <a class="btn" href="https://github.com/JayGadhia1/depthchart#readme">Read the docs</a>
+    </div>
+  </div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.2.0</span>
+  <a href="https://github.com/JayGadhia1/depthchart#readme">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

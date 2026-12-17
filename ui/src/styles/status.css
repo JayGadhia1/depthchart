@@ -1,0 +1,9 @@
+/* The Status page: one pane of sections, each a quiet heading over a table or a list of facts.
+   No boxes: the rows and facts end in the hairlines the components already draw. */
+.status-head { margin: 0; padding: 20px 16px 6px; font-size: 12px; font-weight: 500; color: var(--text-2); }
+.status-section:first-child .status-head { padding-top: 14px; }
+/* the heading already gives the facts their space above; a long folder is cut short, whole in its title */
+.status-section .props { padding-top: 6px; }
+.status-section .props dd { white-space: nowrap; }
+/* "Loading…" and "None" */
+.status-line { margin: 0; padding: 8px 16px; color: var(--text-3); }

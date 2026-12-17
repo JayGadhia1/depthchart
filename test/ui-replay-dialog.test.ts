@@ -1,0 +1,303 @@
+import { readFile } from 'node:fs/promises';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import type { Estimate } from '../src/shared/types.js';
+import {
+  ESTIMATE_TILDE_NOTE,
+  estimateCost,
+  estimateNotes,
+  estimateTotal,
+  priceSources,
+  refusedText,
+  replayTitle,
+  RUN_SETTLE_MS,
+  runClickCounts,
+} from '../ui/src/replay.js';
+
+// Components are loaded by path at run time: the type-check of test/ does not compile JSX.
+const dialog = () => import('../ui/src/components/ReplayDialog.tsx' as string);
+
+// ---- Run cannot be pressed by the click that asked for the estimate
+
+it('ignores a click on Run that comes too soon after the estimate, or is the second of a double-click', () => {
+  const arrived = 10_000;
+  expect(RUN_SETTLE_MS).toBe(600);
+  expect(runClickCounts(arrived, arrived + 100, 1)).toBe(false);
+  expect(runClickCounts(arrived, arrived + 599, 1)).toBe(false);
+  expect(runClickCounts(arrived, arrived + 600, 1)).toBe(true);
+  // a click from the keyboard has a detail of 0
+  expect(runClickCounts(arrived, arrived + 2000, 0)).toBe(true);
+  // the second click of a double-click, however late
+  expect(runClickCounts(arrived, arrived + 2000, 2)).toBe(false);
+});
+
+it('draws Estimate and Run as two buttons, so a click on one never lands on the other', async () => {
+  const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
+  expect(src).toMatch(/key="estimate"/);
+  expect(src).toMatch(/key="run"/);
+  expect(src).toMatch(/runClickCounts\(/);
+});
+
+// ---- the words a person reads before spending
+
+const target = (provider: 'openai' | 'anthropic' | 'google', model: string) => ({ id: `${provider}-${model}`, provider, model });
+const bundled = { source: 'bundled' as const, asOf: '2026-11-03' };
+const override = { source: 'override' as const, asOf: '2026-12-01' };
+function estimate(perTarget: Array<Partial<Estimate['perTarget'][number]> & { model: string }>): Estimate {
+  return {
+    requests: perTarget.length * 24,
+    maxRequests: perTarget.length * 72,
+    cannotReplay: [],
+    fromCases: 0,
+    undercounted: 0,
+    perTarget: perTarget.map(({ model, ...rest }) => ({
+      target: target('anthropic', model),
+      inputTokens: 100,
+      outputTokens: 20,
+      costUsd: null,
+      estimated: false,
+      price: null,
+      maxOutputTokens: null,
+      upToUsd: null,
+      noOutputLimit: 0,
+      priceCheck: null,
+      priceWarning: null,
+      assumedImages: 0,
+      imageNote: null,
+      documentPages: 0,
+      unboundedDocuments: 0,
+      textFiles: 0,
+      pdfDocuments: 0,
+      pdfAllowanceUsd: null,
+      documentNote: null,
+      ceilingNotes: [],
+      ...rest,
+    })),
+    overCap: false,
+    missingKeys: [],
+    confirm: 'c',
+  };
+}
+
+it('names how many calls a replay sends in its title', () => {
+  expect(replayTitle(24, 'all')).toBe('Replay 24 calls');
+  expect(replayTitle(24, 10)).toBe('Replay 10 calls');
+  expect(replayTitle(7, 10)).toBe('Replay 7 calls');
+  expect(replayTitle(1, 'all')).toBe('Replay 1 call');
+});
+
+it('gives each model’s cost, marked ~ when it rests on estimated tokens', () => {
+  expect(estimateCost({ costUsd: 0.021, estimated: false })).toBe('about $0.021');
+  expect(estimateCost({ costUsd: 0.021, estimated: true })).toBe('~$0.021');
+  expect(estimateCost({ costUsd: null, estimated: false })).toBe('no price on file');
+});
+
+it('adds up the total, and says when part of it has no price', () => {
+  expect(estimateTotal(estimate([{ model: 'a', costUsd: 0.021, price: bundled }, { model: 'b', costUsd: 0.004, price: bundled }]))).toBe('about $0.025');
+  expect(estimateTotal(estimate([{ model: 'a', costUsd: 0.021, price: bundled, estimated: true }, { model: 'b', costUsd: 0.004, price: bundled }]))).toBe('~$0.025');
+  expect(estimateTotal(estimate([{ model: 'a', costUsd: 0.021, price: bundled }, { model: 'b' }]))).toBe('about $0.021 + unknown');
+  expect(estimateTotal(estimate([{ model: 'a' }, { model: 'b' }]))).toBe('unknown');
+});
+
+it('says where the prices came from, naming each source, and which models have none', () => {
+  expect(priceSources(estimate([{ model: 'a', costUsd: 0.02, price: bundled }]))).toBe('Prices from Depth Chart’s table, 3 Nov 2026.');
+  expect(priceSources(estimate([{ model: 'a', costUsd: 0.02, price: override, priceCheck: 'not-lower' }]))).toBe('Prices from depthchart/prices.json.');
+  expect(priceSources(estimate([{ model: 'a', costUsd: 0.02, price: override, priceCheck: 'not-lower' }, { model: 'b', costUsd: 0.01, price: bundled }]))).toBe(
+    'Prices from depthchart/prices.json for a; Depth Chart’s table, 3 Nov 2026, for b.',
+  );
+  expect(priceSources(estimate([{ model: 'a', costUsd: 0.02, price: bundled }, { model: 'gemini-3-flash' }]))).toBe(
+    'Prices from Depth Chart’s table, 3 Nov 2026. None on file for gemini-3-flash: add it to depthchart/prices.json.',
+  );
+  expect(priceSources(estimate([{ model: 'x' }, { model: 'y' }]))).toBe('None on file for x and y: add it to depthchart/prices.json.');
+});
+
+it('labels every price from depthchart/prices.json that could not be checked, or is lower than Depth Chart’s own', () => {
+  const unchecked = { costUsd: 0.02, price: override, priceCheck: 'unchecked' as const };
+  const lower = { costUsd: 0.02, price: override, priceCheck: 'lower' as const };
+  expect(priceSources(estimate([{ model: 'a', ...unchecked }, { model: 'b', ...unchecked }]))).toBe('Prices from depthchart/prices.json, not checked.');
+  expect(priceSources(estimate([{ model: 'a', ...lower }]))).toBe('Prices from depthchart/prices.json, lower than Depth Chart’s price.');
+  expect(priceSources(estimate([{ model: 'a', ...unchecked }, { model: 'b', ...lower }, { model: 'c', costUsd: 0.01, price: bundled }]))).toBe(
+    'Prices from depthchart/prices.json, not checked, for a; depthchart/prices.json, lower than Depth Chart’s price, for b; Depth Chart’s table, 3 Nov 2026, for c.',
+  );
+});
+
+it('says what the run could cost at most, and which models nothing bounds', () => {
+  const priced = { costUsd: 0.002, price: bundled };
+  expect(estimateNotes(estimate([{ model: 'a', ...priced, upToUsd: 0.0094 }]))).toContain('Up to $0.0094 if every answer runs to its output limit.');
+  expect(estimateNotes(estimate([{ model: 'a', ...priced, upToUsd: 0.0094 }, { model: 'b', ...priced, upToUsd: 0.038, estimated: true }]))).toContain(
+    'Up to $0.0094 on a and ~$0.038 on b if every answer runs to its output limit.',
+  );
+  const open = estimateNotes(
+    estimate([
+      { model: 'a', ...priced, noOutputLimit: 3 },
+      { model: 'b', ...priced, noOutputLimit: 3 },
+      { model: 'c', ...priced, upToUsd: 0.05 },
+    ]),
+  );
+  expect(open).toContain('Up to $0.05 on c if every answer runs to its output limit.');
+  expect(open).toContain('a and b: 3 calls set no output limit, so the cost has no upper bound short of each model’s own maximum.');
+  expect(estimateNotes(estimate([{ model: 'a', ...priced, noOutputLimit: 1 }]))).toContain(
+    '1 call sets no output limit, so the cost has no upper bound short of the model’s own maximum.',
+  );
+  // with no price there is no cost to bound
+  expect(estimateNotes(estimate([{ model: 'a', noOutputLimit: 3 }])).join(' ')).not.toMatch(/Up to|upper bound/);
+});
+
+it('says how much of the worst case allows for PDFs, with what it allows for right after it', () => {
+  const documentNote =
+    '1 PDF page is counted at 4,600 tokens each (3,000 for its text and 1,600 for its image). The most it can cost counts the PDF at 600 pages, the most pages a provider accepts in one request, whatever it shows.';
+  const cache = 'The most it can cost prices a one-hour cache write at 2x the input rate.';
+  const pdf = { costUsd: 0.02, price: bundled, upToUsd: 11.2, pdfDocuments: 1, pdfAllowanceUsd: 11.04, documentPages: 1, documentNote, ceilingNotes: [cache] };
+  const notes = estimateNotes(estimate([{ model: 'a', ...pdf }]));
+  const upTo = notes.indexOf('Up to $11.20, of which $11.04 allows for 1 PDF, if every answer runs to its output limit.');
+  expect(upTo).toBeGreaterThan(-1);
+  // what the worst case allows for follows it: the document's note, then each of the others
+  expect(notes.slice(upTo + 1, upTo + 3)).toEqual([documentNote, cache]);
+  // several models: the allowance goes with each one's figure, and each note is said once
+  const two = estimateNotes(estimate([{ model: 'a', ...pdf, pdfDocuments: 2 }, { model: 'b', ...pdf, upToUsd: 0.05, pdfDocuments: 0, pdfAllowanceUsd: null }]));
+  expect(two).toContain('Up to $11.20 on a (of which $11.04 allows for 2 PDFs) and $0.05 on b if every answer runs to its output limit.');
+  expect(two.filter((line) => line === cache)).toHaveLength(1);
+  // the PDF may come from a kept case or from a recording with no counts of its own: neither is claimed
+  expect(notes.join(' ')).not.toContain('kept case');
+  // no worst case, or no PDF: nothing about it
+  const open = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, noOutputLimit: 1, pdfDocuments: 1 }]));
+  expect(open.join(' ')).not.toMatch(/allows for/);
+  expect(estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }])).join(' ')).not.toContain('PDF');
+});
+
+it('names the provider of two models with one id, in the estimate’s table and in its notes', async () => {
+  const twin = estimate([
+    { model: 'fake-small', target: target('openai', 'fake-small'), costUsd: 0.01, price: bundled, upToUsd: 0.01 },
+    { model: 'fake-small', target: target('google', 'fake-small'), costUsd: 0.02, price: bundled, upToUsd: 0.02 },
+    { model: 'fake-terse', target: target('openai', 'fake-terse'), costUsd: 0.03, price: bundled, upToUsd: 0.03 },
+  ]);
+  expect(estimateNotes(twin)).toContain('Up to $0.01 on fake-small (OpenAI), $0.02 on fake-small (Google) and $0.03 on fake-terse if every answer runs to its output limit.');
+  const { EstimateTable } = await dialog();
+  const html = renderToStaticMarkup(createElement(EstimateTable, { estimate: twin, upstreams: { openai: 'http://127.0.0.1:4663/v1', anthropic: 'http://127.0.0.1:4663' } }));
+  expect(html).toContain('>fake-small<span class="t3 prov">OpenAI</span></td>');
+  expect(html).toContain('>fake-small<span class="t3 prov">Google</span></td>');
+  expect(html).toContain('>fake-terse</td>');
+});
+
+it('says how many requests the run can send with its retries', () => {
+  expect(estimateNotes(estimate([{ model: 'a' }]))).toContain(
+    'With retries, at most 72 requests in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.',
+  );
+});
+
+it('gives the reason for counts it assumed, once each, and says which calls came from kept cases', () => {
+  const imageNote = '2 images are counted at 48,169 tokens each, the most openai counts for one image; the real count depends on each image’s size and the model.';
+  const documentNote = '1 PDF page is counted at 4,600 tokens each (3,000 for its text and 1,600 for its image).';
+  const notes = estimateNotes({
+    ...estimate([
+      { model: 'a', costUsd: 0.4, price: bundled, estimated: true, assumedImages: 2, imageNote, documentPages: 1, documentNote },
+      { model: 'b', costUsd: 0.4, price: bundled, estimated: true, assumedImages: 2, imageNote, documentPages: 1, documentNote },
+    ]),
+    fromCases: 3,
+    undercounted: 1,
+  });
+  expect(notes.filter((line) => line === imageNote)).toHaveLength(1);
+  expect(notes.filter((line) => line === documentNote)).toHaveLength(1);
+  expect(notes).toContain(ESTIMATE_TILDE_NOTE);
+  expect(notes).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
+  expect(notes).toContain('3 calls come from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.');
+  expect(ESTIMATE_TILDE_NOTE).toBe(
+    '~ marks a cost built on token counts Depth Chart estimated: where the provider reported none, where the request holds more than was recorded, or where an image or a document is assumed.',
+  );
+});
+
+it('says nothing it has no reason to: no ~, no assumed counts, no kept cases', () => {
+  const notes = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]));
+  expect(notes).toEqual([
+    'Prices from Depth Chart’s table, 3 Nov 2026.',
+    'Up to $0.05 if every answer runs to its output limit.',
+    'With retries, at most 72 requests in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.',
+  ]);
+});
+
+it('draws each note under the estimate as one quiet line', async () => {
+  const { EstimateNotes } = await dialog();
+  const shown = estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]);
+  const html = renderToStaticMarkup(createElement(EstimateNotes, { estimate: shown, cap: null, canRaiseCap: true, onRaiseCap: () => undefined }));
+  expect(html.match(/<p class="line t3">/g)).toHaveLength(estimateNotes(shown).length);
+  for (const line of estimateNotes(shown)) expect(html).toContain(`<p class="line t3">${line}</p>`);
+});
+
+// The server's own words for a code that is too old or already used (src/replay/engine.ts).
+const EXPIRED = 'this confirmation code is more than 10 minutes old; estimate the run again';
+const USED = 'this confirmation code has already started a run; estimate the run again';
+
+it('says how long an estimate can start a run when, and only when, the start was refused for an old or used code', () => {
+  const rule = 'An estimate can start one run, within 10 minutes of being made.';
+  expect(refusedText(409, EXPIRED)).toBe(`${EXPIRED}. ${rule}`);
+  expect(refusedText(409, USED)).toBe(`${USED}. ${rule}`);
+  // any other refusal or failure is said as it is
+  expect(refusedText(409, 'this confirmation code is not known; estimate the run again')).toBe('this confirmation code is not known; estimate the run again');
+  expect(refusedText(401, 'Depth Chart was restarted. Reload this page to reconnect.')).toBe('Depth Chart was restarted. Reload this page to reconnect.');
+  expect(refusedText(0, 'Failed to fetch')).toBe('Failed to fetch');
+  expect(refusedText(500, EXPIRED)).toBe(EXPIRED);
+});
+
+it('knows the server’s words for an old or used code, so a change there is caught here', async () => {
+  const engine = await readFile('src/replay/engine.ts', 'utf8');
+  expect(engine).toContain(`'${EXPIRED}'`);
+  expect(engine).toContain(`'${USED}'`);
+});
+
+// ---- the focus stays where a person expects
+
+it('keeps a button that is only busy focusable, ignoring its click, and never sends the focus to Cancel', async () => {
+  const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
+  // Estimate, Run and Raise the cap wait on a request: aria-disabled keeps the focus on them
+  expect(src).toMatch(/key="estimate"[^>]*aria-disabled=\{!canEstimate\}/);
+  expect(src).toMatch(/key="run"[^>]*aria-disabled=\{!ready\}/);
+  expect(src).toMatch(/aria-disabled=\{!canRaiseCap\}/);
+  expect(src).not.toMatch(/(?<!aria-)disabled=\{!(canEstimate|ready|canRaiseCap)\}/);
+  // when the focused control goes, the dialog never lands on Cancel
+  expect(src).toMatch(/<Button variant="quiet" data-avoid-focus onClick=\{onClose\}>/);
+});
+
+it('keeps the focus in a key field whose save failed, with the error read out with it', async () => {
+  const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
+  const keyField = src.slice(src.indexOf('export function KeyField'));
+  expect(keyField).toMatch(/catch \(err\) \{[^}]*input\.current\?\.focus\(\)/);
+  expect(keyField).toMatch(/aria-disabled=\{saving\}/);
+});
+
+// ---- the fine print is two short lines, and the estimate stays inside the dialog
+
+it('keeps the fine print to the billing line and the price line, and the ten minutes to a refused start', async () => {
+  const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
+  expect(src).toContain('<span className="note">Billed to your provider accounts. Nothing is sent until you press Run.</span>');
+  expect(src).not.toMatch(/within \$\{ESTIMATE_MINUTES\}|minutes\./);
+  expect(src).not.toContain('Tokens are counted');
+});
+
+it('keeps the estimate table’s last column inside the dialog’s padding, cutting a long model id instead', async () => {
+  const css = await readFile('ui/src/styles/components.css', 'utf8');
+  expect(css).toMatch(/\.est td:last-child\s*\{[^}]*padding-right:\s*16px/);
+  expect(css).toMatch(/\.est td\.mono\s*\{[^}]*max-width:[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
+});
+
+// ---- a field's hint and error are read out with it
+
+it('ties a model id’s error to its field, and marks the field invalid', async () => {
+  const { TargetRow } = await dialog();
+  const html = renderToStaticMarkup(
+    createElement(TargetRow, { index: 0, provider: 'openai', model: '', problem: 'Type a model id.', removable: false, onChange: () => undefined, onRemove: () => undefined }),
+  );
+  const input = html.match(/<input[^>]*>/)![0];
+  expect(input).toContain('aria-invalid="true"');
+  const described = input.match(/aria-describedby="([^"]+)"/)![1];
+  expect(html).toMatch(new RegExp(`id="${described}"[^>]*>Type a model id\\.<`));
+});
+
+it('ties a key field’s hint to it', async () => {
+  const { KeyField } = await dialog();
+  const html = renderToStaticMarkup(createElement(KeyField, { provider: 'openai', host: 'api.openai.com', onSaved: () => undefined }));
+  const input = html.match(/<input[^>]*type="password"[^>]*>/)![0];
+  const described = input.match(/aria-describedby="([^"]+)"/)![1];
+  expect(html).toMatch(new RegExp(`id="${described}"[^>]*>Kept in memory`));
+  expect(html).toContain('Sent to api.openai.com');
+});

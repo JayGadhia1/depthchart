@@ -1,0 +1,156 @@
+/*
+ * The Depth Chart landing page. Lifted from the landing mockup (and its tokens from the
+ * app's, docs/brand.md); test/site.test.ts measures every text colour here against what
+ * it sits on, in both themes. Departures from the mockup, each for a reason:
+ * --accent (light) is the app's #985d00, not #a56a00, which is 4.2:1 on --soft; the
+ * install command's "$" and Copy button take their colours from tokens (--cmd-dim,
+ * --cmd-key) instead of opacity, so they can be measured, and "$" is stronger in dark,
+ * where 55% gave 3.9:1.
+ */
+
+/* The two typefaces, bundled from @fontsource-variable (their licences are beside them). */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(assets/fonts/inter-latin-wght-normal.woff2) format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url(assets/fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");
+}
+
+:root {
+  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Light, the default. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --soft: #f7f7f8; --line: rgba(0,0,0,.09); --line-2: rgba(0,0,0,.16);
+  --text: #1f1f22; --text-2: #55555c; --text-3: #6c6c74; --accent: #985d00;
+  --btn: #1f1f22; --btn-text: #ffffff; --code: #f7f7f8;
+  --cmd-dim: rgba(255,255,255,.55); --cmd-key: rgba(255,255,255,.14);
+  --differs: #1a66d6; --flag: #a85400; --good: #177a48; --fail: #c62b34;
+  --add: #dafbe1; --add-ink: #116329; --del: #ffebe9; --del-ink: #a0111f;
+  --frame: 0 30px 80px -30px rgba(0,0,0,.35), 0 0 0 1px rgba(0,0,0,.1);
+}
+
+/* Dark, when the system asks for it. Every token above has its dark value here. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #131314; --soft: #1b1b1d; --line: rgba(255,255,255,.09); --line-2: rgba(255,255,255,.17);
+    --text: #e9e9ec; --text-2: #a6a6ad; --text-3: #8c8c94; --accent: #e3ad42;
+    --btn: #e9e9ec; --btn-text: #131314; --code: #1b1b1d;
+    --cmd-dim: rgba(19,19,20,.62); --cmd-key: rgba(19,19,20,.14);
+    --differs: #6ea8ff; --flag: #f0a04b; --good: #4fc98f; --fail: #f47078;
+    --add: rgba(46,160,67,.2); --add-ink: #8ddfa5; --del: rgba(248,81,73,.17); --del-ink: #ffa39e;
+    --frame: 0 40px 100px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.12);
+  }
+}
+
+* { box-sizing: border-box; }
+/* a link to a section lands below the sticky header, not under it */
+html { scroll-padding-top: 56px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+code { font: inherit; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+.mono { font-family: var(--mono); }
+.t2 { color: var(--text-2); } .t3 { color: var(--text-3); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* for a screen reader only */
+.vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* nav */
+.nav { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 28px; height: 56px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+.brand svg { width: 18px; height: 18px; }
+.nav a.l { font-size: 14px; color: var(--text-2); } .nav a.l:hover { color: var(--text); }
+.nav .sp { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-2); font-weight: 500; font-size: 14px; white-space: nowrap; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--btn); border-color: var(--btn); color: var(--btn-text); } .btn.primary:hover { opacity: .88; }
+
+/* hero */
+.hero { padding: 88px 0 40px; }
+h1 { margin: 0; max-width: 16ch; font-size: clamp(36px, 5.4vw, 60px); line-height: 1.04; font-weight: 600; letter-spacing: -.035em; }
+.hero p.lede { margin: 20px 0 0; max-width: 56ch; font-size: 19px; line-height: 1.5; color: var(--text-2); }
+.cta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+.cmd { display: inline-flex; align-items: center; gap: 12px; height: 40px; padding: 0 6px 0 14px; border-radius: 8px; background: var(--btn); color: var(--btn-text); font: 500 14px var(--mono); }
+.cmd .p { color: var(--cmd-dim); } .cmd button { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--cmd-key); color: inherit; font: 500 12.5px var(--sans); cursor: pointer; }
+/* the amber ring would not show on the light pill of the dark theme; the pill's own text colour does in both */
+.cmd button:focus-visible { outline-color: var(--btn-text); }
+/* without copy.js the button stays hidden; the pill keeps even ends */
+.cmd:has(> button[hidden]) { padding-right: 14px; }
+/* the box is one line tall: the command never wraps inside it */
+.cmd code { white-space: nowrap; }
+.under { margin-top: 14px; font-size: 14px; color: var(--text-3); }
+
+/* the product itself: a real screenshot of the demo in a window frame */
+.product { margin: 48px 0 0; }
+.shot { border-radius: 12px; overflow: hidden; box-shadow: var(--frame); background: var(--soft); }
+.shot .bar { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--text-3); }
+.shot .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); } .shot .bar span { margin-left: 10px; }
+.shot img { display: block; width: 100%; height: auto; aspect-ratio: 1540 / 784; }
+.product figcaption { margin-top: 16px; font-size: 13px; color: var(--text-2); }
+
+/* statements */
+.part { padding: 96px 0 0; }
+.pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; align-items: start; padding: 40px 0; border-top: 1px solid var(--line); }
+.pair h2 { margin: 0; font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.025em; max-width: 18ch; }
+.pair p { margin: 12px 0 0; color: var(--text-2); max-width: 46ch; }
+.fig { border: 1px solid var(--line); border-radius: 10px; background: var(--soft); overflow: hidden; font-size: 13px; }
+/* wraps rather than scrolls where the figure is narrower than the line */
+.fig pre { margin: 0; padding: 16px 18px; font: 13px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } .fig .c { color: var(--text-3); }
+/* rows 34 px tall from padding rather than a fixed height, so a cell can wrap, with room
+   above and below, where the figure is too narrow for the table; ids and figures stay whole */
+.fig table { width: 100%; border-collapse: collapse; } .fig td { padding: 7px 14px; border-bottom: 1px solid var(--line); } .fig tr:last-child td { border-bottom: 0; } .fig td.r { text-align: right; font-variant-numeric: tabular-nums; }
+.fig td .mono, .fig td.mono { white-space: nowrap; }
+.fig tr.total td { font-weight: 600; }
+.fig .line { margin: 0; padding: 0 14px 12px; font-size: 12px; color: var(--text-3); }
+.fig .foot { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg); } .fig .foot .note { flex: 1; font-size: 12px; color: var(--text-3); }
+.fig .two { display: grid; grid-template-columns: 1fr 1fr; } .fig .two > div { padding: 14px 16px 16px; line-height: 1.6; } .fig .two > div + div { border-left: 1px solid var(--line); }
+.fig .who { display: block; margin-bottom: 6px; font: 12px var(--mono); color: var(--text-3); }
+.fig .verdict { display: block; margin-top: 10px; color: var(--text-2); }
+.fig .verdict svg { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+ins { text-decoration: none; background: var(--add); color: var(--add-ink); border-radius: 2px; } del { background: var(--del); color: var(--del-ink); border-radius: 2px; }
+.good { color: var(--good); } .bad { color: var(--fail); } .flag { color: var(--flag); } .star { color: var(--accent); }
+
+/* plain facts */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; border-top: 1px solid var(--line); margin-top: 96px; }
+.fact { padding: 28px 0; border-bottom: 1px solid var(--line); } .fact h3 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; } .fact p { margin: 6px 0 0; color: var(--text-2); max-width: 48ch; }
+
+/* price and end */
+.price { padding: 96px 0; text-align: left; }
+.price h2 { margin: 0; font-size: clamp(28px, 4vw, 40px); line-height: 1.1; font-weight: 600; letter-spacing: -.03em; }
+.price p { margin: 14px 0 0; max-width: 60ch; color: var(--text-2); font-size: 18px; }
+footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font-size: 14px; color: var(--text-3); }
+footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; } footer .sp { flex: 1; }
+
+@media (max-width: 860px) {
+  .hero { padding-top: 56px; } .pair { grid-template-columns: minmax(0, 1fr); gap: 20px; } .facts { grid-template-columns: minmax(0, 1fr); }
+  .nav a.l { display: none; } .fig .two { grid-template-columns: minmax(0, 1fr); } .fig .two > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .part, .price { padding-top: 64px; } .facts { margin-top: 64px; }
+}
+
+/* A phone: tighter cells, and the estimate's rows in two lines (where the requests go under
+   the model, the cost under the count), so nothing is cut off or scrolls sideways at 360 px. */
+@media (max-width: 560px) {
+  /* the install command's box fits a 360 px screen with "Copied" in its button */
+  .cmd { gap: 8px; padding-left: 12px; font-size: 13px; }
+  .fig td { padding: 7px 10px; }
+  .fig .est, .fig .est tbody { display: block; }
+  .fig .est tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .fig .est tr:last-child { border-bottom: 0; }
+  .fig .est td { display: block; padding: 0; border: 0; }
+  .fig .est td.to { grid-column: 1; grid-row: 2; }
+  .fig .est td.cost { grid-column: 2; }
+}

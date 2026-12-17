@@ -1,0 +1,108 @@
+{
+  "note": "Made-up prices for the demo's fake models, so that the no-cost demo can show costs. They are not the price of any real model; Depth Chart reads only the provider:model entries.",
+  "openai:fake-small": {
+    "inputPerMTok": 1,
+    "outputPerMTok": 4,
+    "asOf": "2026-12-17"
+  },
+  "openai:fake-terse": {
+    "inputPerMTok": 0.5,
+    "outputPerMTok": 2,
+    "asOf": "2026-12-17"
+  },
+  "openai:fake-wordy": {
+    "inputPerMTok": 2,
+    "outputPerMTok": 8,
+    "asOf": "2026-12-17"
+  },
+  "openai:fake-json-broken": {
+    "inputPerMTok": 0.25,
+    "outputPerMTok": 1,
+    "asOf": "2026-12-17"
+  },
+  "openai:fake-other-tool": {
+    "inputPerMTok": 1.5,
+    "outputPerMTok": 6,
+    "asOf": "2026-12-17"
+  },
+  "openai:fake-slow": {
+    "inputPerMTok": 0.75,
+    "outputPerMTok": 3,
+    "asOf": "2026-12-17"
+  },
+  "openai:fake-flaky": {
+    "inputPerMTok": 0.6,
+    "outputPerMTok": 2.4,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-small": {
+    "inputPerMTok": 1,
+    "outputPerMTok": 4,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-terse": {
+    "inputPerMTok": 0.5,
+    "outputPerMTok": 2,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-wordy": {
+    "inputPerMTok": 2,
+    "outputPerMTok": 8,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-json-broken": {
+    "inputPerMTok": 0.25,
+    "outputPerMTok": 1,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-other-tool": {
+    "inputPerMTok": 1.5,
+    "outputPerMTok": 6,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-slow": {
+    "inputPerMTok": 0.75,
+    "outputPerMTok": 3,
+    "asOf": "2026-12-17"
+  },
+  "anthropic:fake-flaky": {
+    "inputPerMTok": 0.6,
+    "outputPerMTok": 2.4,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-small": {
+    "inputPerMTok": 1,
+    "outputPerMTok": 4,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-terse": {
+    "inputPerMTok": 0.5,
+    "outputPerMTok": 2,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-wordy": {
+    "inputPerMTok": 2,
+    "outputPerMTok": 8,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-json-broken": {
+    "inputPerMTok": 0.25,
+    "outputPerMTok": 1,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-other-tool": {
+    "inputPerMTok": 1.5,
+    "outputPerMTok": 6,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-slow": {
+    "inputPerMTok": 0.75,
+    "outputPerMTok": 3,
+    "asOf": "2026-12-17"
+  },
+  "google:fake-flaky": {
+    "inputPerMTok": 0.6,
+    "outputPerMTok": 2.4,
+    "asOf": "2026-12-17"
+  }
+}

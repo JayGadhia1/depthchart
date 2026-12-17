@@ -1,0 +1,71 @@
+import type { Command } from './args.js';
+
+const SECTIONS: Record<Command, string> = {
+  start: `depthchart [start] [options]
+  Records the model calls your app sends through Depth Chart, and shows them in your browser.
+
+  --port <n>                  Port to listen on (default 4664)
+  --dir <path>                Project folder; recordings go in <path>/.depthchart (default: current folder)
+  --openai-upstream <url>     Where OpenAI-format calls are forwarded (default https://api.openai.com/v1)
+  --anthropic-upstream <url>  Where Anthropic-format calls are forwarded (default https://api.anthropic.com)
+  --no-open                   Do not open the browser`,
+
+  run: `depthchart run [options] -- <command...>
+  Runs the command with OPENAI_BASE_URL and ANTHROPIC_BASE_URL pointing at Depth Chart, so its
+  model calls are recorded, and exits with the command's exit code. Uses the Depth Chart already
+  running for the folder, or starts one for as long as the command runs.
+
+  Calls are forwarded where they would have gone without Depth Chart: to the address the command's
+  own OPENAI_BASE_URL or ANTHROPIC_BASE_URL named, if it had one, unless an upstream flag says
+  otherwise. A Depth Chart already running keeps its own settings: with one running, the flags
+  and a different address in those variables are refused.
+
+  --port <n>, --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start`,
+
+  status: `depthchart status [--dir <path>] [--json]
+  The version, whether Depth Chart is running for the folder and where, and what is stored there.
+  Needs no running server.`,
+
+  groups: `depthchart groups [--dir <path>] [--json]
+  The prompts recorded, each a group of calls: id, name, calls, kept, last seen and models.`,
+
+  calls: `depthchart calls <prompt> [--dir <path>] [--json]
+  The calls of one prompt, newest first. <prompt> is the prompt's id or its exact name.`,
+
+  replay: `depthchart replay <prompt> --on <provider:model> [--on ...] [options]
+  Replays the prompt's calls on one to three other models, then prints for each model the cost per
+  1,000 calls, the median time, and how many answers are the same, differ, are flagged, could not
+  be measured (shown only when there are any) or failed. Each answer sent is counted once, so a
+  flagged answer is not also counted as differing.
+  The estimate is printed first, and nothing is sent until you answer yes.
+
+  --on <provider:model>       A model to replay on; the provider is openai, anthropic or google
+  --limit <n>                 Replay only the n newest calls
+  --cap <n>                   The most requests the run may send (default 200, at most 5000)
+  --yes                       Do not ask before sending
+  --json                      Print the finished run as JSON
+  --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start
+
+  Keys are read from the environment only: OPENAI_API_KEY, ANTHROPIC_API_KEY and
+  GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.`,
+};
+
+export const helpFor = (command: Command): string => SECTIONS[command];
+
+export function fullHelp(): string {
+  return [
+    `depthchart: record the model calls your app makes, then replay them on other models
+
+Usage:
+  depthchart [start] [options]                 Record, and show the calls in your browser
+  depthchart run [options] -- <command...>     Run a command and record its model calls
+  depthchart status [--dir <path>] [--json]    What is recorded, and whether Depth Chart is running
+  depthchart groups [--dir <path>] [--json]    The prompts recorded
+  depthchart calls <prompt> [options]          The calls of one prompt
+  depthchart replay <prompt> --on <provider:model> [options]
+                                               Replay a prompt on other models and compare
+  depthchart --version                         Print the version
+  depthchart <command> --help                  Help for one command`,
+    ...Object.values(SECTIONS),
+  ].join('\n\n');
+}

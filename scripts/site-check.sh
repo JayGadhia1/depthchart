@@ -1,0 +1,202 @@
+#!/bin/sh
+# Builds the landing page's image as Railway does (the repository root as the context,
+# site/Dockerfile as the Dockerfile), runs it on 127.0.0.1:<port>, checks what it serves and
+# how, then stops and removes the container.
+#
+#   scripts/site-check.sh [port]        (pnpm site:check [port]; 4900 by default)
+#
+# It talks to 127.0.0.1:<port> only. docker build may pull the Caddy image site/Dockerfile names.
+# Exits 1 if any check fails, 2 on a bad port, 3 if the image cannot be built or started.
+set -u
+
+PORT=${1:-4900}
+case $PORT in '' | *[!0-9]*) echo "usage: scripts/site-check.sh [port]" >&2; exit 2 ;; esac
+if [ "$PORT" -lt 1024 ] || [ "$PORT" -gt 65535 ]; then echo "The port must be from 1024 to 65535." >&2; exit 2; fi
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+IMAGE=depthchart-site:check
+CONTEXT_IMAGE=depthchart-site:context
+NAME=depthchart-site-check-$$
+BASE=http://127.0.0.1:$PORT
+TMP=$(mktemp -d)
+FAILED=0
+CHECKS=0
+
+cleanup() {
+	docker rm -f "$NAME" >/dev/null 2>&1
+	docker rmi "$CONTEXT_IMAGE" >/dev/null 2>&1
+	rm -rf "$TMP"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+ok() { CHECKS=$((CHECKS + 1)); echo "ok    $*"; }
+fail() { CHECKS=$((CHECKS + 1)); FAILED=$((FAILED + 1)); echo "FAIL  $*"; }
+# is <what> <got> <want>
+is() { if [ "$2" = "$3" ]; then ok "$1: $2"; else fail "$1: got '$2', want '$3'"; fi; }
+
+# get <method> <path> [curl options...]: the status; the headers in $TMP/h, the body in $TMP/b
+get() {
+	method=$1 path=$2
+	shift 2
+	case $method in
+	GET) ;;
+	HEAD) set -- -I "$@" ;;
+	*) set -- -X "$method" "$@" ;;
+	esac
+	: >"$TMP/h"
+	: >"$TMP/b"
+	curl -s --path-as-is --max-time 10 -D "$TMP/h" -o "$TMP/b" -w '%{http_code}' "$@" "$BASE$path"
+}
+# header <name>: that header of the last response, or nothing
+header() { grep -i "^$1:" "$TMP/h" | head -n 1 | cut -d: -f2- | sed 's/^ *//' | tr -d '\r'; }
+
+CSP="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+PERMISSIONS="accelerometer=(), browsing-topics=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()"
+
+# secure <what>: the last response carries every security header, exactly, and no Server header
+secure() {
+	wrong=""
+	for pair in \
+		"Content-Security-Policy|$CSP" \
+		"X-Content-Type-Options|nosniff" \
+		"Referrer-Policy|strict-origin-when-cross-origin" \
+		"Permissions-Policy|$PERMISSIONS" \
+		"Cross-Origin-Opener-Policy|same-origin" \
+		"Cross-Origin-Resource-Policy|same-origin" \
+		"Strict-Transport-Security|max-age=31536000"; do
+		name=${pair%%|*} want=${pair#*|}
+		[ "$(header "$name")" = "$want" ] || wrong="$wrong $name"
+	done
+	if grep -qi '^server:' "$TMP/h"; then wrong="$wrong Server(present)"; fi
+	if [ -z "$wrong" ]; then ok "$1: the 7 security headers exact, no Server header"; else fail "$1: wrong or missing:$wrong"; fi
+}
+
+# page <method> <path> <status> <content type prefix> <cache-control or -> [curl options...]
+page() {
+	method=$1 path=$2 status=$3 type=$4 cache=$5
+	shift 5
+	got=$(get "$method" "$path" "$@")
+	ctype=$(header Content-Type)
+	cc=$(header Cache-Control)
+	problems=""
+	[ "$got" = "$status" ] || problems="$problems status $got (want $status);"
+	case $ctype in "$type"*) ;; *) problems="$problems Content-Type '$ctype' (want $type);" ;; esac
+	[ "$cache" = "-" ] || [ "$cc" = "$cache" ] || problems="$problems Cache-Control '$cc' (want '$cache');"
+	said="$method $path -> $got, $ctype"
+	[ "$cache" = "-" ] || said="$said, Cache-Control: $cc"
+	if [ -z "$problems" ]; then ok "$said"; else fail "$method $path:$problems"; fi
+}
+
+cd "$ROOT" || exit 3
+echo "Building site/Dockerfile from $ROOT, as Railway does…"
+if ! docker build -q -f site/Dockerfile -t "$IMAGE" . >"$TMP/build.log" 2>&1; then
+	cat "$TMP/build.log"
+	exit 3
+fi
+ok "docker build -f site/Dockerfile . -> $IMAGE"
+
+# The build context: only site/ may reach the builder.
+FROM=$(sed -n 's/^FROM //p' site/Dockerfile | head -n 1)
+if printf 'FROM %s\nCOPY . /context\n' "$FROM" | docker build -q -f - -t "$CONTEXT_IMAGE" . >"$TMP/context.log" 2>&1; then
+	is "build context, top level" "$(docker run --rm "$CONTEXT_IMAGE" ls -A /context | tr '\n' ' ' | sed 's/ $//')" "site"
+	docker rmi "$CONTEXT_IMAGE" >/dev/null 2>&1
+else
+	cat "$TMP/context.log"
+	fail "could not list the build context"
+fi
+
+# What the image holds: the pages' files and nothing else.
+WANT="/srv/404.html /srv/assets/favicon.svg /srv/assets/fonts/inter-LICENSE.txt /srv/assets/fonts/inter-latin-wght-normal.woff2 /srv/assets/fonts/jetbrains-mono-LICENSE.txt /srv/assets/fonts/jetbrains-mono-latin-wght-normal.woff2 /srv/assets/run-compare.jpg /srv/copy.js /srv/index.html /srv/robots.txt /srv/styles.css"
+is "files in /srv" "$(docker run --rm "$IMAGE" find /srv -type f | sort | tr '\n' ' ' | sed 's/ $//')" "$WANT"
+
+if ! docker run -d --name "$NAME" -e PORT="$PORT" -p "127.0.0.1:$PORT:$PORT" "$IMAGE" >/dev/null; then
+	echo "Could not start the container on 127.0.0.1:$PORT." >&2
+	exit 3
+fi
+tries=0
+until [ "$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 200 ]; do
+	tries=$((tries + 1))
+	if [ $tries -ge 40 ]; then
+		docker logs "$NAME"
+		echo "The container did not answer on $BASE/healthz." >&2
+		exit 3
+	fi
+	sleep 0.25
+done
+ok "running on 127.0.0.1:$PORT only: $(docker port "$NAME" | tr '\n' ' ' | sed 's/ $//')"
+is "runs as user" "$(docker exec "$NAME" id -un)" "caddy"
+
+# The page, its health check, and its error pages.
+page GET / 200 text/html "no-cache"
+secure "GET /"
+page HEAD / 200 text/html "no-cache"
+page GET /healthz 200 text/plain -
+is "GET /healthz body" "$(cat "$TMP/b")" "ok"
+page GET /404-test 404 text/html "no-cache"
+secure "GET /404-test"
+if grep -q "There is no page here." "$TMP/b"; then ok "GET /404-test body is site/404.html"; else fail "GET /404-test body is not site/404.html"; fi
+page GET /some/deeper/path 404 text/html "no-cache"
+page GET /assets/nothing.jpg 404 text/html "no-cache"
+# the not-found page is not a page of its own
+page GET /404.html 404 text/html "no-cache"
+page GET /robots.txt 200 text/plain "no-cache"
+is "robots.txt" "$(tr '\n' ' ' <"$TMP/b" | sed 's/ $//')" "User-agent: * Allow: /"
+page GET /styles.css 200 text/css "no-cache"
+page GET /copy.js 200 text/javascript "no-cache"
+
+# GET and HEAD only: the page, a missing address and the health check alike.
+# A refusal is never cached, under /assets/ either.
+for target in "POST /" "PUT /" "PATCH /" "DELETE /" "OPTIONS /" "POST /404-test" "POST /healthz" "OPTIONS /assets/run-compare.jpg"; do
+	method=${target% *} path=${target#* }
+	got=$(get "$method" "$path")
+	said="$method $path -> $got, Allow: '$(header Allow)', Cache-Control: '$(header Cache-Control)'"
+	if [ "$got" = 405 ] && [ "$(header Allow)" = "GET, HEAD" ] && [ "$(header Cache-Control)" = "no-cache" ]; then ok "$said"; else fail "$said"; fi
+done
+get POST / >/dev/null
+secure "POST /"
+
+# Nothing but the page's own files.
+for path in /README.md /Caddyfile /Dockerfile /site/README.md /etc/caddy/Caddyfile /../package.json /%2e%2e/package.json /..%2f..%2fetc/passwd /assets/prompt-models.jpg /assets/all-prompts.jpg /assets/ /assets/fonts/ /.dockerignore; do
+	got=$(get GET "$path")
+	is "GET $path" "$got" 404
+done
+
+# Fonts and images: their types, and cached for a week.
+page GET /assets/fonts/inter-latin-wght-normal.woff2 200 font/woff2 "public, max-age=604800"
+page GET /assets/fonts/jetbrains-mono-latin-wght-normal.woff2 200 font/woff2 "public, max-age=604800"
+page GET /assets/run-compare.jpg 200 image/jpeg "public, max-age=604800"
+page GET /assets/favicon.svg 200 image/svg+xml "public, max-age=604800"
+secure "GET /assets/run-compare.jpg"
+
+# Compression of the page.
+for encoding in gzip zstd; do
+	get GET / -H "Accept-Encoding: $encoding" >/dev/null
+	is "GET / with Accept-Encoding: $encoding, Content-Encoding" "$(header Content-Encoding)" "$encoding"
+done
+get GET / -H "Accept-Encoding: gzip, zstd" >/dev/null
+is "GET / with Accept-Encoding: gzip, zstd, Content-Encoding" "$(header Content-Encoding)" "zstd"
+is "GET / Vary" "$(header Vary)" "Accept-Encoding"
+get GET / >/dev/null
+is "GET / without Accept-Encoding, Content-Encoding" "$(header Content-Encoding)" ""
+got=$(get GET /404-test -H "Accept-Encoding: gzip, zstd")
+is "GET /404-test with Accept-Encoding: gzip, zstd, status and Content-Encoding" "$got $(header Content-Encoding)" "404 zstd"
+
+# No access log: nothing Caddy wrote names a visitor's address.
+docker logs "$NAME" >"$TMP/logs" 2>&1
+GATEWAY=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$NAME")
+if grep -Eq "remote_ip|client_ip|remote_addr|\"request\"" "$TMP/logs" || { [ -n "$GATEWAY" ] && grep -qF "$GATEWAY" "$TMP/logs"; }; then
+	fail "the container's log names a visitor's address"
+else
+	ok "the container's log ($(wc -l <"$TMP/logs" | tr -d ' ') lines) holds no request and no visitor's address"
+fi
+
+docker stop -t 5 "$NAME" >/dev/null && docker rm "$NAME" >/dev/null && ok "container stopped and removed"
+
+echo
+if [ $FAILED -eq 0 ]; then
+	echo "All $CHECKS checks passed."
+else
+	echo "$FAILED of $CHECKS checks failed."
+	exit 1
+fi

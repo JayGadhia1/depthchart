@@ -1,0 +1,75 @@
+{
+  "name": "depthchart-cli",
+  "version": "0.2.0",
+  "description": "Record the model calls your app makes, then replay them on other models.",
+  "keywords": [
+    "llm",
+    "language-model",
+    "openai",
+    "anthropic",
+    "proxy",
+    "record",
+    "replay",
+    "compare",
+    "model-migration",
+    "cli",
+    "local"
+  ],
+  "homepage": "https://github.com/JayGadhia1/depthchart",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JayGadhia1/depthchart.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JayGadhia1/depthchart/issues"
+  },
+  "author": "Jay Gadhia",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "depthchart": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.build.json && vite build --config ui/vite.config.ts",
+    "prepublishOnly": "pnpm clean && pnpm typecheck && pnpm test && pnpm test:build",
+    "depthchart": "tsx src/cli.ts",
+    "test:build": "pnpm build && vitest run --config vitest.build.config.ts",
+    "site:check": "sh scripts/site-check.sh",
+    "demo:fake": "tsx scripts/demo-fake.ts",
+    "demo:replay": "tsx scripts/demo-replay.ts",
+    "demo:real": "tsx src/cli.ts --dir examples/support-bot",
+    "demo:calls": "pnpm --dir examples/support-bot start"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.121",
+    "@ai-sdk/google": "4.0.141",
+    "@ai-sdk/openai": "4.0.136",
+    "ai": "7.1.7",
+    "zod": "4.6.7"
+  }
+}

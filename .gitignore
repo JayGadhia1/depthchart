@@ -1,0 +1,13 @@
+node_modules
+dist
+.depthchart
+
+# local agent and editor files
+.claude/
+.superpowers/
+.DS_Store
+
+# environment files, which can hold keys
+.env
+.env.*
+!.env.example

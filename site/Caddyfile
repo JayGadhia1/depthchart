@@ -1,0 +1,83 @@
+# Serves the Depth Chart landing page, as built by site/Dockerfile. Railway terminates TLS
+# in front of it and sets PORT. scripts/site-check.sh checks everything below.
+{
+	# no admin API, no certificates, no config written back to disk
+	admin off
+	auto_https off
+	persist_config off
+	# Caddy's own messages only. There is no access log (no `log` in the site below), and
+	# handler errors, whose entries carry the visitor's address, are not logged either.
+	log {
+		output stderr
+		exclude http.log.error
+	}
+}
+
+# Every response, error pages included, carries these.
+(headers) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "accelerometer=(), browsing-topics=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+:{$PORT:8080} {
+	import headers
+	root * /srv
+	encode zstd gzip
+
+	# fonts and images for a week; the page, its stylesheet and script are checked each time,
+	# and a refused method is never cached, under /assets/ either
+	@assets {
+		path /assets/*
+		method GET HEAD
+	}
+	header @assets Cache-Control "public, max-age=604800"
+	@rest {
+		not {
+			path /assets/*
+			method GET HEAD
+		}
+	}
+	header @rest Cache-Control "no-cache"
+
+	@other not method GET HEAD
+	handle @other {
+		header Allow "GET, HEAD"
+		respond 405
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# the not-found page is served only as the answer to a missing address, with its 404
+	handle /404.html {
+		error 404
+	}
+
+	handle {
+		# no directory listing: file_server lists a folder only when told to `browse`
+		file_server
+	}
+
+	handle_errors {
+		import headers
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		@missing expression {err.status_code} == 404
+		handle @missing {
+			rewrite * /404.html
+			file_server
+		}
+		handle {
+			respond "{err.status_code} {err.status_text}"
+		}
+	}
+}

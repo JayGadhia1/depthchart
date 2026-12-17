@@ -1,0 +1,54 @@
+# The Depth Chart landing page
+
+A static page: `index.html`, `404.html`, `styles.css`, `copy.js`, `robots.txt` and `assets/`. No build step and no framework. Open `index.html` from the file system, or serve this folder as it is; Railway serves it with Caddy (see [Hosting](#hosting)).
+
+- **Nothing loads from another origin.** The fonts, the icon and the screenshots are in `assets/`.
+- **No inline script or style**, so a strict content security policy can be put in front of it, and is. `copy.js` only makes the Copy buttons work; without it they stay hidden and the command can be selected by hand.
+- **Light and dark** follow the system setting (`prefers-color-scheme`). The screenshots are of the dark theme in both.
+- **Every link out goes to the repository**, `https://github.com/JayGadhia1/depthchart`.
+- **Not in the npm package.** `package.json` lists `dist`, `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md` under `files`.
+
+`test/site.test.ts` checks all of the above, on `404.html` too, measures the contrast of every text colour in both themes, checks the decided values below, and fails if a real model's name appears in the page. The page shows only the demo's fake models (`fake-small`, `fake-terse`, `fake-wordy`) with the demo's own figures, and its costs come from the demo's made-up prices, never a real model's.
+
+## Decided
+
+The open items of the draft page, as the owner decided them on 17 December 2026.
+
+| Item | Where | Value |
+|---|---|---|
+| Install command | The command beside each Copy button, in the hero and in the price section. Copy copies whatever the `<code>` says. | `npm i -g depthchart-cli`, the command the README's Install section leads with (`test/site.test.ts` checks they match). The package is `depthchart-cli` because npm refuses `depthchart` as too like the existing `depth-chart`; the command it installs is `depthchart`. It was run against the packed package before release. On a phone the box's gaps and type are a little smaller, so it fits a 360 px screen with "Copied" in its button (`test/site.test.ts` works the width out from `styles.css`). |
+| GitHub | "GitHub" in the header and in the footer. | `https://github.com/JayGadhia1/depthchart` |
+| Docs | "Docs" in the header and in the footer, and both "Read the docs" buttons. | `https://github.com/JayGadhia1/depthchart#readme` |
+| Changelog | "Changelog" in the footer. | `https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md` |
+| Price | The line under "Free on your machine." | "Everything on this page is free and stays that way. A paid add-on for sharing runs with a team is planned." |
+| Licence | The right of the footer. | "MIT licence", linked to `https://github.com/JayGadhia1/depthchart/blob/main/LICENSE` |
+
+Still by hand: the version in the footer ("Depth Chart 0.2.0") is written in the page, so it needs changing with each release.
+
+Not yet: Open Graph and Twitter card tags. Their image needs an absolute URL on the page's final domain, so they are added once the page has one.
+
+## Hosting
+
+Railway builds `site/Dockerfile` from the repository root (`railway.toml`), and `.dockerignore` sends it only `site/`. The image is Caddy on an exact Alpine tag, serving only the files the pages use: the two pages, `styles.css`, `copy.js`, `robots.txt`, the icon, the product shot, and the fonts with their licences. Never this file, the Dockerfile, the Caddyfile or the unused screenshots.
+
+`Caddyfile` listens on `PORT` (8080 when unset), with no admin API, no HTTPS of its own (Railway terminates TLS) and no access log. It answers `GET` and `HEAD` only, `/healthz` with 200, and any other address, `/404.html` itself included, with `404.html` and a 404, compressed like the rest; `404.html` names its files from the site's root, since it answers at any depth. Every response carries a content security policy that allows exactly what the pages load, and the other security headers; fonts and images are cached for a week, everything else (a refused method under `assets/` included) is checked each time.
+
+`pnpm site:check [port]` (`scripts/site-check.sh`) builds the image as Railway does, runs it on `127.0.0.1` (port 4900 by default), checks all of this with `curl`, then stops and removes the container.
+
+## Assets
+
+| File | What | Used |
+|---|---|---|
+| `assets/run-compare.jpg` | A run in the demo: calls down, models across, the recorded answer beside a replayed one. 1540 by 784, dark theme, the demo against the fake provider. | The product shot in the hero. |
+| `assets/prompt-models.jpg`, `assets/all-prompts.jpg` | The demo's depth chart for one prompt, and its list of prompts, from before the demo had prices. Same size and source. | Not used: the four figures under "How it works" are small HTML figures written from the demo's output. |
+| `assets/favicon.svg` | The app's mark, copied from `ui/public/favicon.svg`. | The tab icon. |
+| `assets/fonts/inter-latin-wght-normal.woff2`, `assets/fonts/jetbrains-mono-latin-wght-normal.woff2` | Inter and JetBrains Mono, variable, Latin, copied from `@fontsource-variable/inter` 5.3.2 and `@fontsource-variable/jetbrains-mono` 5.3.1. | All text. |
+| `assets/fonts/inter-LICENSE.txt`, `assets/fonts/jetbrains-mono-LICENSE.txt` | Their licences (SIL Open Font License 1.1), from the same packages. | Shipped beside the fonts, as the licence asks. |
+
+The figures under "How it works" repeat what the demo shows, written from a run of it on 17 December 2026:
+
+- the estimate for replaying "You are a support assistant for" (4 calls) on `fake-wordy`, `fake-terse` and `fake-small`, all as OpenAI models, with the costs the demo's made-up prices give (`examples/support-bot/depthchart/prices.json`) and the line saying where they came from. The costs carry `~` because the sample app streams these calls without asking for token counts. The fake provider's address is shown at its default port, 4663;
+- that prompt's depth chart: each model's cost per 1,000 calls and median time, with the difference from the starter, and "OpenAI" beside the replayed `fake-small`, since the starter has its id. `pnpm demo:fake` gives each fake model a fixed time to answer (`fake-small` 400 ms, `fake-terse` 250 ms, `fake-wordy` 900 ms), so the times are believable and change only by a few milliseconds from run to run; `fake-small`'s 0.40 s is within 50 ms of the starter's 0.43 s, so it gets no percentage. A cost difference that rests on the starter's estimated counts has no `~` before its sign; its `title` says so, as in the app;
+- the recorded answer to the double-charge ticket beside `fake-terse`'s, marked as the app's own diff marks it, with the space after "Your" kept outside the struck-out words.
+
+If the demo changes, change them with it.

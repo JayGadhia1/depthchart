@@ -1,0 +1,13 @@
+# Railway hosts the landing page only, as a static site: Caddy serving site/ (see
+# site/Dockerfile and site/Caddyfile). The Depth Chart tool itself runs on users' machines.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "site/Dockerfile"
+# deploy only when the page changes
+watchPatterns = ["site/**"]
+
+[deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
