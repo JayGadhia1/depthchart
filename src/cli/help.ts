@@ -48,6 +48,17 @@ const SECTIONS: Record<Command, string> = {
 
   Keys are read from the environment only: OPENAI_API_KEY, ANTHROPIC_API_KEY and
   GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.`,
+
+  feedback: `depthchart feedback [--bug | --idea | --model] [--no-open]
+  Prints the address of a new GitHub issue for Depth Chart and opens it in your browser. The form
+  is filled in with the Depth Chart version and, for a bug, your OS's name and release and your
+  Node version; nothing else. The command sends nothing itself: nothing leaves your machine until
+  you submit the form on GitHub.
+
+  --bug                       Report a bug (the default)
+  --idea                      Ask for a feature
+  --model                     Ask for a model or provider to be supported
+  --no-open                   Print the address only`,
 };
 
 export const helpFor = (command: Command): string => SECTIONS[command];
@@ -64,6 +75,8 @@ Usage:
   depthchart calls <prompt> [options]          The calls of one prompt
   depthchart replay <prompt> --on <provider:model> [options]
                                                Replay a prompt on other models and compare
+  depthchart feedback [--bug | --idea | --model]
+                                               Report a bug, or ask for a feature or a model
   depthchart --version                         Print the version
   depthchart <command> --help                  Help for one command`,
     ...Object.values(SECTIONS),

@@ -179,6 +179,7 @@ An answer is the same as the recorded one when its text reads the same, whitespa
 | `depthchart groups [--dir <path>] [--json]` | The prompts recorded: id, name, calls, kept, last seen and models. |
 | `depthchart calls <prompt> [--dir <path>] [--json]` | The calls of one prompt, newest first, by the prompt's id or exact name. |
 | `depthchart replay <prompt> --on <provider:model> [options]` | Replays the prompt's calls on one to three models, after printing the estimate and asking, then prints the depth chart. |
+| `depthchart feedback [--bug \| --idea \| --model]` | Prints the address of a new GitHub issue and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version; nothing else. It sends nothing itself. See [Feedback and support](#feedback-and-support). |
 | `depthchart --version` | Prints the version. |
 
 Options:
@@ -186,15 +187,16 @@ Options:
 | Option | Commands | Meaning |
 |---|---|---|
 | `--port <n>` | start, run | The port to listen on; 4664 by default. Without it, `run` takes any free port when 4664 is taken. |
-| `--dir <path>` | all | The project folder, which must exist; the current folder by default. |
+| `--dir <path>` | all but feedback | The project folder, which must exist; the current folder by default. |
 | `--openai-upstream <url>` | start, run, replay | Where OpenAI-format calls go, for example an OpenAI-compatible gateway. The provider's own address by default (for `run`, the app's own `OPENAI_BASE_URL` if it has one). |
 | `--anthropic-upstream <url>` | start, run, replay | The same for Anthropic. |
-| `--no-open` | start | Do not open the browser. |
+| `--no-open` | start, feedback | Do not open the browser. |
 | `--on <provider:model>` | replay | A model to replay on; the provider is `openai`, `anthropic` or `google`. Up to three. |
 | `--limit <n>` | replay | Replay only the n newest calls that can be replayed. |
 | `--cap <n>` | replay | The most requests the run may send: 200 by default, at most 5,000. |
 | `--yes` | replay | Do not ask before sending. |
 | `--json` | status, groups, calls, replay | Print JSON on stdout. |
+| `--bug`, `--idea`, `--model` | feedback | Which form: a bug (the default), a feature, or a model or provider to support. |
 
 A Depth Chart already running for a folder keeps its own settings: `run` uses it, and refuses a port flag, and an upstream flag or an `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` in the environment naming another address than the one it forwards to, since it cannot apply them to it.
 

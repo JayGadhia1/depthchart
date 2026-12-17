@@ -2,6 +2,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isCommand } from './cli/args.js';
+import { feedbackCommand } from './cli/feedback.js';
 import { CliUsageError, processIo, shown, type CliIo } from './cli/io.js';
 import { callsCommand, groupsCommand } from './cli/list.js';
 import { replayCommand } from './cli/replay.js';
@@ -13,12 +14,14 @@ import { VERSION } from './version.js';
 export {
   parseCallsArgs,
   parseCliArgs,
+  parseFeedbackArgs,
   parseFolderArgs,
   parseReplayArgs,
   parseRunArgs,
   upstreamWarnings,
   type CallsOptions,
   type CliOptions,
+  type FeedbackOptions,
   type FolderOptions,
   type ReplayOptions,
   type RunOptions,
@@ -60,6 +63,8 @@ export async function main(argv: string[], io: CliIo = processIo): Promise<numbe
         return await callsCommand(rest, io, cwd);
       case 'replay':
         return await replayCommand(rest, io, cwd);
+      case 'feedback':
+        return await feedbackCommand(rest, io);
     }
   } catch (err) {
     // A message can quote a file name from a cloned repository, escape sequences and all.

@@ -124,11 +124,12 @@ it('--help documents every command, and <command> --help prints only that part',
     'depthchart groups',
     'depthchart calls <prompt>',
     'depthchart replay <prompt>',
+    'depthchart feedback',
     'depthchart --version',
   ]) {
     expect(help).toContain(usage);
   }
-  for (const flag of ['--port', '--dir', '--no-open', '--json', '--on', '--limit', '--cap', '--yes']) expect(help).toContain(flag);
+  for (const flag of ['--port', '--dir', '--no-open', '--json', '--on', '--limit', '--cap', '--yes', '--bug', '--idea', '--model']) expect(help).toContain(flag);
   // the same word as the README and the browser
   expect(help).not.toMatch(/<group>|groups of recorded calls/);
 
@@ -139,6 +140,7 @@ it('--help documents every command, and <command> --help prints only that part',
     groups: { has: ['--json'], lacks: ['--on', '--port'] },
     calls: { has: ['<prompt>', '--json'], lacks: ['--on', '<group>'] },
     replay: { has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY'], lacks: ['--no-open', '--port'] },
+    feedback: { has: ['--bug', '--idea', '--model', '--no-open'], lacks: ['--dir', '--port', '--on'] },
   };
   for (const [command, { has, lacks }] of Object.entries(parts)) {
     const t = capture();

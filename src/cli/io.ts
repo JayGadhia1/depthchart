@@ -24,6 +24,8 @@ export interface CliIo {
   cwd?: string;
   /** Where SIGINT, SIGTERM and SIGHUP arrive. The process unless replaced (tests). */
   signals?: Signals;
+  /** Opens a URL in the browser, for `start` and `feedback`. openBrowser (browser.ts) unless replaced (tests). */
+  open?: (url: string) => void;
   /**
    * Whether the command was started from a terminal, in its foreground process group, so that a
    * Ctrl+C reaches every process in the group. Read from stdin being a terminal, unless replaced (tests).
