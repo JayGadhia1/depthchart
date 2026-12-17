@@ -6,6 +6,8 @@ Depth Chart sits between your app and its model provider, so it handles API keys
 
 Report it privately, through GitHub's private vulnerability reporting: on the repository's Security tab, **Security → Report a vulnerability**, which opens <https://github.com/JayGadhia1/depthchart/security/advisories/new>. Please do not open a public issue, and do not post it in Discussions.
 
+If there is no Report a vulnerability button, open an issue titled 'Security contact' with no details, and you will get a private way to send them. The [Security contact form](https://github.com/JayGadhia1/depthchart/issues/new?template=security-contact.yml) opens one with that title and nothing to fill in.
+
 Say which version you ran (`depthchart --version`), what you did, and what an attacker could get or do. Use made-up keys in anything you send: a real key is never needed to show a problem.
 
 I will answer as soon as I can, and say when a fix is out.

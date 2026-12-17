@@ -13,6 +13,10 @@ const ADVISORY = `${REPO}/security/advisories/new`;
 const CHOOSE = `${REPO}/issues/new/choose`;
 /** The discussion that asks what a paid add-on for teams should do. */
 const TEAMS = `${REPO}/discussions/1`;
+/** What to do while GitHub's private vulnerability reporting is off. */
+const FALLBACK =
+  "If there is no Report a vulnerability button, open an issue titled 'Security contact' with no details, and you will get a private way to send them.";
+const CONTACT_FORM = 'security-contact.yml';
 
 describe('the README', () => {
   const readme = read('README.md');
@@ -108,6 +112,20 @@ describe('the issue forms', () => {
     expect(urls).toEqual([QUESTIONS, ADVISORY]);
     expect([...config.matchAll(/^ {4}about: \S.+$/gm)]).toHaveLength(2);
     expect([...config.matchAll(/^ {2}- name: \S.+$/gm)]).toHaveLength(2);
+    // while private reporting is off, the security link says what to do instead
+    const security = /^ {2}- name: Report a security problem\n {4}url: \S+\n {4}about: (.+)$/m.exec(config)?.[1] ?? '';
+    expect(security).toContain(FALLBACK);
+  });
+
+  it('has a Security contact form that asks for no details, for while private reporting is off', () => {
+    const form = read(`.github/ISSUE_TEMPLATE/${CONTACT_FORM}`);
+    expect(form).toMatch(/^name: Security contact$/m);
+    expect(form).toMatch(/^title: Security contact$/m);
+    // a note, and a box to tick: nothing to write details into
+    expect(itemTypes(form)).toEqual(['markdown', 'checkboxes']);
+    expect(firstNote(form)).toMatch(/Write no details of the problem here/);
+    expect(firstNote(form)).toMatch(/private way to send them/);
+    expect(form).toMatch(/^ {8}- label: I have written no details of the problem here\.\n {10}required: true$/m);
   });
 });
 
@@ -119,6 +137,11 @@ describe('SECURITY.md', () => {
     expect(security).toContain('Security → Report a vulnerability');
     expect(security).toContain(ADVISORY);
     expect(security).toMatch(/not .*public issue/i);
+  });
+
+  it('says what to do while there is no Report a vulnerability button', () => {
+    expect(security.replace(/\s+/g, ' ')).toContain(FALLBACK);
+    expect(security).toContain(`${REPO}/issues/new?template=${CONTACT_FORM}`);
   });
 
   it('says what is in scope', () => {
