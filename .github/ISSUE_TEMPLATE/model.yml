@@ -1,0 +1,35 @@
+name: Support a model or provider
+description: A model to price or replay on, or a provider whose calls Depth Chart should record.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste an API key here. Paste only prompts or recordings you are free to share: an issue is public. Depth Chart never needs your key to debug.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+      description: The company or service, and its API if it has more than one.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The model's id as the provider writes it, if it is one model.
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What you would use it for, and what Depth Chart does with it today.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Depth Chart version
+      description: What `depthchart --version` prints.
+      placeholder: 0.2.1
+    validations:
+      required: true

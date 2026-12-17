@@ -1,0 +1,128 @@
+// What GitHub shows someone who wants to report a bug, ask for a feature or a model, ask a
+// question, or report a security problem: the issue forms, their chooser, SECURITY.md and
+// CONTRIBUTING.md. None of it goes to npm.
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = new URL('../', import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, ROOT), 'utf8');
+
+const REPO = 'https://github.com/JayGadhia1/depthchart';
+const QUESTIONS = `${REPO}/discussions/categories/q-a`;
+const ADVISORY = `${REPO}/security/advisories/new`;
+
+/** The ids of a form's fields, in order. */
+const fieldIds = (form: string) => [...form.matchAll(/^ {4}id: ([a-z-]+)$/gm)].map((m) => m[1]);
+/** The `type:` of each item of a form's body, in order. */
+const itemTypes = (form: string) => [...form.matchAll(/^ {2}- type: ([a-z]+)$/gm)].map((m) => m[1]);
+/** The text of the markdown note a form starts with. */
+const firstNote = (form: string) => /^ {2}- type: markdown\n {4}attributes:\n {6}value: \|\n((?: {8}.*\n|\n)+)/m.exec(form)?.[1] ?? '';
+
+const FORMS = {
+  'bug.yml': ['version', 'os', 'node', 'what-you-ran', 'what-happened', 'expected'],
+  'feature.yml': ['problem', 'idea', 'version'],
+  'model.yml': ['provider', 'model', 'why', 'version'],
+} as const;
+
+describe('the issue forms', () => {
+  for (const [file, ids] of Object.entries(FORMS)) {
+    describe(file, () => {
+      const form = read(`.github/ISSUE_TEMPLATE/${file}`);
+
+      it('has a name, a description and exactly its fields, each with a label', () => {
+        expect(form).toMatch(/^name: \S.+$/m);
+        expect(form).toMatch(/^description: \S.+$/m);
+        expect(fieldIds(form)).toEqual(ids);
+        // every field has a label, and every id is a field the form shows
+        expect([...form.matchAll(/^ {6}label: \S.+$/gm)]).toHaveLength(ids.length);
+        expect(form).not.toMatch(/\t/);
+      });
+
+      it('starts with a note: no API key, only what you are free to share, and no key needed to debug', () => {
+        expect(itemTypes(form)[0]).toBe('markdown');
+        const note = firstNote(form);
+        expect(note).toMatch(/never paste an API key/i);
+        expect(note).toMatch(/prompts or recordings you are free to share/);
+        expect(note).toMatch(/Depth Chart never needs your key to debug/);
+      });
+
+      it('asks for the version as `depthchart --version` prints it, and requires it', () => {
+        const version = /^ {2}- type: input\n {4}id: version\n([\s\S]*?)(?=^ {2}- type:|(?![\s\S]))/m.exec(form)?.[1] ?? '';
+        expect(version).toContain('depthchart --version');
+        expect(version).toMatch(/required: true/);
+      });
+    });
+  }
+
+  it('the bug form asks for the OS and Node version, and what was run, what happened and what was expected', () => {
+    const form = read('.github/ISSUE_TEMPLATE/bug.yml');
+    expect(form).toContain('node --version');
+    for (const id of ['what-you-ran', 'what-happened', 'expected']) {
+      expect(form).toMatch(new RegExp(`- type: textarea\\n {4}id: ${id}\\n`));
+    }
+    // a security problem is not a public issue
+    expect(firstNote(form)).toContain('SECURITY.md');
+  });
+
+  it('the model form is the one that asks for a model or provider', () => {
+    expect(read('.github/ISSUE_TEMPLATE/model.yml')).toMatch(/^name: Support a model or provider$/m);
+  });
+
+  it('the chooser offers only the forms, with questions to Discussions and security reports to a private advisory', () => {
+    const config = read('.github/ISSUE_TEMPLATE/config.yml');
+    expect(config).toMatch(/^blank_issues_enabled: false$/m);
+    const urls = [...config.matchAll(/^ {4}url: (\S+)$/gm)].map((m) => m[1]);
+    expect(urls).toEqual([QUESTIONS, ADVISORY]);
+    expect([...config.matchAll(/^ {4}about: \S.+$/gm)]).toHaveLength(2);
+    expect([...config.matchAll(/^ {2}- name: \S.+$/gm)]).toHaveLength(2);
+  });
+});
+
+describe('SECURITY.md', () => {
+  const security = read('SECURITY.md');
+
+  it('asks for a private report through GitHub, never a public issue', () => {
+    expect(security).toContain('private vulnerability reporting');
+    expect(security).toContain('Security → Report a vulnerability');
+    expect(security).toContain(ADVISORY);
+    expect(security).toMatch(/not .*public issue/i);
+  });
+
+  it('says what is in scope', () => {
+    for (const part of [/API keys?/, /local server/, /browser/, /recordings/i, /kept cases/, /where requests go/i, /estimate/]) {
+      expect(security).toMatch(part);
+    }
+  });
+
+  it('promises no response time beyond "as soon as I can"', () => {
+    expect(security).toContain('as soon as I can');
+    expect(security).not.toMatch(/\b\d+\s*(?:hours?|days?|weeks?|business days?)\b/i);
+  });
+});
+
+describe('CONTRIBUTING.md', () => {
+  const contributing = read('CONTRIBUTING.md');
+
+  it('says how to set up, test and run the demo', () => {
+    for (const command of ['pnpm install', 'pnpm test', 'pnpm demo:fake']) expect(contributing).toContain(command);
+  });
+
+  it('gives the rules: the fake provider and made-up keys in tests, never a real key, tests first', () => {
+    expect(contributing).toMatch(/fake provider/);
+    expect(contributing).toMatch(/made-up keys/);
+    expect(contributing).toMatch(/never a real (?:API )?key/i);
+    expect(contributing).toMatch(/tests? first/i);
+  });
+
+  it('says how to open a pull request', () => {
+    expect(contributing).toMatch(/pull request/i);
+  });
+});
+
+it('keeps the GitHub files, SECURITY.md and CONTRIBUTING.md out of the npm package', () => {
+  const pkg = JSON.parse(read('package.json')) as { files: string[] };
+  for (const path of ['.github', 'SECURITY.md', 'CONTRIBUTING.md']) {
+    expect(existsSync(new URL(path, ROOT)), path).toBe(true);
+    expect(pkg.files.some((entry) => entry === path || path.startsWith(`${entry}/`)), path).toBe(false);
+  }
+});

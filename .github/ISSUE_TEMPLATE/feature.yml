@@ -1,0 +1,30 @@
+name: Feature request
+description: Something Depth Chart could do for you.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste an API key here. Paste only prompts or recordings you are free to share: an issue is public. Depth Chart never needs your key to debug.
+
+        To ask for a model or a provider, use "Support a model or provider" instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you were trying to do, and what got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What Depth Chart could do about it, if you have an idea.
+  - type: input
+    id: version
+    attributes:
+      label: Depth Chart version
+      description: What `depthchart --version` prints.
+      placeholder: 0.2.1
+    validations:
+      required: true
