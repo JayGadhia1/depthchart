@@ -23,8 +23,20 @@ export function browserOpener(platform: NodeJS.Platform, url: string, env: NodeJ
   return ['xdg-open', [url]];
 }
 
-/** Opens `url` in the browser with the system's own opener. Nothing happens when there is none: the caller prints the URL. */
-export function openBrowser(url: string): void {
+/**
+ * Whether `url` is an address the opener may be given: http or https, then printable ASCII
+ * with no space and no quote. Not a file: address, a path or an option, and nothing an opener
+ * could split or read as something else.
+ */
+export const isOpenableUrl = (url: string): boolean => /^https?:\/\/[\x21\x23-\x7e]+$/.test(url);
+
+/**
+ * Opens `url` in the browser with the system's own opener, and says whether it tried. An
+ * address `isOpenableUrl` refuses is not opened; nor is any when there is no opener. Either
+ * way the caller has printed the URL.
+ */
+export function openBrowser(url: string): boolean {
+  if (!isOpenableUrl(url)) return false;
   const [command, args] = browserOpener(process.platform, url);
   try {
     // an argument array, never a shell string
@@ -36,4 +48,5 @@ export function openBrowser(url: string): void {
   } catch {
     // same
   }
+  return true;
 }

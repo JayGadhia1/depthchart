@@ -16,6 +16,7 @@ The first version on npm, as `depthchart-cli` (0.2.0 was never published). It ad
 ### Changed
 
 - On Windows, Depth Chart opens the browser with `rundll32 url.dll,FileProtocolHandler` instead of `cmd /c start`, which ended an address at its first `&`. It names `rundll32.exe` by its full path in `System32`, so a file of that name in the current folder cannot stand in for it.
+- The browser is opened only for a plain `http` or `https` address: printable ASCII, with no space and no quote. Anything else is printed and not opened.
 
 ## 0.2.0 - 2026-12-17
 
