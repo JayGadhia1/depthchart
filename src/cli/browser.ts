@@ -1,13 +1,25 @@
 import { spawn } from 'node:child_process';
+import { win32 } from 'node:path';
+
+/** SystemRoot, when it is a full path on a drive; otherwise where Windows usually is. */
+function windowsRoot(env: NodeJS.ProcessEnv): string {
+  const root = env.SystemRoot;
+  return root !== undefined && /^[A-Za-z]:[\\/]/.test(root) ? root : 'C:\\Windows';
+}
 
 /**
  * The program that opens a URL in the browser on `platform`, and its arguments. The URL is
  * one argument, as it is, and no shell reads it: on Windows not `cmd /c start`, since cmd
  * would take each & between a URL's fields for the end of a command.
+ *
+ * On Windows rundll32 is named by its full path: given a bare name, Windows looks in the
+ * current folder first, where a cloned repository could have put a rundll32.com. `open` and
+ * `xdg-open` are named bare: on macOS and Linux a bare name is looked for only in PATH, never
+ * in the current folder (unless PATH itself names it).
  */
-export function browserOpener(platform: NodeJS.Platform, url: string): [string, string[]] {
+export function browserOpener(platform: NodeJS.Platform, url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] {
   if (platform === 'darwin') return ['open', [url]];
-  if (platform === 'win32') return ['rundll32', ['url.dll,FileProtocolHandler', url]];
+  if (platform === 'win32') return [win32.join(windowsRoot(env), 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', url]];
   return ['xdg-open', [url]];
 }
 

@@ -169,8 +169,16 @@ describe('depthchart feedback', () => {
     expect(browserOpener('darwin', url)).toEqual(['open', [url]]);
     expect(browserOpener('linux', url)).toEqual(['xdg-open', [url]]);
     expect(browserOpener('freebsd', url)).toEqual(['xdg-open', [url]]);
-    // cmd would end the command at the first & of the address, and run what follows
-    expect(browserOpener('win32', url)).toEqual(['rundll32', ['url.dll,FileProtocolHandler', url]]);
+    // cmd would end the command at the first & of the address, and run what follows; and
+    // rundll32 is named by its full path, since Windows looks for a bare name in the current
+    // folder first, where a cloned repository could have put a rundll32.com
+    const RUNDLL = 'url.dll,FileProtocolHandler';
+    expect(browserOpener('win32', url, { SystemRoot: 'C:\\Windows' })).toEqual(['C:\\Windows\\System32\\rundll32.exe', [RUNDLL, url]]);
+    expect(browserOpener('win32', url, { SystemRoot: 'D:\\WINNT' })).toEqual(['D:\\WINNT\\System32\\rundll32.exe', [RUNDLL, url]]);
+    // with no SystemRoot, or one that is not a full path on a drive, the usual place
+    for (const SystemRoot of [undefined, '', '.', 'Windows', '\\Windows', '..\\x', '\\\\server\\share']) {
+      expect(browserOpener('win32', url, { SystemRoot }), String(SystemRoot)).toEqual(['C:\\Windows\\System32\\rundll32.exe', [RUNDLL, url]]);
+    }
     const opener = read('src/cli/browser.ts');
     expect(opener).toMatch(/spawn\(command, args, \{ stdio: 'ignore', detached: true \}\)/);
     expect(opener).not.toMatch(/shell:|exec\(|execSync|execFile|'cmd'/);
