@@ -2,6 +2,22 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## 0.2.1 - 2026-12-17
+
+The first version on npm, as `depthchart-cli` (0.2.0 was never published). It adds ways to report a bug or ask for a feature from the first day.
+
+### Added
+
+- **`depthchart feedback`** prints the address of a new GitHub issue and opens it in your browser: the bug form by default, `--idea` for a feature, `--model` for a model or provider. The form is filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version, and nothing else: no folder, prompt, recording or key. The command sends nothing itself. It opens GitHub's form in your browser, so GitHub sees what the address holds (the version and, for a bug, the OS and Node version); nothing is posted until you submit it. `--no-open` prints the address only.
+- **A Feedback link** at the right of the app's status bar, after the version, opens the bug form with the version filled in, in a new tab that is given no referrer and no way back to the app; GitHub sees the version when the form opens. The app itself makes no new request, and its content security policy is unchanged.
+- **Issue forms** for a bug, a feature, and a model or provider to support, each saying never to paste an API key, and to paste only prompts or recordings you are free to share. Questions go to Discussions and security problems to a private report; where GitHub offers no private report, a "Security contact" form opens an issue that asks for a private way to send one, with no details.
+- **SECURITY.md** says how to report a security problem privately and what is in scope: keys, the local server and its browser boundary, recordings and kept cases, where requests go, and the estimate's guard on what a replay sends. **CONTRIBUTING.md** says how to set up, test and open a pull request.
+
+### Changed
+
+- On Windows, Depth Chart opens the browser with `rundll32 url.dll,FileProtocolHandler` instead of `cmd /c start`, which ended an address at its first `&`. It names `rundll32.exe` by its full path in `System32`, so a file of that name in the current folder cannot stand in for it.
+- The browser is opened only for a plain `http` or `https` address: printable ASCII, with no space and no quote. Anything else is printed and not opened.
+
 ## 0.2.0 - 2026-12-17
 
 Replay and compare: the second half of what Depth Chart is for.

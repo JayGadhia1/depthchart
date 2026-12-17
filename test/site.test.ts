@@ -75,6 +75,10 @@ const REPO = 'https://github.com/JayGadhia1/depthchart';
 const DOCS = `${REPO}#readme`;
 const CHANGELOG = `${REPO}/blob/main/CHANGELOG.md`;
 const LICENCE = `${REPO}/blob/main/LICENSE`;
+/** The issue forms' chooser. */
+const FEEDBACK = `${REPO}/issues/new/choose`;
+/** The discussion that asks what a paid add-on for teams should do. */
+const TEAMS = `${REPO}/discussions/1`;
 /** Where a link may go out to: the repository, or the package on npm. */
 const allowedOut = (href: string) => /^https:\/\/(?:github\.com\/JayGadhia1\/depthchart|www\.npmjs\.com\/package\/depthchart)(?:[/#?]|$)/.test(href);
 
@@ -195,18 +199,39 @@ describe('site/index.html', () => {
     expect(readmeInstall()).toBe('npm i -g depthchart-cli');
   });
 
-  it('links out only to the repository: GitHub, the docs, the changelog and the licence', () => {
+  it('links out only to the repository: GitHub, the docs, the changelog, the licence, the issue forms and the add-on discussion', () => {
     const out = outbound(html);
-    expect(out).toHaveLength(8);
+    expect(out).toHaveLength(10);
     for (const href of out) expect(allowedOut(href), href).toBe(true);
+    expect([...new Set(out)].sort()).toEqual([REPO, DOCS, CHANGELOG, LICENCE, FEEDBACK, TEAMS].sort());
     expect(linkTexts(html, REPO)).toEqual(['GitHub', 'GitHub']);
     expect(linkTexts(html, DOCS)).toEqual(['Docs', 'Read the docs', 'Read the docs', 'Docs']);
     expect(linkTexts(html, CHANGELOG)).toEqual(['Changelog']);
     expect(linkTexts(html, LICENCE)).toEqual(['MIT licence']);
+    expect(linkTexts(html, FEEDBACK)).toEqual(['Feedback']);
+    expect(linkTexts(html, TEAMS)).toEqual(["Say what you'd want from it"]);
   });
 
-  it('keeps the decided price line', () => {
-    expect(html).toContain('<p>Everything on this page is free and stays that way. A paid add-on for sharing runs with a team is planned.</p>');
+  it('keeps the decided price line, and asks what the paid add-on should do', () => {
+    expect(html).toContain(
+      `<p>Everything on this page is free and stays that way. A paid add-on for sharing runs with a team is planned. <a href="${TEAMS}">Say what you'd want from it</a>.</p>`,
+    );
+  });
+
+  it('marks the link in the price line as a link, not by colour alone', () => {
+    const css = read('styles.css');
+    expect(css).toMatch(/\.price p a \{[^}]*text-decoration: underline;/);
+  });
+
+  it('names the version being released in the footer, as package.json has it', () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(html).toContain(`<span>Depth Chart ${version}</span>`);
+    expect(read('README.md')).toContain(`("Depth Chart ${version}")`);
+  });
+
+  it('puts Feedback in the footer, beside GitHub', () => {
+    const footer = withoutComments(html).split('<footer>')[1] ?? '';
+    expect(footer).toContain(`<a href="${REPO}">GitHub</a>\n  <a href="${FEEDBACK}">Feedback</a>`);
   });
 
   it('links within the page only to sections it has', () => {

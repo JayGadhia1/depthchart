@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Depth Chart does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste an API key here, not even an old one. Paste only prompts or recordings you are free to share: an issue is public. Depth Chart never needs your key to debug.
+
+        A security problem goes in a private report instead, as [SECURITY.md](https://github.com/JayGadhia1/depthchart/blob/main/SECURITY.md) says.
+
+        `depthchart feedback` opens this form with the first three fields filled in.
+  - type: input
+    id: version
+    attributes:
+      label: Depth Chart version
+      description: What `depthchart --version` prints.
+      placeholder: 0.2.1
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Its name and release as Node reports them, which `depthchart feedback` fills in, for example Darwin 25.6.0, Linux 6.8.0 or Windows_NT 10.0.22631.
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: What `node --version` prints.
+      placeholder: v22.12.0
+  - type: textarea
+    id: what-you-ran
+    attributes:
+      label: What you ran
+      description: The command, with its options, or what you did in the browser. Replace any key with a made-up one.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, with any message word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true

@@ -10,6 +10,7 @@ const read = (path: string) => readFileSync(new URL(path, ROOT), 'utf8');
 
 interface Pkg {
   name: string;
+  version: string;
   private?: boolean;
   files: string[];
   dependencies: Record<string, string>;
@@ -121,6 +122,12 @@ describe('the npm package', () => {
       expect(notices, `${name}'s licence`).toContain(licence(dir));
       expect(notices, name).toContain(`\`${name}\``);
     }
+  });
+
+  it('says what changed in this version first in the changelog, with its date', () => {
+    const newest = /^## (\S+) - (\d{4}-\d{2}-\d{2})$/m.exec(read('CHANGELOG.md'));
+    expect(newest?.[1]).toBe(pkg.version);
+    expect(Number.isNaN(Date.parse(newest![2]))).toBe(false);
   });
 
   it('names its author as the licence does, and links only to its own repository', () => {

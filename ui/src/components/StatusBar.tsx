@@ -1,11 +1,12 @@
 import type { AppState } from '../../../src/shared/types';
-import { formatBytes, hostOf, plural } from '../format';
+import { feedbackHref, formatBytes, hostOf, plural } from '../format';
 import { cx } from './cx';
 
 /**
  * The status bar along the bottom. Its first item is the recording state, and is also
  * the Pause/Resume control; the state's word is read out when it changes. Then where
- * Depth Chart listens, what it holds, and where each provider's calls are sent.
+ * Depth Chart listens, what it holds, where each provider's calls are sent, the version,
+ * and Feedback: GitHub's bug form in a new tab, told nothing of this page.
  */
 export function StatusBar({ state, onToggleRecording }: { state: AppState | null; onToggleRecording: () => void }) {
   if (!state) return <footer className="status" />;
@@ -26,6 +27,9 @@ export function StatusBar({ state, onToggleRecording }: { state: AppState | null
       {openai && <span>OpenAI to {openai}</span>}
       {anthropic && <span>Anthropic to {anthropic}</span>}
       <span>Depth Chart {state.version}</span>
+      <a href={feedbackHref(state.version)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" title="Report a bug on GitHub (opens a new tab)">
+        Feedback
+      </a>
     </footer>
   );
 }

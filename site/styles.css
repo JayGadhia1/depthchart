@@ -132,6 +132,8 @@ ins { text-decoration: none; background: var(--add); color: var(--add-ink); bord
 .price { padding: 96px 0; text-align: left; }
 .price h2 { margin: 0; font-size: clamp(28px, 4vw, 40px); line-height: 1.1; font-weight: 600; letter-spacing: -.03em; }
 .price p { margin: 14px 0 0; max-width: 60ch; color: var(--text-2); font-size: 18px; }
+/* a link inside a sentence is underlined, so it does not rest on colour alone */
+.price p a { color: var(--text); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font-size: 14px; color: var(--text-3); }
 footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; } footer .sp { flex: 1; }
 

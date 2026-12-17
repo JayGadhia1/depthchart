@@ -1,10 +1,19 @@
+import { feedbackUrl, type FeedbackUrl } from '../../src/shared/feedback.js';
 import type { EndpointKind, Flag, RunFile, TargetProvider, Usage } from '../../src/shared/types.js';
 
 /**
- * An address inside the app. Every link the UI draws is one: a component that takes a
- * link as a prop types it so, and test/ui-safety.test.ts checks that it does.
+ * An address inside the app. Every link the UI draws is one, but for Feedback (below): a
+ * component that takes a link as a prop types it so, and test/ui-safety.test.ts checks that it does.
  */
 export type HashHref = `#/${string}`;
+
+/**
+ * The status bar's Feedback link: GitHub's bug form with the version filled in, the address
+ * `depthchart feedback` builds, from the one thing the app knows of the three. Drawn with
+ * target="_blank", rel="noopener noreferrer" and referrerPolicy="no-referrer", so the new tab
+ * learns nothing of the app (test/ui-safety.test.ts).
+ */
+export const feedbackHref = (version: string): FeedbackUrl => feedbackUrl('bug', { version });
 
 /** A prompt's page: its Models tab, or another tab, or with `replay` the replay dialog open over it. */
 export const groupHref = (id: string, tab?: 'calls' | 'runs' | 'replay'): HashHref =>
