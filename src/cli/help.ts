@@ -52,8 +52,8 @@ const SECTIONS: Record<Command, string> = {
   feedback: `depthchart feedback [--bug | --idea | --model] [--no-open]
   Prints the address of a new GitHub issue for Depth Chart and opens it in your browser. The form
   is filled in with the Depth Chart version and, for a bug, your OS's name and release and your
-  Node version; nothing else. The command sends nothing itself: nothing leaves your machine until
-  you submit the form on GitHub.
+  Node version; nothing else. The command sends nothing itself. It opens GitHub's form in your
+  browser, so GitHub sees what the address holds; nothing is posted until you submit it.
 
   --bug                       Report a bug (the default)
   --idea                      Ask for a feature

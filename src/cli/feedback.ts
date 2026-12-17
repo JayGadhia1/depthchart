@@ -13,7 +13,8 @@ export function machineFacts(): Required<FeedbackFacts> {
 
 /**
  * `depthchart feedback`: prints a new-issue address on GitHub and opens it in the browser. It
- * sends nothing: the browser shows the form, and only the user's own submit sends it.
+ * sends nothing itself, but the browser asks GitHub for that address, so GitHub sees what it
+ * holds; nothing is posted until the user submits the form.
  */
 export async function feedbackCommand(argv: string[], io: CliIo): Promise<number> {
   const opts = parseFeedbackArgs(argv);
@@ -26,7 +27,7 @@ export async function feedbackCommand(argv: string[], io: CliIo): Promise<number
   // stdout is the address alone, for a script; what it holds goes to stderr
   io.out(url);
   const filled = opts.kind === 'bug' ? `Depth Chart ${facts.version}, ${facts.os}, Node ${facts.node}` : `Depth Chart ${facts.version}`;
-  io.err(`Filled in: ${shown(filled)}. Nothing is sent until you submit the form on GitHub.`);
+  io.err(`Filled in: ${shown(filled)}. The command sends nothing itself; GitHub sees what the address holds when the form opens, and nothing is posted until you submit it.`);
   if (opts.open) (io.open ?? openBrowser)(url);
   return 0;
 }

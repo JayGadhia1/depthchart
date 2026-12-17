@@ -179,7 +179,7 @@ An answer is the same as the recorded one when its text reads the same, whitespa
 | `depthchart groups [--dir <path>] [--json]` | The prompts recorded: id, name, calls, kept, last seen and models. |
 | `depthchart calls <prompt> [--dir <path>] [--json]` | The calls of one prompt, newest first, by the prompt's id or exact name. |
 | `depthchart replay <prompt> --on <provider:model> [options]` | Replays the prompt's calls on one to three models, after printing the estimate and asking, then prints the depth chart. |
-| `depthchart feedback [--bug \| --idea \| --model]` | Prints the address of a new GitHub issue and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version; nothing else. It sends nothing itself. See [Feedback and support](#feedback-and-support). |
+| `depthchart feedback [--bug \| --idea \| --model]` | Prints the address of a new GitHub issue and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version; nothing else. It sends nothing itself; GitHub sees what the address holds when the form opens. See [Feedback and support](#feedback-and-support). |
 | `depthchart --version` | Prints the version. |
 
 Options:
@@ -230,7 +230,7 @@ Depth Chart reads only plain files here. A symbolic link, or anything that is no
 
 ## Safety
 
-- **Local only.** Depth Chart listens on `127.0.0.1` and sends nothing except your app's calls to the provider you configured, and the replays you confirm. No account, no telemetry, no update check. `depthchart feedback` and the app's Feedback link only open a GitHub page in your browser.
+- **Local only.** Depth Chart listens on `127.0.0.1` and sends nothing except your app's calls to the provider you configured, and the replays you confirm. No account, no telemetry, no update check. `depthchart feedback` and the app's Feedback link send nothing themselves: they open GitHub's form in your browser, so GitHub sees what its address holds (the version and, from `depthchart feedback` for a bug, the OS and Node version).
 - **Keys are never stored.** Your app's key passes through to the provider in the request header and is not written to disk or to a log. A replay key is read from the environment or held in memory for the session, and is sent only to the address configured for its provider, never to an address taken from a recording. Query-string values are stored as `REDACTED` (apart from `api-version` and `beta`), and so are the credential fields an app can put in a request body: key and token fields in any spelling, header bags, and tokens inside tool and MCP server definitions. In an MCP server's URL, the user info, the query, the fragment and long runs of letters and digits in the path are blanked; a URL that cannot be read keeps only its scheme.
 - **A key quoted back is blanked too.** Before a recording is written, served or kept, any credential the app sent this session, any replay key, and any value blanked from the body is replaced with `REDACTED` wherever it appears, in an error or an answer, streamed or not. The call's notes say when that happened. Recordings an older build wrote are cleaned the same way when they are shown or kept.
 - **Nothing is replayed without your confirmation** of an estimate for exactly those calls and models. A run is capped at 200 requests unless you raise the cap, to at most 5,000.
@@ -285,7 +285,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the look is
 
 ## Feedback and support
 
-- **A bug, an idea, or a model to support:** open an issue with one of [the forms](https://github.com/JayGadhia1/depthchart/issues/new/choose), or run `depthchart feedback` (`--idea` for a feature, `--model` for a model or provider). It prints the address of the bug form, or the one you chose, and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version. Nothing else goes in it, and nothing is sent until you submit the form; `--no-open` prints the address only. The Feedback link at the right of the app's status bar opens the bug form with the version.
+- **A bug, an idea, or a model to support:** open an issue with one of [the forms](https://github.com/JayGadhia1/depthchart/issues/new/choose), or run `depthchart feedback` (`--idea` for a feature, `--model` for a model or provider). It prints the address of the bug form, or the one you chose, and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version. Nothing else goes in it. The command sends nothing itself. It opens GitHub's form in your browser, so GitHub sees what the address holds (the version and, for a bug, the OS and Node version); nothing is posted until you submit it. `--no-open` prints the address only. The Feedback link at the right of the app's status bar opens the bug form with the version, which GitHub likewise sees.
 - **A question:** ask in [Discussions](https://github.com/JayGadhia1/depthchart/discussions/categories/q-a).
 - **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
 

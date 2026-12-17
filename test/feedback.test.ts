@@ -36,6 +36,12 @@ const fieldsOf = (url: string) => [...new URL(url).searchParams.entries()];
 
 const FACTS = { version: '0.2.1', os: 'Darwin 25.6.0', node: 'v22.12.0' };
 
+/**
+ * What the command says it sends, exactly: nothing itself, but the browser asks GitHub for the
+ * address, so GitHub sees what it holds. "Nothing leaves your machine" would not be true.
+ */
+const SEEN = 'The command sends nothing itself; GitHub sees what the address holds when the form opens, and nothing is posted until you submit it.';
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -104,7 +110,7 @@ describe('depthchart feedback', () => {
     expect(t.out).toEqual([here('bug')]);
     expect(t.opened).toEqual([here('bug')]);
     // on stderr, so stdout is the address alone
-    expect(t.err).toEqual([`Filled in: Depth Chart ${VERSION}, ${type()} ${release()}, Node ${process.version}. Nothing is sent until you submit the form on GitHub.`]);
+    expect(t.err).toEqual([`Filled in: Depth Chart ${VERSION}, ${type()} ${release()}, Node ${process.version}. ${SEEN}`]);
   });
 
   it('takes --bug, --idea and --model', async () => {
@@ -116,7 +122,7 @@ describe('depthchart feedback', () => {
     }
     const idea = terminal();
     await main(['feedback', '--idea'], idea.io);
-    expect(idea.err).toEqual([`Filled in: Depth Chart ${VERSION}. Nothing is sent until you submit the form on GitHub.`]);
+    expect(idea.err).toEqual([`Filled in: Depth Chart ${VERSION}. ${SEEN}`]);
   });
 
   it('with --no-open prints the address and opens nothing', async () => {
@@ -203,7 +209,7 @@ describe('depthchart feedback', () => {
     expect(parseFeedbackArgs(['--help']).help).toBe(true);
   });
 
-  it('has its own help, which says what goes in the address and that nothing is sent', async () => {
+  it('has its own help, which says what goes in the address, and that GitHub sees it but nothing is posted', async () => {
     const t = terminal();
     expect(await main(['feedback', '--help'], t.io)).toBe(0);
     const help = t.out.join('\n');
@@ -211,7 +217,18 @@ describe('depthchart feedback', () => {
     for (const flag of ['--bug', '--idea', '--model', '--no-open']) expect(help).toContain(flag);
     expect(help).toMatch(/version/);
     expect(help).toMatch(/Node/);
-    expect(help).toMatch(/sends nothing/);
+    const prose = help.replace(/\s+/g, ' ');
+    expect(prose).toContain(
+      "The command sends nothing itself. It opens GitHub's form in your browser, so GitHub sees what the address holds; nothing is posted until you submit it.",
+    );
     expect(t.opened).toEqual([]);
+  });
+
+  it('never claims that nothing leaves the machine: opening the form sends its address to GitHub', () => {
+    for (const file of ['src/cli/help.ts', 'src/cli/feedback.ts', 'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md']) {
+      const text = read(file).replace(/\s+/g, ' ');
+      expect(text, file).not.toMatch(/nothing leaves your machine until/i);
+      expect(text, file).not.toMatch(/nothing is sent until you submit/i);
+    }
   });
 });

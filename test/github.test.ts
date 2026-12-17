@@ -28,6 +28,10 @@ describe('the README', () => {
     expect(text).toContain('[SECURITY.md](SECURITY.md)');
     expect(text).toMatch(/privately/);
     expect(text).toMatch(/Never paste an API key/);
+    // exactly what opening the form sends: its address, to GitHub
+    expect(text).toContain(
+      "The command sends nothing itself. It opens GitHub's form in your browser, so GitHub sees what the address holds (the version and, for a bug, the OS and Node version); nothing is posted until you submit it.",
+    );
   });
 
   it('asks what a paid add-on for teams should do, with the discussion for it', () => {
