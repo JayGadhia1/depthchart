@@ -4,6 +4,11 @@ Every change a user of Depth Chart can notice is written down here. The form fol
 
 ## 0.2.2 - 2026-12-17
 
+### Added
+
+- The landing page shows a preview image when its link is shared.
+- The website is linked from the package page.
+
 ### Fixed
 
 - A command whose output is cut short by a closed pipe, such as `| head`, now stops quietly instead of printing a crash. It ends with the exit code it would have had. A running `depthchart start` whose terminal is gone keeps serving and recording.

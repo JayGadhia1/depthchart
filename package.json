@@ -15,7 +15,7 @@
     "cli",
     "local"
   ],
-  "homepage": "https://github.com/JayGadhia1/depthchart",
+  "homepage": "https://depthchart-site-production.up.railway.app",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/JayGadhia1/depthchart.git"

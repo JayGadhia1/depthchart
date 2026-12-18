@@ -107,7 +107,7 @@ else
 fi
 
 # What the image holds: the pages' files and nothing else.
-WANT="/srv/404.html /srv/assets/favicon.svg /srv/assets/fonts/inter-LICENSE.txt /srv/assets/fonts/inter-latin-wght-normal.woff2 /srv/assets/fonts/jetbrains-mono-LICENSE.txt /srv/assets/fonts/jetbrains-mono-latin-wght-normal.woff2 /srv/assets/run-compare.jpg /srv/copy.js /srv/index.html /srv/robots.txt /srv/styles.css"
+WANT="/srv/404.html /srv/assets/favicon.svg /srv/assets/fonts/inter-LICENSE.txt /srv/assets/fonts/inter-latin-wght-normal.woff2 /srv/assets/fonts/jetbrains-mono-LICENSE.txt /srv/assets/fonts/jetbrains-mono-latin-wght-normal.woff2 /srv/assets/og.png /srv/assets/run-compare.jpg /srv/copy.js /srv/index.html /srv/robots.txt /srv/styles.css"
 is "files in /srv" "$(docker run --rm "$IMAGE" find /srv -type f | sort | tr '\n' ' ' | sed 's/ $//')" "$WANT"
 
 if ! docker run -d --name "$NAME" -e PORT="$PORT" -p "127.0.0.1:$PORT:$PORT" "$IMAGE" >/dev/null; then
@@ -167,6 +167,7 @@ page GET /assets/fonts/inter-latin-wght-normal.woff2 200 font/woff2 "public, max
 page GET /assets/fonts/jetbrains-mono-latin-wght-normal.woff2 200 font/woff2 "public, max-age=604800"
 page GET /assets/run-compare.jpg 200 image/jpeg "public, max-age=604800"
 page GET /assets/favicon.svg 200 image/svg+xml "public, max-age=604800"
+page GET /assets/og.png 200 image/png "public, max-age=604800"
 secure "GET /assets/run-compare.jpg"
 
 # Compression of the page.

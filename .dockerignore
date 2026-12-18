@@ -1,4 +1,4 @@
-# The only Docker build here is the landing page's (railway.toml: site/Dockerfile), with the
+# The only Docker build here is the landing page's (site/Dockerfile), with the
 # repository root as its context. Send the builder site/ and nothing else: no node_modules,
 # .depthchart, .superpowers, .claude, examples or source.
 *

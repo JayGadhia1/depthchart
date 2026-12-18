@@ -27,20 +27,33 @@ The open items of the draft page, as the owner decided them on 17 December 2026.
 
 Still by hand: the version in the footer ("Depth Chart 0.2.2") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`.
 
-Not yet: Open Graph and Twitter card tags. Their image needs an absolute URL on the page's final domain, so they are added once the page has one.
+The link preview is `<meta>` tags in the head (`og:*` and `twitter:*`). They load nothing from the page's side; a crawler fetches `og:image`, which is `assets/og.png` at the page's own address, `https://depthchart-site-production.up.railway.app`. If the page moves to another domain, change every absolute address in those tags.
 
 ## Hosting
 
-Railway builds `site/Dockerfile` from the repository root (`railway.toml`), and `.dockerignore` sends it only `site/`. The image is Caddy on an exact Alpine tag, serving only the files the pages use: the two pages, `styles.css`, `copy.js`, `robots.txt`, the icon, the product shot, and the fonts with their licences. Never this file, the Dockerfile, the Caddyfile or the unused screenshots.
+Railway builds `site/Dockerfile` from the repository root, and `.dockerignore` sends it only `site/`. The image is Caddy on an exact Alpine tag, serving only the files the pages use: the two pages, `styles.css`, `copy.js`, `robots.txt`, the icon, the product shot, and the fonts with their licences. Never this file, the Dockerfile, the Caddyfile or the unused screenshots.
 
 `Caddyfile` listens on `PORT` (8080 when unset), with no admin API, no HTTPS of its own (Railway terminates TLS) and no access log. It answers `GET` and `HEAD` only, `/healthz` with 200, and any other address, `/404.html` itself included, with `404.html` and a 404, compressed like the rest; `404.html` names its files from the site's root, since it answers at any depth. Every response carries a content security policy that allows exactly what the pages load, and the other security headers; fonts and images are cached for a week, everything else (a refused method under `assets/` included) is checked each time.
 
 `pnpm site:check [port]` (`scripts/site-check.sh`) builds the image as Railway does, runs it on `127.0.0.1` (port 4900 by default), checks all of this with `curl`, then stops and removes the container.
 
+## Hosting on Railway
+
+Railway no longer reads `railway.toml` for new services, so the service `depthchart-site` is configured in Railway itself:
+
+- Dockerfile path: `site/Dockerfile` (the build context is the repository root, which `.dockerignore` cuts down to `site/`).
+- Health check: `/healthz`, with a 30 s timeout.
+- Restart policy: on failure, up to 5 times.
+- Variable: `PORT=8080`.
+- No watch patterns.
+
+Deploys are `railway up --service depthchart-site`, run from a clean clone of a release tag.
+
 ## Assets
 
 | File | What | Used |
 |---|---|---|
+| `assets/og.png` | The link preview image, 1200 by 630. | `og:image` and `twitter:image`, by absolute address. |
 | `assets/run-compare.jpg` | A run in the demo: calls down, models across, the recorded answer beside a replayed one. 1540 by 784, dark theme, the demo against the fake provider. | The product shot in the hero. |
 | `assets/prompt-models.jpg`, `assets/all-prompts.jpg` | The demo's depth chart for one prompt, and its list of prompts, from before the demo had prices. Same size and source. | Not used: the four figures under "How it works" are small HTML figures written from the demo's output. |
 | `assets/favicon.svg` | The app's mark, copied from `ui/public/favicon.svg`. | The tab icon. |

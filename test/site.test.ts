@@ -1,7 +1,7 @@
 // The landing page in site/: a static page that must open from the file system or any
 // static host, load nothing from another origin, run no inline script or style, say
 // nothing about a real model, and link out only to the repository. Also its 404 page,
-// robots.txt, and how site/Dockerfile, site/Caddyfile and railway.toml serve them.
+// robots.txt, and how site/Dockerfile and site/Caddyfile serve them.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -473,7 +473,7 @@ it('site/robots.txt lets every crawler in', () => {
   expect(read('robots.txt')).toBe('User-agent: *\nAllow: /\n');
 });
 
-describe('the hosting: site/Dockerfile, site/Caddyfile, railway.toml and .dockerignore', () => {
+describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () => {
   const ROOT = new URL('../', import.meta.url);
   /** The files site/Dockerfile copies into /srv, as paths under site/, a folder's files listed out. */
   function served(): string[] {
@@ -499,7 +499,7 @@ describe('the hosting: site/Dockerfile, site/Caddyfile, railway.toml and .docker
     const fontLicences = readdirSync(new URL('assets/fonts/', SITE))
       .filter((name) => name.endsWith('-LICENSE.txt'))
       .map((name) => `assets/fonts/${name}`);
-    const want = [...new Set(['index.html', '404.html', 'robots.txt', ...loaded, ...cssRefs(read('styles.css')), ...fontLicences])].sort();
+    const want = [...new Set(['index.html', '404.html', 'robots.txt', ...loaded, ...cssRefs(read('styles.css')), ...fontLicences, 'assets/og.png'])].sort();
     expect(served()).toEqual(want);
     for (const never of ['README.md', 'Dockerfile', 'Caddyfile', 'assets/prompt-models.jpg', 'assets/all-prompts.jpg']) expect(served()).not.toContain(never);
   });
@@ -518,17 +518,54 @@ describe('the hosting: site/Dockerfile, site/Caddyfile, railway.toml and .docker
     expect(config.slice(config.indexOf(':{$PORT'))).not.toMatch(/^\s*log\b/m);
   });
 
-  it('deploys on Railway from site/Dockerfile, with only site/ in the build context', () => {
-    const toml = readFileSync(new URL('railway.toml', ROOT), 'utf8');
-    expect(toml).toMatch(/^builder = "DOCKERFILE"$/m);
-    expect(toml).toMatch(/^dockerfilePath = "site\/Dockerfile"$/m);
-    expect(toml).toMatch(/^watchPatterns = \["site\/\*\*"\]$/m);
-    expect(toml).toMatch(/^healthcheckPath = "\/healthz"$/m);
-    expect(toml).toMatch(/^restartPolicyType = "ON_FAILURE"$/m);
+  it('has only site/ in the build context, and no railway.toml', () => {
+    expect(existsSync(new URL('railway.toml', ROOT))).toBe(false);
     const rules = readFileSync(new URL('.dockerignore', ROOT), 'utf8')
       .split('\n')
       .filter((line) => line.trim() !== '' && !line.startsWith('#'));
     expect(rules).toEqual(['*', '!site']);
+  });
+});
+
+describe('the link preview: Open Graph and Twitter card meta tags', () => {
+  const ORIGIN = 'https://depthchart-site-production.up.railway.app';
+  const html = read('index.html');
+  const metas = tagsOf(html).filter((tag) => /^<meta\b/i.test(tag));
+  const preview = metas.filter((tag) => /\b(?:property="og:|name="twitter:)/.test(tag));
+  const key = (tag: string) => attrs(tag, 'property')[0] ?? attrs(tag, 'name')[0];
+  const value = (tag: string) => attrs(tag, 'content')[0];
+
+  it('has exactly these tags, and loads nothing by them', () => {
+    expect(preview.map(key)).toEqual([
+      'og:type', 'og:site_name', 'og:title', 'og:description', 'og:url', 'og:image',
+      'og:image:width', 'og:image:height', 'og:image:alt', 'twitter:card', 'twitter:image',
+    ]);
+    expect(html).not.toMatch(/<link[^>]*rel="canonical"/);
+    expect(foreignLoads(html, read('styles.css'))).toEqual([]);
+  });
+
+  it('repeats the page title and description', () => {
+    const tags = Object.fromEntries(preview.map((tag) => [key(tag), value(tag)]));
+    expect(tags['og:title']).toBe(/<title>(.*?)<\/title>/.exec(html)![1]);
+    expect(tags['og:description']).toBe(attrs(metas.find((tag) => key(tag) === 'description')!, 'content')[0]);
+    expect(tags['og:type']).toBe('website');
+    expect(tags['twitter:card']).toBe('summary_large_image');
+    expect([tags['og:image:width'], tags['og:image:height']]).toEqual(['1200', '630']);
+  });
+
+  it('allows absolute addresses only here, and only on the page\'s own domain', () => {
+    const absolute = metas.filter((tag) => /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(value(tag) ?? ''));
+    expect(absolute.map(key)).toEqual(['og:url', 'og:image', 'twitter:image']);
+    for (const tag of absolute) expect(new URL(value(tag)).origin, key(tag)).toBe(ORIGIN);
+    expect(value(absolute[0])).toBe(`${ORIGIN}/`);
+    expect(value(absolute[1])).toBe(`${ORIGIN}/assets/og.png`);
+    expect(value(absolute[2])).toBe(`${ORIGIN}/assets/og.png`);
+  });
+
+  it('points at an image of the size it says', () => {
+    const png = readFileSync(new URL('assets/og.png', SITE));
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
   });
 });
 
