@@ -133,7 +133,7 @@ describe('the npm package', () => {
   it('names its author as the licence does, and links to its landing page and its own repository', () => {
     const holder = /^Copyright \(c\) \d{4} (.+)$/m.exec(read('LICENSE'))?.[1];
     expect(pkg.author).toBe(holder);
-    expect(pkg.homepage).toBe('https://depthchart-site-production.up.railway.app');
+    expect(pkg.homepage).toBe('https://depthchart.dev');
     expect(pkg.repository).toEqual({ type: 'git', url: 'git+https://github.com/JayGadhia1/depthchart.git' });
     expect(pkg.bugs).toEqual({ url: 'https://github.com/JayGadhia1/depthchart/issues' });
   });

@@ -528,7 +528,7 @@ describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () =>
 });
 
 describe('the link preview: Open Graph and Twitter card meta tags', () => {
-  const ORIGIN = 'https://depthchart-site-production.up.railway.app';
+  const ORIGIN = 'https://depthchart.dev';
   const html = read('index.html');
   const metas = tagsOf(html).filter((tag) => /^<meta\b/i.test(tag));
   const preview = metas.filter((tag) => /\b(?:property="og:|name="twitter:)/.test(tag));

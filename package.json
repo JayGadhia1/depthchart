@@ -1,6 +1,6 @@
 {
   "name": "depthchart-cli",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Record the model calls your app makes, then replay them on other models.",
   "keywords": [
     "llm",
@@ -15,7 +15,7 @@
     "cli",
     "local"
   ],
-  "homepage": "https://depthchart-site-production.up.railway.app",
+  "homepage": "https://depthchart.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/JayGadhia1/depthchart.git"

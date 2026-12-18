@@ -25,9 +25,9 @@ The open items of the draft page, as the owner decided them on 17 December 2026.
 | Feedback | "Feedback" in the footer, after "GitHub". | `https://github.com/JayGadhia1/depthchart/issues/new/choose`: the issue forms (a bug, a feature, a model or provider), with questions sent to Discussions and security reports to a private advisory. |
 | Licence | The right of the footer. | "MIT licence", linked to `https://github.com/JayGadhia1/depthchart/blob/main/LICENSE` |
 
-Still by hand: the version in the footer ("Depth Chart 0.2.2") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`.
+Still by hand: the version in the footer ("Depth Chart 0.2.3") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`.
 
-The link preview is `<meta>` tags in the head (`og:*` and `twitter:*`). They load nothing from the page's side; a crawler fetches `og:image`, which is `assets/og.png` at the page's own address, `https://depthchart-site-production.up.railway.app`. If the page moves to another domain, change every absolute address in those tags.
+The link preview is `<meta>` tags in the head (`og:*` and `twitter:*`). They load nothing from the page's side; a crawler fetches `og:image`, which is `assets/og.png` at the page's own address, `https://depthchart.dev`. If the page moves to another domain, change every absolute address in those tags.
 
 ## Hosting
 
@@ -46,6 +46,7 @@ Railway no longer reads `railway.toml` for new services, so the service `depthch
 - Restart policy: on failure, up to 5 times.
 - Variable: `PORT=8080`.
 - No watch patterns.
+- Custom domains: `depthchart.dev` and `www.depthchart.dev` are attached to the service. The Railway address, `depthchart-site-production.up.railway.app`, keeps working but redirects: the `Caddyfile` answers `www.depthchart.dev` and that address with a 301 to `https://depthchart.dev` and the same path and query, except `/healthz`, which answers 200 for any `Host` (Railway's health check uses its own). Any other `Host` is served as is.
 
 Deploys are `railway up --service depthchart-site`, run from a clean clone of a release tag.
 
