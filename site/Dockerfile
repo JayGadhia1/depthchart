@@ -1,4 +1,4 @@
-# The Depth Chart landing page, served by Caddy. Built from the repository root (railway.toml
+# The Depth Chart landing page, served by Caddy. Built from the repository root (the Railway service
 # names this file), where .dockerignore sends only site/ to the builder.
 FROM caddy:2.11.9-alpine
 
@@ -10,7 +10,7 @@ COPY site/Caddyfile /etc/caddy/Caddyfile
 # Only what the pages serve: never site/README.md, this file, the Caddyfile or the
 # screenshots the page does not use.
 COPY site/index.html site/404.html site/styles.css site/copy.js site/robots.txt /srv/
-COPY site/assets/favicon.svg site/assets/run-compare.jpg /srv/assets/
+COPY site/assets/favicon.svg site/assets/og.png site/assets/run-compare.jpg /srv/assets/
 COPY site/assets/fonts/ /srv/assets/fonts/
 
 USER caddy

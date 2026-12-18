@@ -130,10 +130,10 @@ describe('the npm package', () => {
     expect(Number.isNaN(Date.parse(newest![2]))).toBe(false);
   });
 
-  it('names its author as the licence does, and links only to its own repository', () => {
+  it('names its author as the licence does, and links to its landing page and its own repository', () => {
     const holder = /^Copyright \(c\) \d{4} (.+)$/m.exec(read('LICENSE'))?.[1];
     expect(pkg.author).toBe(holder);
-    expect(pkg.homepage).toBe('https://github.com/JayGadhia1/depthchart');
+    expect(pkg.homepage).toBe('https://depthchart-site-production.up.railway.app');
     expect(pkg.repository).toEqual({ type: 'git', url: 'git+https://github.com/JayGadhia1/depthchart.git' });
     expect(pkg.bugs).toEqual({ url: 'https://github.com/JayGadhia1/depthchart/issues' });
   });

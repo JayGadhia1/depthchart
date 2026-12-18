@@ -81,9 +81,26 @@ export async function main(argv: string[], io: CliIo = processIo): Promise<numbe
 /** Resolves once everything written to the stream so far has been handed on, so exiting loses none of it. */
 const flushed = (stream: NodeJS.WriteStream) => new Promise<void>((resolve) => stream.write('', () => resolve()));
 
+/**
+ * A reader that has gone (`depthchart status | head -1`) makes the next write to stdout or stderr fail with
+ * EPIPE, or ERR_STREAM_DESTROYED once the stream is torn down. Node emits that as an 'error' event, which with no
+ * listener kills the process with a stack trace. Output nobody reads is dropped here instead, so the command ends
+ * with the exit code it would have had, as `ls | head` does; and a long-running `start` whose terminal is gone
+ * keeps serving. Any other error is thrown again, as it would have been.
+ */
+export function ignoreClosedOutput(streams: Array<Pick<NodeJS.WriteStream, 'on'>>): void {
+  for (const stream of streams) {
+    stream.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED') return;
+      throw err;
+    });
+  }
+}
+
 // Run only when this file is the program, not when a test imports it.
 const entry = process.argv[1];
 if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) {
+  ignoreClosedOutput([process.stdout, process.stderr]);
   main(process.argv.slice(2)).then(
     async (code) => {
       await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
