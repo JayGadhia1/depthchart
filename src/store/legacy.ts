@@ -2,11 +2,13 @@
 // This version reads only the new names, and moves nothing itself: a folder is the user's, and
 // a move could land on top of something. It says instead what to run.
 import fs from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { CASES_DIR, DEPTHCHART_DIR, RECORDINGS_DIR } from './paths.js';
 
 const OLD_DIR = '.sapphire';
 const OLD_CASES = join('sapphire', 'cases');
+/** A path as a shell command and a message show it: with /, which Windows shells accept too. */
+const shown = (path: string): string => path.split(sep).join('/');
 
 /** A real folder: not a link, and not a file. */
 async function isFolder(path: string): Promise<boolean> {
@@ -52,14 +54,14 @@ export async function upgradeNotice(dir: string): Promise<string | null> {
     if (!(await isFolder(join(dir, 'depthchart')))) steps.push('mv sapphire depthchart');
     else {
       // depthchart/ can hold prices.json: the cases go into it, not it into them
-      if (await isFolder(join(dir, CASES_DIR))) steps.push(`rmdir ${CASES_DIR}`);
-      steps.push(`mv ${OLD_CASES} ${CASES_DIR}`);
+      if (await isFolder(join(dir, CASES_DIR))) steps.push(`rmdir ${shown(CASES_DIR)}`);
+      steps.push(`mv ${shown(OLD_CASES)} ${shown(CASES_DIR)}`);
     }
   }
-  const found = [oldDir && OLD_DIR, oldCases && OLD_CASES].filter(Boolean).join(' and ');
+  const found = [oldDir && OLD_DIR, oldCases && OLD_CASES].filter(Boolean).map((p) => shown(String(p))).join(' and ');
   return (
     `This folder holds what Depth Chart 0.1.0 (then called Sapphire) recorded, in ${found}. ` +
-    `This version reads ${DEPTHCHART_DIR} and ${CASES_DIR}, and moves nothing itself. ` +
+    `This version reads ${DEPTHCHART_DIR} and ${shown(CASES_DIR)}, and moves nothing itself. ` +
     `To use them, stop Depth Chart, then in ${dir} run: ${steps.join(' && ')}`
   );
 }

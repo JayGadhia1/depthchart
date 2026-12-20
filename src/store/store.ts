@@ -221,13 +221,29 @@ export async function refuseSymlink(path: string, label: string): Promise<void> 
   if (await isSymlink(path)) throw new Error(`${label} is a symbolic link; Depth Chart will not read or write through it`);
 }
 
+/**
+ * Renames `from` over `to`. On Windows a rename over a file that another reader has open can fail
+ * for a moment (EPERM, EACCES, EBUSY), so it is tried again a few times; elsewhere it is one try.
+ */
+export async function renameOver(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fs.rename(from, to);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (process.platform !== 'win32' || attempt >= 10 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
+}
+
 /** Writes a whole file or nothing: a temp file in the same folder, then a rename. */
 export async function writeAtomic(file: string, content: string): Promise<void> {
   await fs.mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${randomBytes(4).toString('hex')}`;
   try {
     await fs.writeFile(tmp, content, 'utf8');
-    await fs.rename(tmp, file);
+    await renameOver(tmp, file);
   } catch (err) {
     await fs.rm(tmp, { force: true });
     throw err;

@@ -16,6 +16,9 @@ import { VERSION } from '../src/version.js';
 import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from './fakes/provider.js';
 import { closedPort, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor, type Stack } from './helpers.js';
 
+// Windows has no POSIX signals, symlinks need a privilege, and control characters cannot be in file names there.
+const itPosix = it.skipIf(process.platform === 'win32');
+
 const SYSTEM = 'You answer questions from customers of a small online shop. Keep answers short and polite.';
 const OTHER_SYSTEM = 'You translate product descriptions into French for a small online shop. Keep the tone friendly.';
 /** The name the first prompt's group gets: its first six words. */
@@ -212,7 +215,7 @@ it('status, groups, calls and replay create nothing in a folder that was never u
   expect(existsSync(missing)).toBe(false);
 });
 
-it('a cloned folder with a looping link named with an escape sequence: status works and prints no escape', async () => {
+itPosix('a cloned folder with a looping link named with an escape sequence: status works and prints no escape', async () => {
   const dir = await tmpDir();
   const cases = join(dir, 'depthchart', 'cases');
   await mkdir(cases, { recursive: true });
@@ -448,7 +451,7 @@ it('run uses the server already running for the folder, and leaves it running', 
 });
 
 // SIGHUP: the terminal closed or the ssh session dropped. Depth Chart must still close its server.
-it('run passes SIGINT, SIGTERM and SIGHUP on to the command, closes its server, and returns what the command exits with', async () => {
+itPosix('run passes SIGINT, SIGTERM and SIGHUP on to the command, closes its server, and returns what the command exits with', async () => {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     const dir = await tmpDir();
     const scratch = await tmpDir();
@@ -468,7 +471,7 @@ it('run passes SIGINT, SIGTERM and SIGHUP on to the command, closes its server, 
   }
 });
 
-it('a second run in a folder whose server is another run\'s temporary one refuses before running anything, and exits 2', async () => {
+itPosix('a second run in a folder whose server is another run\'s temporary one refuses before running anything, and exits 2', async () => {
   const dir = await tmpDir();
   const scratch = await tmpDir();
   const first = terminal({ env: { REPORT: join(scratch, 'report'), READY: join(scratch, 'ready') } });
@@ -487,7 +490,8 @@ it('a second run in a folder whose server is another run\'s temporary one refuse
 });
 
 it('run exits as a shell would: 128+n when the command is killed by signal n, 127 when it is not found', async () => {
-  for (const [signal, code] of [['SIGKILL', 137], ['SIGTERM', 143]] as const) {
+  // Windows has no POSIX signals: a process cannot be killed by one, so 128+n never arises there
+  for (const [signal, code] of (process.platform === 'win32' ? [] : [['SIGKILL', 137], ['SIGTERM', 143]]) as [NodeJS.Signals, number][]) {
     const killed = terminal();
     const dir = await tmpDir();
     expect(
@@ -504,7 +508,7 @@ it('run exits as a shell would: 128+n when the command is killed by signal n, 12
   expect(existsSync(join(other, '.depthchart', 'server.json'))).toBe(false);
 });
 
-it('run says why Depth Chart could not start, with the reason shown safely', async () => {
+itPosix('run says why Depth Chart could not start, with the reason shown safely', async () => {
   // a file where .depthchart should be: the reason names the path, escape and all
   const folder = join(await tmpDir(), 'not-a-folder\u001b[2J');
   await mkdir(folder);
@@ -876,7 +880,7 @@ it('replay to addresses carrying credentials: same-format and converted both suc
   }
 });
 
-it('replay prints the folder it saved the run in without the escape sequence the folder name holds', async () => {
+itPosix('replay prints the folder it saved the run in without the escape sequence the folder name holds', async () => {
   const dir = join(await tmpDir(), 'project\u001b[31m');
   await mkdir(dir);
   const s = await startStack({ dir });
@@ -1035,7 +1039,7 @@ it('run says how many calls it recorded when its command ends, and what to check
   expect(none.err.at(-1)).toBe('No calls recorded: check that your app uses OPENAI_BASE_URL or ANTHROPIC_BASE_URL.');
 });
 
-it('one Ctrl+C reaches run\'s command once: in a terminal, SIGINT is left to the terminal; SIGTERM and SIGHUP are still passed on', async () => {
+itPosix('one Ctrl+C reaches run\'s command once: in a terminal, SIGINT is left to the terminal; SIGTERM and SIGHUP are still passed on', async () => {
   const dir = await tmpDir();
   const scratch = await tmpDir();
   const report = join(scratch, 'report');
@@ -1053,7 +1057,7 @@ it('one Ctrl+C reaches run\'s command once: in a terminal, SIGINT is left to the
   expect(await readFile(report, 'utf8')).toBe('SIGTERM');
 });
 
-it('a SIGINT sent to run alone still stops its command: passed on when the command is still running a moment later', async () => {
+itPosix('a SIGINT sent to run alone still stops its command: passed on when the command is still running a moment later', async () => {
   const dir = await tmpDir();
   const scratch = await tmpDir();
   const report = join(scratch, 'report');
@@ -1081,7 +1085,7 @@ process.on('SIGINT', () => {
 fs.writeFileSync(process.env.READY, String(process.pid));
 setTimeout(() => process.exit(9), 20000);`;
 
-it('a Ctrl+C from the terminal reaches a command that shuts down gracefully once, not twice', async () => {
+itPosix('a Ctrl+C from the terminal reaches a command that shuts down gracefully once, not twice', async () => {
   const dir = await tmpDir();
   const scratch = await tmpDir();
   const report = join(scratch, 'report');

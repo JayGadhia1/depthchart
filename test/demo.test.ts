@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { configFrom, refuseFakeForRealCalls } from '../examples/support-bot/src/config.js';
 import { PROMPTS } from '../examples/support-bot/src/prompts.js';
@@ -131,7 +131,7 @@ it('pnpm demo:fake starts Depth Chart on the sample app’s folder with every up
   const fake = fakeAddresses(4663);
   const { options, open } = demoServerOptions(['--port', '4692', '--no-open'], fake, '/repo');
   expect(options).toEqual({
-    dir: '/repo/examples/support-bot',
+    dir: resolve('/repo', 'examples', 'support-bot'),
     port: 4692,
     openaiUpstream: fake.openai,
     anthropicUpstream: fake.anthropic,

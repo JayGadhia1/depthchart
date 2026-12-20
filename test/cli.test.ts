@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { expect, it } from 'vitest';
 import {
@@ -35,7 +36,7 @@ const DEFAULT_UPSTREAMS = { openaiUpstream: 'https://api.openai.com/v1', anthrop
 it('has the documented defaults', () => {
   expect(parseCliArgs([], '/work')).toEqual({
     port: 4664,
-    dir: '/work',
+    dir: resolve('/work'),
     openaiUpstream: 'https://api.openai.com/v1',
     anthropicUpstream: 'https://api.anthropic.com',
     open: true,
@@ -57,13 +58,13 @@ it('reads every flag', () => {
     ),
   ).toEqual({
     port: 5000,
-    dir: '/work/app',
+    dir: resolve('/work/app'),
     openaiUpstream: 'https://openrouter.ai/api/v1',
     anthropicUpstream: 'http://127.0.0.1:4701',
     open: false,
     help: false,
   });
-  expect(parseCliArgs(['--dir', '/abs/path'], '/work').dir).toBe('/abs/path');
+  expect(parseCliArgs(['--dir', '/abs/path'], '/work').dir).toBe(resolve('/abs/path'));
   expect(parseCliArgs(['--help'], '/work').help).toBe(true);
 });
 
@@ -197,7 +198,7 @@ it('reads run: its options before --, the command after it untouched', () => {
   // null: not given, so run can tell a flag from a default
   expect(parseRunArgs(['--dir', 'app', '--', 'node', 'app.js', '--port', '9', '--', 'x'], '/work')).toEqual({
     port: null,
-    dir: '/work/app',
+    dir: resolve('/work/app'),
     openaiUpstream: null,
     anthropicUpstream: null,
     command: ['node', 'app.js', '--port', '9', '--', 'x'],
@@ -207,7 +208,7 @@ it('reads run: its options before --, the command after it untouched', () => {
     parseRunArgs(['--port', '5000', '--openai-upstream', 'http://127.0.0.1:4701/v1', '--anthropic-upstream', 'http://127.0.0.1:4701', '--', 'npm', 'test'], '/work'),
   ).toEqual({
     port: 5000,
-    dir: '/work',
+    dir: resolve('/work'),
     openaiUpstream: 'http://127.0.0.1:4701/v1',
     anthropicUpstream: 'http://127.0.0.1:4701',
     command: ['npm', 'test'],
@@ -302,8 +303,8 @@ it('only a real loopback address counts as loopback', () => {
 });
 
 it('reads status and groups', () => {
-  expect(parseFolderArgs([], '/work')).toEqual({ dir: '/work', json: false, help: false });
-  expect(parseFolderArgs(['--dir', 'app', '--json'], '/work')).toEqual({ dir: '/work/app', json: true, help: false });
+  expect(parseFolderArgs([], '/work')).toEqual({ dir: resolve('/work'), json: false, help: false });
+  expect(parseFolderArgs(['--dir', 'app', '--json'], '/work')).toEqual({ dir: resolve('/work/app'), json: true, help: false });
   expect(parseFolderArgs(['--help'], '/work').help).toBe(true);
   for (const argv of [['stray'], ['--port', '1'], ['--on', 'openai:m'], ['--dir']]) {
     expect(() => parseFolderArgs(argv, '/work'), argv.join(' ')).toThrow(CliUsageError);
@@ -311,8 +312,8 @@ it('reads status and groups', () => {
 });
 
 it('reads calls: one group, by id or name', () => {
-  expect(parseCallsArgs(['Be brief.', '--json', '--dir', 'app'], '/work')).toEqual({ group: 'Be brief.', dir: '/work/app', json: true, help: false });
-  expect(parseCallsArgs(['g-0123456789'], '/work')).toEqual({ group: 'g-0123456789', dir: '/work', json: false, help: false });
+  expect(parseCallsArgs(['Be brief.', '--json', '--dir', 'app'], '/work')).toEqual({ group: 'Be brief.', dir: resolve('/work/app'), json: true, help: false });
+  expect(parseCallsArgs(['g-0123456789'], '/work')).toEqual({ group: 'g-0123456789', dir: resolve('/work'), json: false, help: false });
   expect(parseCallsArgs(['--help'], '/work').help).toBe(true);
   for (const argv of [[], ['--json'], ['a', 'b'], ['a', '--on', 'openai:m']]) {
     expect(() => parseCallsArgs(argv, '/work'), argv.join(' ')).toThrow(CliUsageError);
@@ -327,7 +328,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     cap: 200,
     yes: false,
     json: false,
-    dir: '/work',
+    dir: resolve('/work'),
     ...DEFAULT_UPSTREAMS,
     help: false,
   });
@@ -343,7 +344,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     cap: 5000,
     yes: true,
     json: true,
-    dir: '/work/app',
+    dir: resolve('/work/app'),
     openaiUpstream: 'http://127.0.0.1:4701/v1',
     anthropicUpstream: 'https://api.anthropic.com',
     help: false,

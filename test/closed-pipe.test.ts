@@ -3,14 +3,15 @@ import { once } from 'node:events';
 import { expect, it } from 'vitest';
 import { tmpDir } from './helpers.js';
 
-const TSX = 'node_modules/.bin/tsx';
+// run through node: on Windows node_modules/.bin/tsx is a shim spawn cannot start without a shell
+const TSX_CLI = 'node_modules/tsx/dist/cli.mjs';
 
 /**
  * Runs the CLI with its stdout piped to a reader that has already gone: the reader of `| head` closing.
  * Every write the CLI makes then fails with EPIPE. Resolves with the exit code and what reached stderr.
  */
 async function runWithClosedStdout(args: string[]): Promise<{ code: number | null; stderr: string }> {
-  const child = spawn(TSX, ['src/cli.ts', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [TSX_CLI, 'src/cli.ts', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));
   child.stdout.once('data', () => child.stdout.destroy());

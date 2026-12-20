@@ -45,7 +45,7 @@ async function oldProject(): Promise<string> {
   const start = Date.UTC(2026, 10, 20);
   const rec = recording(new Date(start), 'My parcel never came');
   const kept = recording(new Date(start + 1000), 'I was charged twice');
-  const file = recordingPath(dir, rec.id).replace(`${dir}/.depthchart/`, `${dir}/.sapphire/`);
+  const file = recordingPath(dir, rec.id).replace(join(dir, ".depthchart"), join(dir, ".sapphire"));
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(rec));
   await writeFile(join(dir, '.sapphire', '.gitignore'), '*\n');

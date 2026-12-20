@@ -36,8 +36,8 @@ it('makes ids that are valid, sortable and dated', () => {
   const id = newRecordingId(new Date('2026-11-28T20:30:15.123Z'));
   expect(id).toMatch(/^20261128T203015123Z-[0-9a-f]{8}$/);
   expect(isValidId(id)).toBe(true);
-  expect(recordingPath('/p', id)).toBe(`/p/.depthchart/recordings/2026-11-28/${id}.json`);
-  expect(casePath('/p', id)).toBe(`/p/depthchart/cases/${id}.json`);
+  expect(recordingPath('/p', id)).toBe(join('/p', '.depthchart', 'recordings', '2026-11-28', `${id}.json`));
+  expect(casePath('/p', id)).toBe(join('/p', 'depthchart', 'cases', `${id}.json`));
   expect(newRecordingId(new Date('2026-11-28T20:30:15.124Z')) > id).toBe(true);
 });
 
