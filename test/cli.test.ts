@@ -303,7 +303,7 @@ it('only a real loopback address counts as loopback', () => {
 });
 
 it('reads status and groups', () => {
-  expect(parseFolderArgs([], '/work')).toEqual({ dir: '/work', json: false, help: false });
+  expect(parseFolderArgs([], '/work')).toEqual({ dir: resolve('/work'), json: false, help: false });
   expect(parseFolderArgs(['--dir', 'app', '--json'], '/work')).toEqual({ dir: resolve('/work/app'), json: true, help: false });
   expect(parseFolderArgs(['--help'], '/work').help).toBe(true);
   for (const argv of [['stray'], ['--port', '1'], ['--on', 'openai:m'], ['--dir']]) {
@@ -313,7 +313,7 @@ it('reads status and groups', () => {
 
 it('reads calls: one group, by id or name', () => {
   expect(parseCallsArgs(['Be brief.', '--json', '--dir', 'app'], '/work')).toEqual({ group: 'Be brief.', dir: resolve('/work/app'), json: true, help: false });
-  expect(parseCallsArgs(['g-0123456789'], '/work')).toEqual({ group: 'g-0123456789', dir: '/work', json: false, help: false });
+  expect(parseCallsArgs(['g-0123456789'], '/work')).toEqual({ group: 'g-0123456789', dir: resolve('/work'), json: false, help: false });
   expect(parseCallsArgs(['--help'], '/work').help).toBe(true);
   for (const argv of [[], ['--json'], ['a', 'b'], ['a', '--on', 'openai:m']]) {
     expect(() => parseCallsArgs(argv, '/work'), argv.join(' ')).toThrow(CliUsageError);
@@ -328,7 +328,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     cap: 200,
     yes: false,
     json: false,
-    dir: '/work',
+    dir: resolve('/work'),
     ...DEFAULT_UPSTREAMS,
     help: false,
   });

@@ -552,7 +552,7 @@ it('a start that cannot take the guard gives up naming it', async () => {
   // a guard kept fresh, as by a start that is replacing the lock right now
   await writeFile(join(dir, GUARD_FILE), 'busy');
   const port = await closedPort();
-  await expect(lockFolder(dir, port, false, 600)).rejects.toThrow(/\.depthchart\/server\.lock\.replacing/);
+  await expect(lockFolder(dir, port, false, 600)).rejects.toThrow(/\.depthchart[\\/]server\.lock\.replacing/);
 });
 
 it('a start that gives up because the lock kept changing says so, not that the guard was taken', async () => {

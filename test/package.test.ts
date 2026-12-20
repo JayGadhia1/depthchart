@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = new URL('../', import.meta.url);
@@ -81,7 +82,7 @@ describe('the npm package', () => {
   });
 
   it('depends on every package the CLI imports at run time, and on zod, which those import as a peer', () => {
-    const used = importedPackages(new URL('src/', ROOT).pathname);
+    const used = importedPackages(fileURLToPath(new URL('src/', ROOT)));
     expect(used.length).toBeGreaterThan(0);
     expect(Object.keys(pkg.dependencies).sort()).toEqual([...used, 'zod'].sort());
     for (const name of Object.keys(pkg.dependencies).filter((name) => name !== 'zod')) {
@@ -99,7 +100,7 @@ describe('the npm package', () => {
   });
 
   it('keeps what the UI is built from out of the dependencies: the UI is prebuilt into dist', () => {
-    const ui = importedPackages(new URL('ui/src/', ROOT).pathname);
+    const ui = importedPackages(fileURLToPath(new URL('ui/src/', ROOT)));
     expect(ui).toEqual(['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', 'react', 'react-dom']);
     for (const name of ui) {
       expect(pkg.dependencies[name], name).toBeUndefined();

@@ -131,7 +131,7 @@ it('pnpm demo:fake starts Depth Chart on the sample app’s folder with every up
   const fake = fakeAddresses(4663);
   const { options, open } = demoServerOptions(['--port', '4692', '--no-open'], fake, '/repo');
   expect(options).toEqual({
-    dir: '/repo/examples/support-bot',
+    dir: join('/repo', 'examples', 'support-bot'),
     port: 4692,
     openaiUpstream: fake.openai,
     anthropicUpstream: fake.anthropic,
