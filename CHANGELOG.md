@@ -2,6 +2,12 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## 0.2.3 - 2026-12-17
+
+### Changed
+
+- The website is now https://depthchart.dev; the old Railway address and www redirect there.
+
 ## 0.2.2 - 2026-12-17
 
 ### Added

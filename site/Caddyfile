@@ -32,17 +32,23 @@
 	root * /srv
 	encode zstd gzip
 
+	# One canonical host: these two Hosts are sent to depthchart.dev (see the handle below).
+	# Any other Host, an unknown one included, is served, so a health check or a preview never loops.
+	@legacy host www.depthchart.dev depthchart-site-production.up.railway.app
+
 	# fonts and images for a week; the page, its stylesheet and script are checked each time,
 	# and a refused method is never cached, under /assets/ either
 	@assets {
 		path /assets/*
 		method GET HEAD
+		not host www.depthchart.dev depthchart-site-production.up.railway.app
 	}
 	header @assets Cache-Control "public, max-age=604800"
 	@rest {
 		not {
 			path /assets/*
 			method GET HEAD
+			not host www.depthchart.dev depthchart-site-production.up.railway.app
 		}
 	}
 	header @rest Cache-Control "no-cache"
@@ -55,6 +61,12 @@
 
 	handle /healthz {
 		respond "ok" 200
+	}
+
+	# after /healthz, which answers for any Host: the 301 carries the security headers above and,
+	# as @rest, no long cache
+	handle @legacy {
+		redir https://depthchart.dev{uri} 301
 	}
 
 	# the not-found page is served only as the answer to a missing address, with its 404

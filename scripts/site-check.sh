@@ -145,6 +145,25 @@ is "robots.txt" "$(tr '\n' ' ' <"$TMP/b" | sed 's/ $//')" "User-agent: * Allow: 
 page GET /styles.css 200 text/css "no-cache"
 page GET /copy.js 200 text/javascript "no-cache"
 
+# One canonical host: www and the Railway address redirect to depthchart.dev, with the path and
+# query kept; the health check answers for any Host, before any redirect; other Hosts are served.
+for host in www.depthchart.dev depthchart-site-production.up.railway.app; do
+	for target in "/" "/some/path?a=1&b=2" "/assets/run-compare.jpg"; do
+		got=$(get GET "$target" -H "Host: $host")
+		is "GET $target with Host: $host -> status and Location" "$got $(header Location)" "301 https://depthchart.dev$target"
+		secure "GET $target with Host: $host"
+		cc=$(header Cache-Control)
+		case $cc in *max-age*) fail "GET $target with Host: $host: 301 is cached ('$cc')" ;; *) ok "GET $target with Host: $host: the 301 has no long cache ('$cc')" ;; esac
+	done
+	is "HEAD / with Host: $host" "$(get HEAD / -H "Host: $host") $(header Location)" "301 https://depthchart.dev/"
+	is "GET /healthz with Host: $host" "$(get GET /healthz -H "Host: $host") $(cat "$TMP/b")" "200 ok"
+done
+is "GET / with Host: depthchart.dev" "$(get GET / -H "Host: depthchart.dev") '$(header Location)'" "200 ''"
+is "GET /healthz with Host: depthchart.dev" "$(get GET /healthz -H "Host: depthchart.dev")" 200
+is "GET / with an unknown Host" "$(get GET / -H "Host: preview.example.test") '$(header Location)'" "200 ''"
+is "GET /healthz with an unknown Host" "$(get GET /healthz -H "Host: preview.example.test")" 200
+is "GET /nowhere with an unknown Host" "$(get GET /nowhere -H "Host: preview.example.test")" 404
+
 # GET and HEAD only: the page, a missing address and the health check alike.
 # A refusal is never cached, under /assets/ either.
 for target in "POST /" "PUT /" "PATCH /" "DELETE /" "OPTIONS /" "POST /404-test" "POST /healthz" "OPTIONS /assets/run-compare.jpg"; do
