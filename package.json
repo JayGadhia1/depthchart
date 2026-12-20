@@ -1,6 +1,6 @@
 {
   "name": "depthchart-cli",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Record the model calls your app makes, then replay them on other models.",
   "keywords": [
     "llm",
@@ -21,9 +21,10 @@
     "url": "git+https://github.com/JayGadhia1/depthchart.git"
   },
   "bugs": {
-    "url": "https://github.com/JayGadhia1/depthchart/issues"
+    "url": "https://github.com/JayGadhia1/depthchart/issues",
+    "email": "jay@depthchart.dev"
   },
-  "author": "Jay Gadhia",
+  "author": "Jay Gadhia <jay@depthchart.dev>",
   "type": "module",
   "license": "MIT",
   "engines": {

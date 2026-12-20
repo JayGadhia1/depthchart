@@ -88,7 +88,7 @@ async function standIn(answer: (res: http.ServerResponse) => void): Promise<{ po
 
 it('reads the version from package.json', async () => {
   const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
-  expect(pkg.version).toBe('0.2.3');
+  expect(pkg.version).toBe('0.2.4');
   expect(VERSION).toBe(pkg.version);
 });
 

@@ -5,4 +5,4 @@ contact_links:
     about: How to do something with Depth Chart, in Discussions.
   - name: Report a security problem
     url: https://github.com/JayGadhia1/depthchart/security/advisories/new
-    about: Privately, never in a public issue. See SECURITY.md. If there is no Report a vulnerability button, open an issue titled 'Security contact' with no details, and you will get a private way to send them.
+    about: Privately, never in a public issue. See SECURITY.md. Or email jay@depthchart.dev, for instance if there is no Report a vulnerability button.
