@@ -12,6 +12,8 @@ It sits between your app and the provider, saves every call as a plain file in y
 
 Website: https://depthchart.dev
 
+[![CI](https://github.com/JayGadhia1/depthchart/actions/workflows/ci.yml/badge.svg)](https://github.com/JayGadhia1/depthchart/actions/workflows/ci.yml)
+
 ## Install
 
 Depth Chart needs Node 22 or later.

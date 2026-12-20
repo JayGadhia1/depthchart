@@ -4,7 +4,7 @@ import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { DEPTHCHART_DIR } from '../store/paths.js';
 import { safeRead, SMALL_FILE_BYTES } from '../store/safeRead.js';
-import { refuseSymlink, writeAtomic } from '../store/store.js';
+import { refuseSymlink, renameOver, writeAtomic } from '../store/store.js';
 
 /**
  * Another Depth Chart is serving this folder: it answered /healthz for it at `url`. Two at once
@@ -420,7 +420,7 @@ export async function lockFolder(dir: string, port: number, temporary = false, t
       await fs.writeFile(tmp, text, { flag: 'wx' });
       try {
         // a rename replaces a link or a FIFO itself, never what it points at
-        await fs.rename(tmp, file);
+        await renameOver(tmp, file);
       } catch (err) {
         await fs.rm(tmp, { force: true });
         throw err;
