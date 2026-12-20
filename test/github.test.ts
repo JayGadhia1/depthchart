@@ -15,8 +15,7 @@ const CHOOSE = `${REPO}/issues/new/choose`;
 const TEAMS = `${REPO}/discussions/1`;
 /** What to do while GitHub's private vulnerability reporting is off. */
 const FALLBACK =
-  "If there is no Report a vulnerability button, open an issue titled 'Security contact' with no details, and you will get a private way to send them.";
-const CONTACT_FORM = 'security-contact.yml';
+  'Or email jay@depthchart.dev, for instance if there is no Report a vulnerability button.';
 
 describe('the README', () => {
   const readme = read('README.md');
@@ -123,17 +122,6 @@ describe('the issue forms', () => {
     const security = /^ {2}- name: Report a security problem\n {4}url: \S+\n {4}about: (.+)$/m.exec(config)?.[1] ?? '';
     expect(security).toContain(FALLBACK);
   });
-
-  it('has a Security contact form that asks for no details, for while private reporting is off', () => {
-    const form = read(`.github/ISSUE_TEMPLATE/${CONTACT_FORM}`);
-    expect(form).toMatch(/^name: Security contact$/m);
-    expect(form).toMatch(/^title: Security contact$/m);
-    // a note, and a box to tick: nothing to write details into
-    expect(itemTypes(form)).toEqual(['markdown', 'checkboxes']);
-    expect(firstNote(form)).toMatch(/Write no details of the problem here/);
-    expect(firstNote(form)).toMatch(/private way to send them/);
-    expect(form).toMatch(/^ {8}- label: I have written no details of the problem here\.\n {10}required: true$/m);
-  });
 });
 
 describe('SECURITY.md', () => {
@@ -148,7 +136,7 @@ describe('SECURITY.md', () => {
 
   it('says what to do while there is no Report a vulnerability button', () => {
     expect(security.replace(/\s+/g, ' ')).toContain(FALLBACK);
-    expect(security).toContain(`${REPO}/issues/new?template=${CONTACT_FORM}`);
+    expect(security).not.toContain('security-contact');
   });
 
   it('says what is in scope', () => {

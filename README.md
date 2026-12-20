@@ -293,7 +293,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the look is
 
 - **A bug, an idea, or a model to support:** open an issue with one of [the forms](https://github.com/JayGadhia1/depthchart/issues/new/choose), or run `depthchart feedback` (`--idea` for a feature, `--model` for a model or provider). It prints the address of the bug form, or the one you chose, and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS's name and release and your Node version. Nothing else goes in it. The command sends nothing itself. It opens GitHub's form in your browser, so GitHub sees what the address holds (the version and, for a bug, the OS and Node version); nothing is posted until you submit it. `--no-open` prints the address only. The Feedback link at the right of the app's status bar opens the bug form with the version, which GitHub likewise sees.
 - **A question:** ask in [Discussions](https://github.com/JayGadhia1/depthchart/discussions/categories/q-a).
-- **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
+- **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) says, never in a public issue. For anything else that should not be public, email jay@depthchart.dev.
 
 Never paste an API key into an issue or a discussion, and paste only prompts or recordings you are free to share. Depth Chart never needs your key to debug.
 
