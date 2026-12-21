@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { TRACKED_BY_GIT, trustRefusal } from '../../src/store/tracked.js';
+import { gitInside, gitSaysNoRepository, TRACKED_BY_GIT, trackedRecordings, trustRefusal } from '../../src/store/tracked.js';
 import { tmpDir } from '../helpers.js';
 
 const hasGit = await new Promise<boolean>((resolve) => {
@@ -75,7 +75,50 @@ itGit('finds recordings a submodule at .depthchart brings', async () => {
   await git(parent, 'clone', '-q', '--recurse-submodules', outer, 'clone');
   const clone = join(parent, 'clone');
   expect(existsSync(join(clone, '.depthchart', 'recordings', '2026-12-01'))).toBe(true);
-  expect(await trustRefusal(clone)).toBe(TRACKED_BY_GIT);
+  // a submodule's folder holds its .git: refused before git is even asked
+  expect(await trustRefusal(clone)).toBe(gitInside('.depthchart/.git'));
+});
+
+itGit('lists a submodule’s recordings from the top of the repository too, case and all', async () => {
+  const inner = await tmpDir();
+  await recordingIn(join(inner, 'Recordings'));
+  await git(inner, 'init', '-q');
+  await git(inner, 'add', '-f', 'Recordings');
+  await git(inner, 'commit', '-q', '-m', 'x');
+  const outer = await tmpDir();
+  await git(outer, 'init', '-q');
+  await git(outer, 'submodule', 'add', '-q', inner, '.depthchart');
+  await git(outer, 'commit', '-q', '-m', 'x');
+  // without the submodule's .git file, only git's own listing can tell
+  expect(await trackedRecordings(outer)).toBe(true);
+});
+
+itGit('is not fooled by a repository planted inside .depthchart/recordings, where git run from there would look (review M-1, round 2)', async () => {
+  const dir = await tmpDir();
+  await recordingIn(join(dir, '.depthchart', 'recordings'));
+  await git(dir, 'init', '-q');
+  await git(dir, 'add', '-f', '.depthchart');
+  await git(dir, 'commit', '-q', '-m', 'x');
+  // an empty repository of its own in the recordings folder: asked from there, git found it and listed nothing
+  await git(join(dir, '.depthchart', 'recordings'), 'init', '-q');
+  expect(await trustRefusal(dir)).toBe(gitInside('.depthchart/recordings/.git'));
+});
+
+itGit('is not fooled by a bare repository planted as the recordings folder (review M-1, round 2)', async () => {
+  const dir = await tmpDir();
+  await git(dir, 'init', '-q', '--bare', join('.depthchart', 'recordings'));
+  await recordingIn(join(dir, '.depthchart', 'recordings'));
+  expect(existsSync(join(dir, '.depthchart', 'recordings', 'HEAD'))).toBe(true);
+  expect(await trustRefusal(dir)).toBe(gitInside('.depthchart/recordings (HEAD, objects, refs)'));
+});
+
+it('takes only git’s own first words for "not a git repository", never text a path put in a message (review M-1, round 2)', () => {
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' })).toBe(true);
+  // a path, which a repository or its folder can name, holding the words
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: "fatal: detected dubious ownership in repository at '/tmp/x/fatal: not a git repository'\n" })).toBe(false);
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: something\nfatal: not a git repository\n' })).toBe(false);
+  expect(gitSaysNoRepository({ code: 128, stdout: '/somewhere\n', stderr: 'fatal: not a git repository\n' })).toBe(false);
+  expect(gitSaysNoRepository({ code: 0, stdout: '', stderr: 'fatal: not a git repository\n' })).toBe(false);
 });
 
 itGit('refuses, saying why, when git cannot say: a damaged index', async () => {

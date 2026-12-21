@@ -1,10 +1,11 @@
 // Whether git tracks the folder's recordings. Depth Chart's .depthchart ignores itself, so a
 // recording git tracks was committed on purpose (`git add -f`): it came with the repository, and
-// `trust` will not seal it as this machine's own.
+// `trust` will not seal it as this machine's own. The folder is untrusted while this is asked:
+// it decides nothing about where git looks, and anything git cannot answer plainly fails closed.
 import { execFile } from 'node:child_process';
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { RECORDINGS_DIR } from './paths.js';
+import { DEPTHCHART_DIR, RECORDINGS_DIR } from './paths.js';
 
 /** What `trust` says when git tracks the recordings. */
 export const TRACKED_BY_GIT =
@@ -16,8 +17,14 @@ const couldNotTell = (why: string) =>
   `Depth Chart could not tell whether git tracks the recordings in .depthchart/recordings (${why}), so it will not seal them as this machine’s own. ` +
   'Fix what git reports, then trust them.';
 
+/** What `trust` says when .depthchart or its recordings folder holds a git repository: `where` names it. */
+export const gitInside = (where: string) =>
+  `There is a git repository in ${where}, as a submodule or a planted repository has: Depth Chart will not seal the recordings there as this machine’s own.`;
+
 const GIT_WAIT_MS = 5000;
 const SHOWN_REASON_CHARS = 200;
+/** git's options for every run: nothing a repository's settings name is run, and no lock is taken. */
+const HARDENED = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=', '--no-optional-locks'];
 
 const real = (p: string) => {
   try {
@@ -26,6 +33,7 @@ const real = (p: string) => {
     return path.resolve(p);
   }
 };
+const within = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 
 /**
  * The git program, found on PATH by hand. The folder may be someone else's repository, and on
@@ -39,11 +47,11 @@ function findGit(dir: string, env: NodeJS.ProcessEnv): string | null {
   for (const entry of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
     if (!entry || !path.isAbsolute(entry)) continue;
     const folder = real(entry);
-    if (folder === inside || folder.startsWith(inside + path.sep)) continue;
+    if (within(folder, inside)) continue;
     for (const name of names) {
       const candidate = path.join(folder, name);
       try {
-        if (statSync(candidate).isFile() && !real(candidate).startsWith(inside + path.sep)) return candidate;
+        if (statSync(candidate).isFile() && !within(real(candidate), inside)) return candidate;
       } catch {
         // not here
       }
@@ -53,39 +61,101 @@ function findGit(dir: string, env: NodeJS.ProcessEnv): string | null {
 }
 
 /**
- * Why `trust` must not seal the recordings in `<dir>/.depthchart/recordings`, or null when it may:
- * - TRACKED_BY_GIT when git tracks any of them. git is asked from inside that folder, so that it
- *   finds them however they were committed: under another case of the name on a file system that
- *   ignores case (`.DepthChart/Recordings`), or in a submodule at `.depthchart`.
- * - a reason when git is there and cannot say (it took too long, it does not trust the folder's
- *   owner, its index is damaged): trusting fails closed.
- * - null when git tracks none of them, when the folder is in no repository, or when there is no git.
- * git is run with nothing a repository's own settings could turn into a command: no fsmonitor,
- * no hooks, no optional locks, and none of the GIT_* variables that would point it elsewhere.
+ * A git repository's marks in a folder, named for the user, or null: a `.git` (a folder, or the
+ * file a submodule or a worktree has), or a bare repository's HEAD beside its objects or refs.
  */
-export function trustRefusal(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
-  const git = findGit(dir, env);
-  if (!git) return Promise.resolve(null);
+function gitMarks(folder: string, shown: string): string | null {
+  const there = (name: string) => {
+    try {
+      lstatSync(path.join(folder, name));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (there('.git')) return `${shown}/.git`;
+  if (there('HEAD') && (there('objects') || there('refs'))) return `${shown} (${['HEAD', 'objects', 'refs'].filter(there).join(', ')})`;
+  return null;
+}
+
+interface GitRun {
+  /** The exit code, or a reason it did not exit: 'timeout', 'too much output', 'missing'. */
+  code: number | string;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs git with a cleaned environment: none of the GIT_* variables (GIT_DIR, GIT_CEILING_DIRECTORIES, …), and English messages. */
+function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<GitRun> {
   const clean: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) if (!name.toUpperCase().startsWith('GIT_')) clean[name] = value;
-  // git's messages in English, whatever the user's language, so that "not a git repository" reads as such
   clean.LC_ALL = 'C';
   clean.LANGUAGE = 'C';
-  const folder = path.join(dir, RECORDINGS_DIR);
-  const args = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=', '--no-optional-locks', '-C', folder, 'ls-files', '-z', '--', '.'];
   return new Promise((resolve) => {
-    execFile(git, args, { env: clean, timeout: GIT_WAIT_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      if (!err) return resolve(String(stdout).length > 0 ? TRACKED_BY_GIT : null);
-      const failed = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
-      // a list too long to read whole still lists some
-      if (failed.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve(TRACKED_BY_GIT);
-      // git went missing between the look and the run: as if there were none
-      if (failed.code === 'ENOENT') return resolve(null);
-      const said = String(stderr);
-      if (/not a git repository/i.test(said)) return resolve(null);
-      if (failed.killed || failed.signal) return resolve(couldNotTell(`git did not answer within ${GIT_WAIT_MS / 1000} s`));
-      const first = said.split('\n').find((line) => line.trim() !== '') ?? `git exited with ${String(failed.code)}`;
-      resolve(couldNotTell(first.replace(/^(fatal|error): /i, '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, SHOWN_REASON_CHARS)));
+    execFile(git, [...HARDENED, ...args], { cwd, env: clean, timeout: GIT_WAIT_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      const out = { stdout: String(stdout), stderr: String(stderr) };
+      if (!err) return resolve({ code: 0, ...out });
+      const failed = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null; code?: unknown };
+      if (failed.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve({ code: 'too much output', ...out });
+      if (failed.code === 'ENOENT') return resolve({ code: 'missing', ...out });
+      if (failed.killed || failed.signal) return resolve({ code: 'timeout', ...out });
+      resolve({ code: typeof failed.code === 'number' ? failed.code : String(failed.code), ...out });
     });
   });
+}
+
+/**
+ * Whether git said only that the folder is in no repository: it failed, printed nothing, and its
+ * message starts with git's own words. A message that holds them further on (a path in it can say
+ * anything) is some other failure.
+ */
+export function gitSaysNoRepository(run: { code: number | string; stdout: string; stderr: string }): boolean {
+  return typeof run.code === 'number' && run.code !== 0 && run.stdout === '' && /^fatal: not a git repository\b[^\n]*\n?$/.test(run.stderr);
+}
+
+/** git's first words on what went wrong, printable and short. */
+function reasonOf(run: GitRun): string {
+  if (run.code === 'timeout') return `git did not answer within ${GIT_WAIT_MS / 1000} s`;
+  const first = run.stderr.split('\n').find((line) => line.trim() !== '') ?? `git exited with ${String(run.code)}`;
+  return first.replace(/^(fatal|error): /i, '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, SHOWN_REASON_CHARS);
+}
+
+/**
+ * Whether git tracks any file under `<dir>/.depthchart/recordings`: true or false, or why git
+ * could not say. The repository is found from the project folder itself, never from inside
+ * .depthchart, and must hold that folder; the recordings are then listed from its top, in any
+ * case of their names and in submodules. Not in a repository, or no git: false.
+ */
+export async function trackedRecordings(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean | { unknown: string }> {
+  const git = findGit(dir, env);
+  if (!git) return false;
+  const top = await runGit(git, ['rev-parse', '--show-toplevel'], dir, env);
+  if (gitSaysNoRepository(top)) return false;
+  if (top.code === 'missing') return false;
+  if (top.code !== 0) return { unknown: reasonOf(top) };
+  const lines = top.stdout.split('\n').filter((line) => line !== '');
+  if (lines.length !== 1) return { unknown: 'git named no single top folder for the repository' };
+  const root = real(lines[0]);
+  const project = real(dir);
+  if (!within(project, root)) return { unknown: 'git named a top folder that does not hold this folder' };
+  const recordings = path.relative(root, path.join(project, RECORDINGS_DIR)).split(path.sep).join('/');
+  const listed = await runGit(git, ['ls-files', '-z', '--recurse-submodules', '--', `:(icase)${recordings}`], root, env);
+  // a list too long to read whole still lists some
+  if (listed.code === 'too much output') return true;
+  if (listed.code !== 0) return { unknown: reasonOf(listed) };
+  return listed.stdout.length > 0;
+}
+
+/**
+ * Why `trust` must not seal the recordings in `<dir>/.depthchart/recordings`, or null when it may:
+ * a git repository inside .depthchart or its recordings folder (a submodule, or one planted there
+ * to answer for them); git tracking any of them; or git there and unable to say.
+ */
+export async function trustRefusal(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const marked = gitMarks(path.join(dir, DEPTHCHART_DIR), '.depthchart') ?? gitMarks(path.join(dir, RECORDINGS_DIR), '.depthchart/recordings');
+  if (marked) return gitInside(marked);
+  const tracked = await trackedRecordings(dir, env);
+  if (tracked === true) return TRACKED_BY_GIT;
+  if (tracked === false) return null;
+  return couldNotTell(tracked.unknown);
 }
