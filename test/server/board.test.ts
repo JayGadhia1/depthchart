@@ -498,6 +498,26 @@ describe('the board', () => {
     });
   });
 
+  it('works out what each comparison gives once, and again only when a run, a call or the choice changes', async () => {
+    const run = runFile('20261216T120000000Z-00000002', [A]);
+    const deps = standIn([run]);
+    // the same two calls each time it is asked, as the grouper holds them
+    const held = [call('claude-sonnet-5-5'), call('claude-sonnet-5-5')];
+    deps.grouper.callsIn = (id: string) => (id === 'g1' ? held : []);
+    const readCall = vi.fn(async (id: string) => answering(id, 'refund\nThe customer wants money back.'));
+    const board = createBoard({ dir: await tmpDir(), ...deps, readCall });
+    const first = await board.compare('g1');
+    const reads = readCall.mock.calls.length;
+    expect(reads).toBeGreaterThan(0);
+    // the Models tab asks after every recorded call: with nothing changed, nothing is read
+    expect(await board.compare('g1')).toEqual(first);
+    expect(readCall).toHaveBeenCalledTimes(reads);
+    // the run's answers were taken out of it: worked out again
+    board.forgetRun(run.id);
+    await board.compare('g1');
+    expect(readCall.mock.calls.length).toBeGreaterThan(reads);
+  });
+
   it('says what a prompt with no replay yet compares', async () => {
     const readCall = vi.fn(async (id: string) => answering(id, '{"intent":"refund"}'));
     const info = await createBoard({ dir: await tmpDir(), ...standIn([]), readCall }).compare('g1');

@@ -14,6 +14,8 @@ export const MAX_CACHED_RUNS = 5000;
 const YIELD_EVERY = 500;
 /** The newest recorded answers of a prompt that name what its usual rule compares. */
 const USUAL_FROM = 50;
+/** Prompts whose compare choices are held at once: the Models tab asks again after every recorded call. */
+const MAX_COMPARED = 200;
 
 /** A recorded body that cannot be read names nothing. */
 function attempt<T>(fn: () => T): T | null {
@@ -201,6 +203,12 @@ export function createBoard(deps: {
   maxRuns?: number;
 }): Board {
   const held = new RunSummaries(deps.maxRuns);
+  /**
+   * Each prompt's compare choices, under a key of everything they are worked out from: the
+   * choice, the prices, the latest run of each model (as listed) and the newest calls. Stored
+   * answers do not change, so a prompt whose runs and calls did not change is not read again.
+   */
+  const compared = new Map<string, { key: string; info: CompareInfo }>();
 
   /** The run's recorded calls that are still stored, one at a time: a run can name thousands. */
   async function recordingsOf(run: RunFile): Promise<Recording[]> {
@@ -311,10 +319,16 @@ export function createBoard(deps: {
       const prices = JSON.stringify(overrides);
       const chosen = group.compare ?? null;
       const latest = await latestOf(group, (await finishedRuns()).get(group.id) ?? [], prices, overrides);
+      const newest = deps.grouper.callsIn(group.id).slice(0, USUAL_FROM);
+      const key = createHash('sha256')
+        .update(JSON.stringify([chosen, prices, latest.map(({ targetId, run }) => [targetId, run]), newest.map((call) => call.id)]))
+        .digest('hex');
+      const kept = compared.get(groupId);
+      if (kept?.key === key) return kept.info;
 
       // what the usual rule compares, named after the newest recorded answers
       const recorded: Answer[] = [];
-      for (const call of deps.grouper.callsIn(group.id).slice(0, USUAL_FROM)) {
+      for (const call of newest) {
         const rec = deps.readCall ? await deps.readCall(call.id).catch(() => null) : null;
         const answer = rec && attempt(() => answerOf(rec.kind, rec.response.body));
         if (answer) recorded.push(answer);
@@ -322,26 +336,32 @@ export function createBoard(deps: {
       const available = modesFor(recorded);
       const choices = COMPARE_MODES.map((mode) => ({ mode, available: available[mode], same: 0, total: 0 }));
       // each model's own answers from its latest run: the run view, for that model alone, counts each choice
-      const calls = new Map<string, Recording[]>();
+      const read = new Map<string, { calls: Recording[]; results: Awaited<ReturnType<RunStore['readResults']>> }>();
       for (const { targetId, run } of latest) {
-        if (!calls.has(run.id)) calls.set(run.id, await recordingsOf(run));
+        if (!read.has(run.id)) read.set(run.id, { calls: await recordingsOf(run), results: await deps.runs.readResults(run.id) });
+        const { calls, results } = read.get(run.id)!;
         const alone = { ...run, targets: run.targets.filter((t) => t.id === targetId) };
-        const view = buildRunView(alone, await deps.runs.readResults(run.id), calls.get(run.id)!, overrides, chosen);
-        view.compare.choices.forEach((choice, i) => {
+        buildRunView(alone, results, calls, overrides, chosen).compare.choices.forEach((choice, i) => {
           choices[i].same += choice.same;
           choices[i].total += choice.total;
           choices[i].available ||= choice.available;
         });
       }
-      return { chosen, mode: chosen ?? usualMode(recorded), choices };
+      const info: CompareInfo = { chosen, mode: chosen ?? usualMode(recorded), choices };
+      compared.delete(groupId);
+      compared.set(groupId, { key, info });
+      if (compared.size > MAX_COMPARED) compared.delete(compared.keys().next().value!);
+      return info;
     },
 
     forgetGroup(groupId) {
       held.forgetGroup(groupId);
+      compared.delete(groupId);
     },
 
     forgetRun(runId) {
       held.forgetRun(runId);
+      compared.clear();
     },
   };
 }
