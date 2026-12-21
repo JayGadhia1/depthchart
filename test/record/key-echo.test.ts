@@ -476,3 +476,33 @@ it('a key in tokens across JSON events and events that are not JSON, or in a str
   for (const id of ids) expect((await api(`/api/calls/${id}/keep`, { method: 'POST' })).status).toBe(200);
   for (const run of runs) expect(letters(await everything(join(dir, 'depthchart', 'cases')))).not.toContain(run);
 });
+
+it('a gateway’s own credential header quoted back is not written (review L-3)', async () => {
+  const gatewayHeaders = {
+    'helicone-auth': 'Bearer sk-helicone-abcdef123456',
+    'cf-aig-authorization': 'Bearer cfaig-token-123456789',
+    'x-portkey-api-key': 'pk-1234567890abcdef',
+    'openai-organization': 'org-ABCDEFGH12345678',
+  };
+  // a gateway that quotes the headers it was sent back in its answer
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      const quoted = Object.keys(gatewayHeaders).map((name) => `${name}=${String(req.headers[name])}`).join(' ');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: `You sent ${quoted}` }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  echoes.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const dir = await tmpDir();
+  const upstream = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
+  echoes.push(() => app.close());
+  const res = await post(`${app.url}/openai/v1/chat/completions`, { model: 'm', messages: [{ role: 'user', content: 'hi' }] }, { authorization: `Bearer ${APP_KEY}`, ...gatewayHeaders });
+  expect(await res.text()).toContain('pk-1234567890abcdef');
+  await waitFor(async () => (await everything(join(dir, '.depthchart', 'recordings'))).includes('You sent'));
+  const onDisk = await everything(join(dir, '.depthchart'));
+  expect(onDisk).toContain('REDACTED');
+  for (const value of ['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'org-ABCDEFGH12345678']) expect(onDisk).not.toContain(value);
+});

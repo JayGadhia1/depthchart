@@ -304,6 +304,32 @@ const AUTH_HEADERS = ['authorization', 'proxy-authorization'];
  */
 const MIN_SECRET_LENGTH = 8;
 
+/** Request headers known to hold no secret, whose values are left in answers that quote them. */
+const NOT_SECRET_HEADERS = new Set([
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'anthropic-beta',
+  'anthropic-version',
+  'cache-control',
+  'connection',
+  'content-length',
+  'content-type',
+  'expect',
+  'host',
+  'keep-alive',
+  'openai-beta',
+  'pragma',
+  'te',
+  'transfer-encoding',
+  'upgrade',
+  'user-agent',
+  'x-depthchart-prompt',
+  'x-sapphire-prompt',
+]);
+/** The same, by prefix: the official SDKs' own `x-stainless-*` (package, runtime, OS, retries, timeout), and a browser's `sec-*`. */
+const NOT_SECRET_HEADER_PREFIXES = ['x-stainless-', 'sec-'];
+
 const headerValues = (headers: IncomingHttpHeaders, name: string): string[] => {
   const value = headers[name];
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -331,6 +357,21 @@ export function credentialsIn(headers: IncomingHttpHeaders, path: string): strin
     for (const pair of value.split(';')) {
       const eq = pair.indexOf('=');
       if (eq !== -1) found.add(pair.slice(eq + 1).trim());
+    }
+  }
+  // Every other header too, but those known to hold no secret: gateways take their own keys in
+  // headers of their own (helicone-auth, cf-aig-authorization, x-portkey-api-key, …), too many to
+  // name. An allow-list, as for the query, with the value whole and its last word (after a scheme).
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase();
+    // the credential headers above are read their own way: a scheme word alone is no secret
+    const readAbove = AUTH_HEADERS.includes(lower) || KEY_HEADERS.includes(lower) || lower === 'cookie';
+    if (value === undefined || readAbove || NOT_SECRET_HEADERS.has(lower) || NOT_SECRET_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) continue;
+    for (const one of Array.isArray(value) ? value : [value]) {
+      const trimmed = one.trim();
+      found.add(trimmed);
+      const words = trimmed.split(/\s+/);
+      if (words.length > 1) found.add(words[words.length - 1]);
     }
   }
   const q = path.indexOf('?');

@@ -276,6 +276,44 @@ it('collects every credential value a request carried: bearer and other schemes,
   expect(credentialsIn({ authorization: 'Bearer short', 'x-api-key': 'tiny' }, '/x?k=abc')).toEqual([]);
 });
 
+it('collects the value of every header but the few known to hold no secret: a gateway’s own credential headers too (review L-3)', () => {
+  const found = credentialsIn(
+    {
+      'helicone-auth': 'Bearer sk-helicone-abcdef123456',
+      'cf-aig-authorization': 'Bearer cfaig-token-123456789',
+      'x-portkey-api-key': 'pk-1234567890abcdef',
+      'openai-organization': 'org-ABCDEFGH12345678',
+      'x-some-new-gateway': 'gw-secret-0123456789',
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'accept-encoding': 'gzip, deflate, br, zstd',
+      'user-agent': 'OpenAI/JS 6.10.0 node/26.12.0',
+      'x-stainless-package-version': '6.10.0-beta',
+      'x-stainless-runtime-version': 'v26.12.0-xyz',
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'prompt-caching-2024-07-31',
+      'x-depthchart-prompt': 'Summarise tickets',
+    },
+    '/chat/completions',
+  );
+  expect(found).toEqual(
+    expect.arrayContaining(['Bearer sk-helicone-abcdef123456', 'sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'org-ABCDEFGH12345678', 'gw-secret-0123456789']),
+  );
+  for (const value of [
+    'application/json',
+    'application/json, text/event-stream',
+    'gzip, deflate, br, zstd',
+    'OpenAI/JS 6.10.0 node/26.12.0',
+    '6.10.0-beta',
+    'v26.12.0-xyz',
+    '2023-06-01',
+    'prompt-caching-2024-07-31',
+    'Summarise tickets',
+  ]) {
+    expect(found).not.toContain(value);
+  }
+});
+
 it('scrubs each secret wherever it appears, raw or as it reads inside a JSON string, and says whether it did', () => {
   const key = 'sk-has"quote\\and-slash-0123';
   const escaped = JSON.stringify(key).slice(1, -1);
