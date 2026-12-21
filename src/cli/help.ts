@@ -30,7 +30,9 @@ const SECTIONS: Record<Command, string> = {
   The prompts recorded, each a group of calls: id, name, calls, kept, last seen and models.`,
 
   calls: `depthchart calls <prompt> [--dir <path>] [--json]
-  The calls of one prompt, newest first. <prompt> is the prompt's id or its exact name.`,
+  The calls of one prompt, newest first.
+  <prompt> is the prompt's id, its name ("..." will do for "…", and so will the name without
+  its final "…"), or the start of its name, at least 12 characters, that no other name has.`,
 
   replay: `depthchart replay <prompt> --on <provider:model> [--on ...] [options]
   Replays the prompt's calls on one to three other models, then prints for each model the cost per

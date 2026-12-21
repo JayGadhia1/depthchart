@@ -72,15 +72,49 @@ export async function runningAt(dir: string): Promise<string | null> {
 
 export const nothingRecorded = (dir: string) => `Nothing has been recorded in ${shown(dir)}.`;
 
-/** A group's id, or else its exact name. */
+/** A prefix this long or longer is enough to find a prompt by, when only one name starts with it. */
+const PREFIX_CHARS = 12;
+/** A name as it may be typed: "..." for the "…" that ends a name cut short. */
+const typed = (text: string) => text.trim().replace(/\.\.\./gu, '…');
+
+/**
+ * The groups `ref` can mean, best first: the one with that id or exact name; else those whose
+ * name it is when typed with "..." for "…" or without the final "…"; else those whose name
+ * starts with it, when it has at least 12 characters (a final "…" or "..." left out).
+ */
+function groupsMeant(groups: GroupSummary[], ref: string): GroupSummary[] {
+  const exact = groups.find((group) => group.id === ref) ?? groups.find((group) => group.name === ref);
+  if (exact) return [exact];
+  const want = typed(ref);
+  if (want === '') return [];
+  const loose = groups.filter((group) => {
+    const name = typed(group.name);
+    return name === want || (name.endsWith('…') && name.slice(0, -1) === want);
+  });
+  if (loose.length > 0) return loose;
+  const prefix = want.replace(/…$/u, '');
+  if ([...prefix].length < PREFIX_CHARS) return [];
+  return groups.filter((group) => typed(group.name).startsWith(prefix));
+}
+
+/** The group `ref` means: its id, its name (typed with "..." for "…", or without the final "…"), or a prefix only its name has. */
 export function findGroup(groups: GroupSummary[], ref: string): GroupSummary | undefined {
-  return groups.find((group) => group.id === ref) ?? groups.find((group) => group.name === ref);
+  const meant = groupsMeant(groups, ref);
+  return meant.length === 1 ? meant[0] : undefined;
 }
 
 const LISTED = 20;
 
-/** Says the group was not found and which ones there are. The exit code to return. */
+/** Says the group was not found, and which ones there are or which ones `ref` could mean. The exit code to return. */
 export function noSuchGroup(io: CliIo, groups: GroupSummary[], ref: string): number {
+  const meant = groupsMeant(groups, ref);
+  if (meant.length > 1) {
+    io.err(`More than one prompt's name starts with "${shown(ref)}":`);
+    for (const group of meant.slice(0, LISTED)) io.err(`  ${shown(group.id)}  ${shown(group.name)}`);
+    if (meant.length > LISTED) io.err(`  and ${meant.length - LISTED} more: depthchart groups`);
+    io.err('Give more of the name, or the id.');
+    return 1;
+  }
   io.err(`No group has the id or name "${shown(ref)}".`);
   if (groups.length === 0) {
     io.err('There are no groups here yet.');

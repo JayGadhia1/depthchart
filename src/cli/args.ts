@@ -201,7 +201,7 @@ export function parseFolderArgs(argv: string[], cwd: string): FolderOptions {
 }
 
 export interface CallsOptions extends FolderOptions {
-  /** A group's id or exact name. */
+  /** A group's id, its name, or a prefix of it, as typed (see findGroup). */
   group: string;
 }
 
