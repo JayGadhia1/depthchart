@@ -144,7 +144,7 @@ it('makes .depthchart again, with its lock and server.json, when it is deleted w
   const { app, dir, lines } = await serve({ folderCheckMs: 50 });
   expect((await chat(app)).status).toBe(200);
   await waitFor(() => existsSync(join(dir, '.depthchart', 'recordings')));
-  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   await waitFor(() => existsSync(join(dir, '.depthchart', 'server.lock')) && existsSync(join(dir, '.depthchart', 'server.json')));
   expect((await runningServer(dir))?.url).toBe(app.url);
   expect(await readFile(join(dir, '.depthchart', '.gitignore'), 'utf8')).toBe('*\n');
@@ -160,7 +160,7 @@ it('makes .depthchart again, with its lock and server.json, when it is deleted w
 
 it('makes it again on its next recording too, without waiting for the check, so `status` sees the server', async () => {
   const { app, dir } = await serve({ folderCheckMs: 3_600_000 });
-  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   expect((await chat(app)).status).toBe(200);
   await waitFor(() => existsSync(join(dir, '.depthchart', 'server.lock')) && existsSync(join(dir, '.depthchart', 'server.json')));
   const out: string[] = [];
@@ -178,11 +178,11 @@ it('puts server.json back when only it was removed', async () => {
 
 it('says when another Depth Chart took the folder, even just after saying it was made again (review L-6)', async () => {
   const { app, dir, lines } = await serve({ folderCheckMs: 3_600_000 });
-  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   expect((await chat(app)).status).toBe(200);
   await waitFor(() => lines.find((line) => line.includes('was deleted while Depth Chart was running')));
   // deleted again, and in the gap another server takes the folder
-  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   const other = await serve({ dir });
   expect((await chat(app)).status).toBe(200);
   const taken = await waitFor(() => lines.find((line) => line.includes('another Depth Chart took')));
@@ -192,7 +192,7 @@ it('says when another Depth Chart took the folder, even just after saying it was
 
 itPosixUser('says any failure to put the folder back, not only a full or read-only disk (review L-5)', async () => {
   const { app, dir, lines } = await serve({ folderCheckMs: 3_600_000 });
-  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   // a link where .depthchart was: never written through
   const elsewhere = await tmpDir();
   await symlink(elsewhere, join(dir, '.depthchart'));
