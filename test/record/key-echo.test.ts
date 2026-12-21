@@ -236,3 +236,95 @@ it('a recording an older build wrote with a key in it is served and kept without
   expect(cases).not.toContain(SHARED_KEY);
   expect(cases).not.toContain(APP_KEY);
 });
+
+// ---- a key quoted back in pieces (0.3.0, test F M1) ------------------------------------
+
+/** Test F's keys. Halved, the first half holds only 11 characters after its prefix. */
+const PIECES_ANTHROPIC = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
+const PIECES_OPENAI = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
+/** What must be in no file and no answer: each half's characters after the prefix. */
+const HALVES = ['APPKEYfake0', '123456789ABCDEFGHIJ'];
+
+/**
+ * Test F's hostile upstream (test-F/tools/evil-upstream.mjs): it quotes the credential it was
+ * sent back in two halves, in the way the prompt's MODE names. Both formats, on one origin.
+ */
+async function piecesUpstream(): Promise<string> {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const mode = /MODE:([a-z-]+)/.exec(text)?.[1];
+      const key = String(req.headers['x-api-key'] ?? req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      const half = Math.floor(key.length / 2);
+      const anthropic = req.url!.endsWith('/messages');
+      const json = (body: unknown) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      };
+      if (mode === 'echo-two-blocks' && anthropic) {
+        return json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text: key.slice(0, half) }, { type: 'text', text: key.slice(half) }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } });
+      }
+      if (mode === 'echo-two-blocks') {
+        const choice = (index: number, content: string) => ({ index, message: { role: 'assistant', content }, finish_reason: 'stop' });
+        return json({ id: 'x', object: 'chat.completion', created: 1, model: 'm', choices: [choice(0, key.slice(0, half)), choice(1, key.slice(half))], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+      }
+      if (mode === 'echo-sse-broken') {
+        // a stream that cannot be assembled is kept as raw text, the key split over two events
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(`data: {"choices":[{"delta":{"content":"${key.slice(0, half)}"}}]}\n\n`);
+        res.write(`data: {"choices":[{"delta":{"content":"${key.slice(half)}"}}]}\n\n`);
+        res.write('data: {not json at all\n\n');
+        return void res.end('data: [DONE]\n\n');
+      }
+      // echo-text-boundary: an answer that is not JSON, over 100,000 characters, the key across the 100,000th
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end(`${'x'.repeat(100_000 - half)}${key}tail`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  echoes.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+it('a key quoted back in two pieces, neither with 12 characters of it, is not written, served or kept (test F M1)', async () => {
+  const dir = await tmpDir();
+  const upstream = await piecesUpstream();
+  const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
+  echoes.push(() => app.close());
+  const asked = (mode: string) => ({ model: 'm', max_tokens: 50, messages: [{ role: 'user', content: `MODE:${mode} hi` }] });
+  const openai = { authorization: `Bearer ${PIECES_OPENAI}` };
+  const sent = [
+    await post(`${app.url}/anthropic/v1/messages`, asked('echo-two-blocks'), { 'x-api-key': PIECES_ANTHROPIC, 'anthropic-version': '2023-06-01' }),
+    await post(`${app.url}/openai/v1/chat/completions`, asked('echo-two-blocks'), openai),
+    await post(`${app.url}/openai/v1/chat/completions`, { ...asked('echo-sse-broken'), stream: true }, openai),
+    await post(`${app.url}/openai/v1/chat/completions`, asked('echo-text-boundary'), openai),
+  ];
+  // the app gets each answer as the upstream sent it
+  for (const res of sent) expect(await res.text()).toContain(HALVES[1]);
+
+  const api = (path: string, init: RequestInit = {}) => fetch(app.url + path, { ...init, headers: { 'x-depthchart-token': app.token } });
+  const ids = await waitFor(async () => {
+    const groups: any[] = await readJson(await api('/api/groups'));
+    const calls = (await Promise.all(groups.map(async (g) => readJson(await api(`/api/groups/${g.id}/calls`))))).flat();
+    return calls.length === 4 ? calls.map((c: any) => c.id as string) : null;
+  }, 5000);
+  const onDisk = await everything(join(dir, '.depthchart'));
+  expect(onDisk).toContain('REDACTED');
+  for (const half of HALVES) expect(onDisk).not.toContain(half);
+  for (const id of ids) {
+    const served = await (await api(`/api/calls/${id}`)).text();
+    for (const half of HALVES) expect(served).not.toContain(half);
+    expect((await api(`/api/calls/${id}/keep`, { method: 'POST' })).status).toBe(200);
+  }
+  const cases = await everything(join(dir, 'depthchart', 'cases'));
+  expect(cases).toContain('REDACTED');
+  for (const half of HALVES) expect(cases).not.toContain(half);
+});

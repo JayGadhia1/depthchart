@@ -358,36 +358,408 @@ function forms(secrets: string[]): string[] {
   return [...all].sort((a, b) => b.length - a.length);
 }
 
-function scrubText(text: string, patterns: string[], state: State): string {
+function scrubText(text: string, patterns: string[], replacement: string, state: State): string {
   let out = text;
   for (const pattern of patterns) {
     if (!out.includes(pattern)) continue;
-    out = out.replaceAll(pattern, REDACTED);
+    out = out.replaceAll(pattern, replacement);
     state.redacted = true;
   }
   return out;
 }
 
-function scrubWalk(value: unknown, patterns: string[], state: State): unknown {
-  if (typeof value === 'string') return scrubText(value, patterns, state);
-  if (Array.isArray(value)) return value.map((item) => scrubWalk(item, patterns, state));
+/** Sets an own property, `__proto__` included, which a plain assignment would take for the prototype. */
+function put(out: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+/** `value` with `change` applied to every string and field name in it; the same object where nothing changed. */
+function mapStrings(value: unknown, change: (text: string) => string): unknown {
+  if (typeof value === 'string') return change(value);
+  if (Array.isArray(value)) {
+    let changed = false;
+    const out = value.map((item) => {
+      const next = mapStrings(item, change);
+      changed ||= next !== item;
+      return next;
+    });
+    return changed ? out : value;
+  }
   if (!isObject(value)) return value;
+  let changed = false;
   const out: Record<string, unknown> = {};
-  for (const [key, v] of Object.entries(value)) out[scrubText(key, patterns, state)] = scrubWalk(v, patterns, state);
-  return out;
+  for (const [key, v] of Object.entries(value)) {
+    const name = change(key);
+    const next = mapStrings(v, change);
+    changed ||= name !== key || next !== v;
+    put(out, name, next);
+  }
+  return changed ? out : value;
+}
+
+/** Every string and field name in `value`, each once. */
+function stringsIn(value: unknown, into: Set<string>): Set<string> {
+  if (typeof value === 'string') into.add(value);
+  else if (Array.isArray(value)) for (const item of value) stringsIn(item, into);
+  else if (isObject(value)) {
+    for (const [key, v] of Object.entries(value)) {
+      into.add(key);
+      stringsIn(v, into);
+    }
+  }
+  return into;
+}
+
+// ---- pieces of a key ---------------------------------------------------------------------
+//
+// A provider or gateway can quote a key back cut up: half in one text block and half in the
+// next, across two choices or two stream events, or cut off at the end of a long answer. Any
+// run of PIECE_CHARS characters of a key's body, wherever it is, is taken for a piece of the key.
+// Two shorter runs that join up where one string ends and another begins are taken together,
+// when together they reach PIECE_CHARS. A key split into many runs each shorter than
+// ANCHOR_CHARS, or written in another form (encoded, reversed), is not found: an upstream that
+// means to hide a key can always do so, and this is for one that quotes it back.
+
+/**
+ * Prefixes many keys share: they are no secret, so text that only repeats one proves nothing.
+ * Longest first; only one is taken off.
+ */
+const KEY_PREFIXES = ['sk-ant-admin01-', 'sk-ant-api03-', 'sk-svcacct-', 'sk-admin-', 'sk-proj-', 'sk-ant-', 'sk-', 'AIza'];
+/** A run of this many characters of a key's body is a piece of the key, wherever it is found. */
+export const PIECE_CHARS = 12;
+/** Of two runs that join up across strings, the longer has at least this many characters... */
+const ANCHOR_CHARS = 6;
+/** ...and the shorter at least this many: one shorter beside it could be chance. */
+const PARTNER_CHARS = 3;
+
+/** A key's characters after any prefix it shares with other keys of its kind. */
+function bodyOf(secret: string): string {
+  const prefix = KEY_PREFIXES.find((p) => secret.startsWith(p));
+  return prefix ? secret.slice(prefix.length) : secret;
+}
+
+const HASH_BASE = 0x01000193;
+/** HASH_BASE to the power PIECE_CHARS - 1, mod 2^32: what the character leaving a rolling window weighs. */
+const HASH_TOP = (() => {
+  let p = 1;
+  for (let i = 1; i < PIECE_CHARS; i += 1) p = Math.imul(p, HASH_BASE);
+  return p;
+})();
+/** A filter is a set of 2^FILTER_BITS bits (128 KB): a hash whose bit is clear is certainly not wanted. */
+const FILTER_BITS = 20;
+const newFilter = () => new Uint32Array(1 << (FILTER_BITS - 5));
+const filterSlot = (hash: number) => Math.imul(hash, 0x9e3779b1) >>> (32 - FILTER_BITS);
+const mark = (filter: Uint32Array, hash: number) => {
+  const slot = filterSlot(hash);
+  filter[slot >>> 5] |= 1 << (slot & 31);
+};
+const maybe = (filter: Uint32Array, hash: number) => {
+  const slot = filterSlot(hash);
+  return (filter[slot >>> 5] & (1 << (slot & 31))) !== 0;
+};
+
+/** The hash of `length` characters of `text` from `start` (PIECE_CHARS unless given), as the rolling window computes it. */
+function hashAt(text: string, start: number, length = PIECE_CHARS): number {
+  let h = 0;
+  for (let i = 0; i < length; i += 1) h = (Math.imul(h, HASH_BASE) + text.charCodeAt(start + i)) | 0;
+  return h;
+}
+
+/** What finding pieces of a set of keys needs, worked out once per set. */
+interface Matcher {
+  bodies: string[];
+  /** Each PIECE_CHARS-character window of the bodies, by its rolling hash: [body, offset] pairs, flattened. */
+  windows: Map<number, number[]>;
+  /** A quick "maybe" for a hash, before the map is asked. */
+  filter: Uint32Array;
+  /** Characters a body holds, by char code: the runs a piece can be part of. Never `"` or `\`. */
+  alphabet: Uint8Array;
+  /** Each run of ANCHOR_CHARS to PIECE_CHARS - 1 characters of the bodies, and where it starts: [body, start] pairs, flattened. */
+  runs: Map<string, number[]>;
+  /** A quick "maybe" for the hash of ANCHOR_CHARS characters, before a string is made to ask `runs`. */
+  runFilter: Uint32Array;
+}
+
+/** A piece may not hold `"` or `\`: so one is never found across a JSON string's edge, in a raw body or a stream's text. */
+const OUTSIDE = (code: number) => code === 0x22 || code === 0x5c;
+
+function buildMatcher(secrets: string[]): Matcher | null {
+  const bodies = [...new Set(secrets.map(bodyOf).filter((body) => body.length >= PIECE_CHARS))];
+  if (bodies.length === 0) return null;
+  const windows = new Map<number, number[]>();
+  const filter = newFilter();
+  const alphabet = new Uint8Array(65536);
+  const runs = new Map<string, number[]>();
+  const runFilter = newFilter();
+  bodies.forEach((body, b) => {
+    for (let i = 0; i < body.length; i += 1) if (!OUTSIDE(body.charCodeAt(i))) alphabet[body.charCodeAt(i)] = 1;
+    for (let off = 0; off + PIECE_CHARS <= body.length; off += 1) {
+      const window = body.slice(off, off + PIECE_CHARS);
+      if (window.includes('"') || window.includes('\\')) continue;
+      const hash = hashAt(body, off);
+      mark(filter, hash);
+      const list = windows.get(hash);
+      if (list) list.push(b, off);
+      else windows.set(hash, [b, off]);
+    }
+    for (let length = ANCHOR_CHARS; length < PIECE_CHARS; length += 1) {
+      for (let start = 0; start + length <= body.length; start += 1) {
+        const run = body.slice(start, start + length);
+        if (run.includes('"') || run.includes('\\')) continue;
+        if (length === ANCHOR_CHARS) mark(runFilter, hashAt(body, start, ANCHOR_CHARS));
+        const list = runs.get(run);
+        if (list) list.push(b, start);
+        else runs.set(run, [b, start]);
+      }
+    }
+  });
+  return { bodies, windows, filter, alphabet, runs, runFilter };
+}
+
+/** The last few sets of keys asked about, newest last: the recorder, the store and the engine each keep asking about one. */
+const matchers = new Map<string, Matcher | null>();
+const MATCHERS_KEPT = 4;
+
+function matcherFor(secrets: string[]): Matcher | null {
+  const id = [...new Set(secrets)].sort().join('\0');
+  if (matchers.has(id)) {
+    const known = matchers.get(id)!;
+    matchers.delete(id);
+    matchers.set(id, known);
+    return known;
+  }
+  const made = buildMatcher(secrets);
+  matchers.set(id, made);
+  while (matchers.size > MATCHERS_KEPT) matchers.delete(matchers.keys().next().value!);
+  return made;
+}
+
+type Span = [start: number, end: number];
+
+/** Where in `text` a run of PIECE_CHARS or more characters of a body is: one pass, whatever the text's length. */
+function windowSpans(text: string, m: Matcher, spans: Span[]): void {
+  const n = text.length;
+  if (n < PIECE_CHARS) return;
+  let i = 0;
+  let h = hashAt(text, 0);
+  for (;;) {
+    const hits = maybe(m.filter, h) ? m.windows.get(h) : undefined;
+    let found: Span | null = null;
+    for (let k = 0; hits && k < hits.length; k += 2) {
+      const body = m.bodies[hits[k]];
+      const off = hits[k + 1];
+      let same = true;
+      for (let j = 0; j < PIECE_CHARS && same; j += 1) same = text.charCodeAt(i + j) === body.charCodeAt(off + j);
+      if (!same) continue;
+      // the whole run this window is part of
+      let start = i;
+      let from = off;
+      while (start > 0 && from > 0 && text.charCodeAt(start - 1) === body.charCodeAt(from - 1) && !OUTSIDE(body.charCodeAt(from - 1))) {
+        start -= 1;
+        from -= 1;
+      }
+      let end = i + PIECE_CHARS;
+      let to = off + PIECE_CHARS;
+      while (end < n && to < body.length && text.charCodeAt(end) === body.charCodeAt(to) && !OUTSIDE(body.charCodeAt(to))) {
+        end += 1;
+        to += 1;
+      }
+      if (!found || end - start > found[1] - found[0]) found = [start, end];
+    }
+    if (found) {
+      spans.push(found);
+      i = found[1];
+      if (i + PIECE_CHARS > n) return;
+      h = hashAt(text, i);
+      continue;
+    }
+    if (i + PIECE_CHARS >= n) return;
+    h = (Math.imul(h - Math.imul(text.charCodeAt(i), HASH_TOP), HASH_BASE) + text.charCodeAt(i + PIECE_CHARS)) | 0;
+    i += 1;
+  }
+}
+
+/** Calls `each(start, end)` for every run of `text` made only of characters a body holds, at least `least` long. */
+function segments(text: string, m: Matcher, least: number, each: (start: number, end: number) => void): void {
+  const n = text.length;
+  let start = -1;
+  for (let i = 0; i <= n; i += 1) {
+    const inside = i < n && m.alphabet[text.charCodeAt(i)] === 1;
+    if (inside) {
+      if (start === -1) start = i;
+    } else if (start !== -1) {
+      if (i - start >= least) each(start, i);
+      start = -1;
+    }
+  }
+}
+
+const covered = (spans: Span[], at: number) => spans.some(([start, end]) => at >= start && at < end);
+
+/** A run of ANCHOR_CHARS to PIECE_CHARS - 1 characters of a body at one end of a segment, which may join up with another elsewhere. */
+interface Anchor {
+  text: string;
+  /** At the start of its segment (it may follow on from another's end), or at the end (another may follow on from it). */
+  side: 'head' | 'tail';
+  span: Span;
+  /** Where in the bodies the run is: [body, start] pairs, flattened. */
+  places: number[];
+}
+
+/** The longest run of `m.runs` at the start (or end) of a segment, at most PIECE_CHARS - 1 long, or null. */
+function edgeRun(text: string, start: number, end: number, side: 'head' | 'tail', m: Matcher): { span: Span; places: number[] } | null {
+  // most segments are dismissed here, by a hash of their first (or last) characters, before any string is made
+  if (!maybe(m.runFilter, hashAt(text, side === 'head' ? start : end - ANCHOR_CHARS, ANCHOR_CHARS))) return null;
+  const slice = (length: number) => (side === 'head' ? text.slice(start, start + length) : text.slice(end - length, end));
+  if (!m.runs.has(slice(ANCHOR_CHARS))) return null;
+  let length = ANCHOR_CHARS;
+  const most = Math.min(PIECE_CHARS - 1, end - start);
+  while (length < most && m.runs.has(slice(length + 1))) length += 1;
+  return { span: side === 'head' ? [start, start + length] : [end - length, end], places: m.runs.get(slice(length))! };
+}
+
+/**
+ * Where in each string pieces of the keys are: runs of PIECE_CHARS or more characters of a
+ * body, and two shorter runs that join up across strings (one string's end and another's start,
+ * or two runs inside one, as a stream's text holds its events).
+ */
+function pieceSpans(texts: Iterable<string>, m: Matcher): Map<string, Span[]> {
+  const found = new Map<string, Span[]>();
+  const anchors: Anchor[] = [];
+  const all = [...texts];
+  for (const text of all) {
+    const spans: Span[] = [];
+    windowSpans(text, m, spans);
+    if (text.length >= ANCHOR_CHARS) {
+      segments(text, m, ANCHOR_CHARS, (start, end) => {
+        for (const side of ['head', 'tail'] as const) {
+          const run = edgeRun(text, start, end, side, m);
+          if (run && !covered(spans, run.span[0]) && !covered(spans, run.span[1] - 1)) anchors.push({ text, side, ...run });
+        }
+      });
+    }
+    if (spans.length > 0) found.set(text, spans);
+  }
+  if (anchors.length === 0) return found;
+
+  // What would join each anchor up: the run of the same body right after it (for a tail) or right before it (for a head).
+  const wanted = { head: new Map<string, Array<{ anchor: Anchor; body: number; at: number }>>(), tail: new Map<string, Array<{ anchor: Anchor; body: number; at: number }>>() };
+  const lengths = { head: new Set<number>(), tail: new Set<number>() };
+  /** The hashes of what is wanted, so that a segment that holds none of it is passed over without a string being made. */
+  const hashes = { head: new Set<number>(), tail: new Set<number>() };
+  for (const anchor of anchors) {
+    const length = anchor.span[1] - anchor.span[0];
+    const need = Math.max(PARTNER_CHARS, PIECE_CHARS - length);
+    for (let k = 0; k < anchor.places.length; k += 2) {
+      const body = m.bodies[anchor.places[k]];
+      const begins = anchor.places[k + 1];
+      // a tail anchor is followed by a head elsewhere, and a head anchor follows a tail
+      const side = anchor.side === 'tail' ? 'head' : 'tail';
+      const at = anchor.side === 'tail' ? begins + length : begins;
+      const from = side === 'head' ? at : at - need;
+      if (from < 0 || from + need > body.length) continue;
+      const run = body.slice(from, from + need);
+      if (run.includes('"') || run.includes('\\')) continue;
+      const list = wanted[side].get(run) ?? [];
+      list.push({ anchor, body: anchor.places[k], at });
+      wanted[side].set(run, list);
+      lengths[side].add(need);
+      hashes[side].add(hashAt(run, 0, need));
+    }
+  }
+  if (wanted.head.size === 0 && wanted.tail.size === 0) return found;
+  const add = (text: string, span: Span) => {
+    const spans = found.get(text) ?? [];
+    spans.push(span);
+    found.set(text, spans);
+  };
+  for (const text of all) {
+    segments(text, m, PARTNER_CHARS, (start, end) => {
+      for (const length of lengths.head) {
+        if (end - start < length || !hashes.head.has(hashAt(text, start, length))) continue;
+        for (const { anchor, body, at } of wanted.head.get(text.slice(start, start + length)) ?? []) {
+          // the whole run that follows on, as far as it goes
+          const source = m.bodies[body];
+          let stop = start + length;
+          while (stop < end && at + (stop - start) < source.length && text.charCodeAt(stop) === source.charCodeAt(at + (stop - start))) stop += 1;
+          add(text, [start, stop]);
+          add(anchor.text, anchor.span);
+        }
+      }
+      for (const length of lengths.tail) {
+        if (end - start < length || !hashes.tail.has(hashAt(text, end - length, length))) continue;
+        for (const { anchor, body, at } of wanted.tail.get(text.slice(end - length, end)) ?? []) {
+          const source = m.bodies[body];
+          let begin = end - length;
+          while (begin > start && at - (end - begin) > 0 && text.charCodeAt(begin - 1) === source.charCodeAt(at - (end - begin) - 1)) begin -= 1;
+          add(text, [begin, end]);
+          add(anchor.text, anchor.span);
+        }
+      }
+    });
+  }
+  return found;
+}
+
+/** `text` with each span (merged where they overlap or touch) replaced by `replacement`. */
+function replaceSpans(text: string, spans: Span[], replacement: string): string {
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let at = 0;
+  for (let i = 0; i < sorted.length; i += 1) {
+    let [start, end] = sorted[i];
+    if (start < at) start = at;
+    while (i + 1 < sorted.length && sorted[i + 1][0] <= end) end = Math.max(end, sorted[++i][1]);
+    if (end <= start) continue;
+    out += text.slice(at, start) + replacement;
+    at = end;
+  }
+  return out + text.slice(at);
+}
+
+export interface ScrubOptions {
+  /** What a secret becomes. REDACTED unless given. */
+  replacement?: string;
+  /**
+   * Top-level fields left out of the search for pieces (a whole secret is still replaced there):
+   * a recording's id and time, which a value a request carried could share a run with by chance.
+   */
+  exempt?: string[];
 }
 
 /**
  * A copy of `value` with every secret replaced by REDACTED, in every string and field name,
  * as it is and as it reads inside a JSON string (a raw body or a tool call's arguments hold
- * JSON as text). Walked rather than replaced in the serialised text, so the result keeps its
- * shape whatever a secret contains. When none was found, `value` itself comes back.
+ * JSON as text); and with every piece of a key found in it (see PIECE_CHARS) replaced too.
+ * Walked rather than replaced in the serialised text, so the result keeps its shape whatever a
+ * secret contains. When none was found, `value` itself comes back.
  */
-export function scrubSecrets<T>(value: T, secrets: string[]): { value: T; scrubbed: boolean } {
+export function scrubSecrets<T>(value: T, secrets: string[], opts: ScrubOptions = {}): { value: T; scrubbed: boolean } {
+  const replacement = opts.replacement ?? REDACTED;
   const patterns = forms(secrets);
   if (patterns.length === 0) return { value, scrubbed: false };
   const state: State = { redacted: false };
-  const out = scrubWalk(value, patterns, state) as T;
+  // whole secrets first, so a key quoted whole reads REDACTED, its prefix gone too
+  let out = mapStrings(value, (text) => scrubText(text, patterns, replacement, state)) as T;
+  const m = matcherFor(secrets);
+  if (m) {
+    const exempt = new Set(opts.exempt ?? []);
+    const searched: unknown =
+      exempt.size > 0 && isObject(out) ? Object.fromEntries(Object.entries(out).filter(([key]) => !exempt.has(key))) : out;
+    const spans = pieceSpans(stringsIn(searched, new Set()), m);
+    if (spans.size > 0) {
+      state.redacted = true;
+      const swap = (text: string) => {
+        const found = spans.get(text);
+        return found ? replaceSpans(text, found, replacement) : text;
+      };
+      out = (
+        exempt.size > 0 && isObject(out)
+          ? Object.fromEntries(Object.entries(out).map(([key, v]) => (exempt.has(key) ? [key, v] : [swap(key), mapStrings(v, swap)])))
+          : mapStrings(out, swap)
+      ) as T;
+    }
+  }
   return state.redacted ? { value: out, scrubbed: true } : { value, scrubbed: false };
 }
 
@@ -396,7 +768,7 @@ export const SCRUBBED_NOTE = 'a key or credential found in the call was replaced
 
 /** The recording with `secrets` scrubbed out of it, noted when one was found. */
 export function scrubbed(rec: Recording, secrets: string[]): Recording {
-  const { value, scrubbed: found } = scrubSecrets(rec, secrets);
+  const { value, scrubbed: found } = scrubSecrets(rec, secrets, { exempt: ['id', 'recordedAt'] });
   if (!found || value.note?.includes(SCRUBBED_NOTE)) return value;
   return { ...value, note: value.note ? `${value.note}; ${SCRUBBED_NOTE}` : SCRUBBED_NOTE };
 }

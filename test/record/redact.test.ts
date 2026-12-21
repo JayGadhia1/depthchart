@@ -312,3 +312,66 @@ it('remembers the credentials it is given, in memory and up to a limit, with the
   secrets.remember(['app-a-0123456789', 'app-c-0123456789', 'app-d-0123456789']);
   expect(secrets.values().sort()).toEqual(['app-a-0123456789', 'app-c-0123456789', 'app-d-0123456789', 'replay-key-0123456789']);
 });
+
+// ---- keys echoed in pieces (0.3.0, test F M1) ----------------------------------------
+
+/** Test F's key: split in two halves, the first holds only 11 characters after its prefix. */
+const SPLIT_KEY = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
+const SPLIT_PROJ = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
+const halves = (key: string) => [key.slice(0, Math.floor(key.length / 2)), key.slice(Math.floor(key.length / 2))];
+/** Every run of 12 characters of a key after its prefix, none of which may be left. */
+const runsOf = (body: string) => Array.from({ length: body.length - 11 }, (_, i) => body.slice(i, i + 12));
+
+it('scrubs any run of 12 or more characters of a key’s body, and leaves the prefixes many keys share', () => {
+  const key = 'sk-ant-api03-Zq7Lm2Xp9Rt4Vb8Nc1Hd6Kf3Js5Wg0Ya';
+  const body = key.slice('sk-ant-api03-'.length);
+  const value = {
+    start: `invalid key ${key.slice(0, 13 + 15)}…`,
+    middle: `…${body.slice(5, 22)}…`,
+    end: `ends ${body.slice(-12)}`,
+    short: `${body.slice(0, 11)} alone`,
+  };
+  const { value: out, scrubbed } = scrubSecrets(value, [key]);
+  expect(scrubbed).toBe(true);
+  expect(out.start).toBe('invalid key sk-ant-api03-REDACTED…');
+  expect(out.middle).toBe('…REDACTED…');
+  expect(out.end).toBe('ends REDACTED');
+  // fewer than 12 characters of a body, with nothing next to them elsewhere: not a key
+  expect(out.short).toBe(`${body.slice(0, 11)} alone`);
+  for (const run of runsOf(body)) expect(JSON.stringify(out)).not.toContain(run);
+});
+
+it('scrubs a key split where neither piece reaches 12 characters of its body: two content blocks, two choices', () => {
+  const [a, b] = halves(SPLIT_KEY);
+  const anthropic = { content: [{ type: 'text', text: a }, { type: 'text', text: b }] };
+  const [c, d] = halves(SPLIT_PROJ);
+  const openai = { choices: [{ index: 0, message: { content: `A:${c}` } }, { index: 1, message: { content: `${d}:Z` } }] };
+  for (const [value, key] of [
+    [anthropic, SPLIT_KEY],
+    [openai, SPLIT_PROJ],
+  ] as const) {
+    const { value: out, scrubbed } = scrubSecrets(value, [key]);
+    expect(scrubbed).toBe(true);
+    const text = JSON.stringify(out);
+    // not even the first half's 11 characters after the prefix
+    expect(text).not.toContain('APPKEYfake0');
+    expect(text).not.toContain('123456789ABCDEFGHIJ');
+    for (const run of runsOf(key.slice(key.indexOf('APP')))) expect(text).not.toContain(run);
+  }
+});
+
+it('scrubs a key split across two events of a stream stored as raw text, and keeps the text around it', () => {
+  const [a, b] = halves(SPLIT_PROJ);
+  const raw = `data: {"choices":[{"delta":{"content":"${a}"}}]}\n\ndata: {"choices":[{"delta":{"content":"${b}"}}]}\n\ndata: {not json at all\n\n`;
+  const { value: out } = scrubSecrets({ text: raw }, [SPLIT_PROJ]);
+  expect(out.text).not.toContain('APPKEYfake0');
+  expect(out.text).not.toContain('123456789ABCDEFGHIJ');
+  expect(out.text).toContain('data: {"choices":[{"delta":{"content":"sk-proj-REDACTED"}}]}');
+  expect(out.text).toContain('data: {not json at all');
+});
+
+it('leaves text that only shares short runs with a key, as the made-up keys of tests do', () => {
+  const key = 'sk-openai-test-4f1d9a7c2b55';
+  const value = { target: { provider: 'openai', model: 'fake-small' }, text: 'the openai-test suite ran on 4f1d9 machines' };
+  expect(scrubSecrets(value, [key])).toEqual({ value, scrubbed: false });
+});

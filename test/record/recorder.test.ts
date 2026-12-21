@@ -375,6 +375,26 @@ it('fails open on a request body that is not JSON', async () => {
   expect(r.note).toBe('request body was not JSON');
 });
 
+it('scrubs a key before it cuts what it keeps, so no part of a key across the cut stays (test F M1)', async () => {
+  // the app's key, quoted across the 100,000th character of a request and an answer that are not JSON, and the 80th of the prompt's name
+  const key = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
+  const e = await exchangeFor(cases[0].path, text, { authorization: `Bearer ${key}` });
+  const across = (at: number) => `${'x'.repeat(at - 19)}${key}${'y'.repeat(100)}`;
+  e.requestHeaders['x-depthchart-prompt'] = across(80);
+  const r = (await recorder.handle({
+    ...e,
+    requestBody: Buffer.from(across(100_000)),
+    responseHeaders: { 'content-type': 'text/plain' },
+    responseBody: Buffer.from(across(100_000)),
+  }))!;
+  expect(r.request.body).toHaveLength(100_000);
+  expect(r.response.text).toHaveLength(100_000);
+  expect(r.promptName).toHaveLength(80);
+  const stored = await readFile(recordingPath(dir, r.id), 'utf8');
+  expect(stored).not.toContain('APPKEYfake0');
+  expect(stored).not.toContain('sk-proj-APP');
+});
+
 it('cleans the prompt name', async () => {
   const e = await exchangeFor(cases[0].path, text, cases[0].headers);
   // set on the captured exchange: an HTTP client cannot send a control character in a header

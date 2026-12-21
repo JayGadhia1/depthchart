@@ -56,14 +56,32 @@ function decodedHeader(raw: string): string {
   }
 }
 
+/** The prompt's name as the app sent it, whole: cut to MAX_PROMPT_NAME_CHARS by `withinLimits`, once scrubbed. */
 function promptNameOf(headers: IncomingHttpHeaders): string | undefined {
   // the name 0.1.0 gave the header, for apps still sending it
   const raw = header(headers, 'x-depthchart-prompt') ?? header(headers, 'x-sapphire-prompt') ?? '';
   // C1 controls too: \u009b starts an escape sequence on some terminals
   // eslint-disable-next-line no-control-regex
-  const clean = decodedHeader(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+  return decodedHeader(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim() || undefined;
+}
+
+/**
+ * A scrubbed recording cut to what is kept of it: the prompt's name, and the text of a request
+ * or answer that is not JSON. Cut only after scrubbing, so no part of a key across a cut stays.
+ */
+function withinLimits(rec: Recording, requestAsText: boolean): Recording {
   // cut by characters, not UTF-16 units, so no emoji is left half
-  return [...clean].slice(0, MAX_PROMPT_NAME_CHARS).join('').trim() || undefined;
+  const out: Recording = { ...rec };
+  if (rec.promptName !== undefined) {
+    const promptName = [...rec.promptName].slice(0, MAX_PROMPT_NAME_CHARS).join('').trim();
+    if (promptName) out.promptName = promptName;
+    else delete out.promptName;
+  }
+  if (requestAsText && typeof rec.request.body === 'string') {
+    out.request = { ...rec.request, body: rec.request.body.slice(0, MAX_TEXT_CHARS) };
+  }
+  if (rec.response.text !== undefined) out.response = { ...rec.response, text: rec.response.text.slice(0, MAX_TEXT_CHARS) };
+  return out;
 }
 
 export function createRecorder(deps: {
@@ -115,10 +133,13 @@ export function createRecorder(deps: {
 
     const requestText = e.requestBody.toString('utf8');
     let requestBody: unknown;
+    /** A request that is not JSON is stored as its text, cut to MAX_TEXT_CHARS only once it is scrubbed. */
+    let requestAsText = false;
     try {
       requestBody = JSON.parse(requestText);
     } catch {
       requestBody = requestText.slice(0, MAX_TEXT_CHARS);
+      requestAsText = true;
       notes.push('request body was not JSON');
     }
     const model =
@@ -154,7 +175,7 @@ export function createRecorder(deps: {
           notes.push('the stream ended before its final event; the answer may be incomplete');
         }
       } catch (err) {
-        responseText = decoded.toString('utf8').slice(0, MAX_TEXT_CHARS);
+        responseText = decoded.toString('utf8');
         notes.push(`stream could not be assembled: ${(err as Error).message}`);
       }
     } else if (decoded) {
@@ -164,7 +185,7 @@ export function createRecorder(deps: {
       try {
         responseBody = JSON.parse(asText);
       } catch {
-        responseText = asText.slice(0, MAX_TEXT_CHARS);
+        responseText = asText;
       }
     }
 
@@ -187,7 +208,7 @@ export function createRecorder(deps: {
       path: redactPath(e.path),
       model,
       ...(promptName ? { promptName } : {}),
-      request: { headers, body: stored.body },
+      request: { headers, body: requestAsText ? requestText : stored.body },
       response: {
         status: e.status,
         streamed,
@@ -211,7 +232,8 @@ export function createRecorder(deps: {
     // apps sent earlier this session are scrubbed from every field.
     const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
     secrets.remember(carried);
-    const rec = scrubbed(draft, [...carried, ...secrets.values()]);
+    // Scrubbed whole, then cut: a key across the cut would otherwise leave its first part behind.
+    const rec = withinLimits(scrubbed(draft, [...carried, ...secrets.values()]), requestAsText);
 
     await store.saveRecording(rec);
     const call = await grouper.assign(rec);
