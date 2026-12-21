@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import type { TargetProvider } from './types.js';
 
 // Depth Chart's own count of what a request will cost to send, made before it is sent. A kept
@@ -54,6 +55,8 @@ export const isStoredReasoning = (item: unknown): boolean =>
 
 /** Past this size a PDF's pages are not looked for; the expected figure then counts one page. */
 const MAX_PDF_SCAN_BYTES = 64 * 1024 * 1024;
+/** Past this many bytes inflated from one PDF's object streams, it is not looked through further, and has no count. */
+const MAX_PDF_INFLATED_BYTES = 64 * 1024 * 1024;
 
 /** The fields that hold the picture in an image part, by the part's type, in each API format and in a converted request. */
 const IMAGE_FIELDS = new Map([
@@ -72,6 +75,8 @@ export interface RequestCount {
   pages: number;
   /** PDFs, each counted at MAX_PDF_PAGES in the ceiling. */
   pdfs: number;
+  /** Of them, the PDFs whose pages could not be counted: none shows, or a stream that may hold them cannot be read. */
+  uncountedPdfs: number;
   /** Inline files that are neither a PDF nor UTF-8 text: their cost has no bound before sending. */
   unboundedFiles: number;
   /** Other inline files, counted by their text. */
@@ -181,8 +186,60 @@ export function inlineFile(data: unknown, mediaType: unknown, filename: unknown)
  * shows none or is too large to look through.
  */
 export function pdfPages(bytes: Buffer): number {
-  if (bytes.length > MAX_PDF_SCAN_BYTES) return 0;
-  return bytes.toString('latin1').match(/\/Type\s*\/Page(?![A-Za-z0-9])/g)?.length ?? 0;
+  return pdfPageCount(bytes).pages;
+}
+
+const pageObjects = (text: string) => text.match(/\/Type\s*\/Page(?![A-Za-z0-9])/g)?.length ?? 0;
+
+/**
+ * The `/Type /Page` objects a PDF shows, those in plain sight and those inside its compressed
+ * object streams (PDF 1.5 writers put them there by default), and whether that is a count:
+ * `known` is false when it shows none, or when a stream that may hold pages cannot be read (a
+ * filter other than FlateDecode alone, data that does not inflate, or past the size limits).
+ * The expected figure counts what shows; a PDF with no count gets the most pages in the worst case.
+ */
+export function pdfPageCount(bytes: Buffer): { pages: number; known: boolean } {
+  if (bytes.length > MAX_PDF_SCAN_BYTES) return { pages: 0, known: false };
+  const text = bytes.toString('latin1');
+  let pages = pageObjects(text);
+  let known = true;
+  let budget = MAX_PDF_INFLATED_BYTES;
+  for (const marker of text.matchAll(/\/Type\s*\/ObjStm(?![A-Za-z0-9])/g)) {
+    // the stream's dictionary runs from its object's `n g obj` to the `stream` keyword after it
+    const start = text.lastIndexOf(' obj', marker.index);
+    const keyword = text.indexOf('stream', marker.index);
+    if (start === -1 || keyword === -1) {
+      known = false;
+      continue;
+    }
+    const dict = text.slice(start, keyword);
+    const filter = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dict)?.[1];
+    // not compressed: its objects were read with the rest
+    if (filter === undefined) continue;
+    if (filter.replace(/[[\]\s]/g, '') !== '/FlateDecode' || /\/DecodeParms/.test(dict)) {
+      known = false;
+      continue;
+    }
+    let from = keyword + 'stream'.length;
+    if (text[from] === '\r') from += 1;
+    if (text[from] === '\n') from += 1;
+    const end = text.indexOf('endstream', from);
+    if (end === -1) {
+      known = false;
+      continue;
+    }
+    // a length given directly; one given by reference (`n g R`) is not looked up, and the stream ends at endstream
+    const length = /\/Length\s+(\d+)(\s+\d+\s+R)?/.exec(dict);
+    const to = length && length[2] === undefined ? Math.min(from + Number(length[1]), end) : end;
+    try {
+      const inflated = inflateSync(bytes.subarray(from, to), { maxOutputLength: budget });
+      budget -= inflated.length;
+      pages += pageObjects(inflated.toString('latin1'));
+    } catch {
+      known = false;
+    }
+  }
+  return { pages, known: known && pages > 0 };
 }
 
 /**
@@ -196,7 +253,7 @@ export function pdfPages(bytes: Buffer): number {
 export function requestTokens(body: Record<string, unknown>, imageTokens: number, pdfPagesAtMost: number): RequestCount {
   const { model: _model, stream: _stream, ...rest } = body;
   const parts = new Set(contentParts(rest).filter(isObject));
-  const count: RequestCount = { tokens: 0, ceiling: 0, images: 0, pages: 0, pdfs: 0, unboundedFiles: 0, textFiles: 0, storedReasoning: 0, toolsOverhead: 0 };
+  const count: RequestCount = { tokens: 0, ceiling: 0, images: 0, pages: 0, pdfs: 0, uncountedPdfs: 0, unboundedFiles: 0, textFiles: 0, storedReasoning: 0, toolsOverhead: 0 };
   if (Array.isArray(rest.input)) count.storedReasoning = rest.input.filter(isStoredReasoning).length;
   /** Text read out of inline files, counted alongside the request's own text. */
   const fileTexts: string[] = [];
@@ -206,7 +263,9 @@ export function requestTokens(body: Record<string, unknown>, imageTokens: number
     if (!file) return part;
     if (file.kind === 'pdf') {
       count.pdfs += 1;
-      count.pages += Math.max(1, pdfPages(file.bytes));
+      const { pages, known } = pdfPageCount(file.bytes);
+      count.pages += Math.max(1, pages);
+      if (!known) count.uncountedPdfs += 1;
     } else if (file.kind === 'text') {
       count.textFiles += 1;
       fileTexts.push(file.text);

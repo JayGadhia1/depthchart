@@ -223,8 +223,9 @@ export interface Estimate {
     /** Inline PDF pages counted at 4,600 tokens each (3,000 text, 1,600 image): the pages each PDF shows, at least one. */
     documentPages: number;
     /**
-     * Inline PDFs no provider's count vouches for (in kept cases, or in recordings made here
-     * without reported usage); the worst case (`upToUsd`) counts each at 600 pages (1,000 for Google), whatever it shows.
+     * Inline PDFs the worst case (`upToUsd`) counts at 600 pages (1,000 for Google), whatever they
+     * show: those no provider's count vouches for (in kept cases, or in recordings made here
+     * without reported usage), and those whose pages could not be counted, unless the count is the target's own.
      */
     pdfDocuments: number;
     /** The part of `upToUsd` that allows for those PDFs' pages ("of which $X allows for N PDFs"); null when none. */

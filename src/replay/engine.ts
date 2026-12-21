@@ -91,7 +91,11 @@ export interface Estimate {
     imageNote: string | null;
     /** PDF pages the expected figure counts at PDF_PAGE_TOKENS each: the page objects each PDF shows, at least one. */
     documentPages: number;
-    /** Inline PDFs in kept cases. The worst case counts each at MAX_PDF_PAGES pages for the target's provider, whatever it shows. */
+    /**
+     * Inline PDFs the worst case counts at MAX_PDF_PAGES pages for the target's provider, whatever
+     * they show: those no provider's count vouches for (kept cases, recordings made here without
+     * reported usage), and those whose pages could not be counted, unless the count is the target's own.
+     */
     pdfDocuments: number;
     /** The part of `upToUsd` that allows for those PDFs' pages; null when there are none or `upToUsd` is null. */
     pdfAllowanceUsd: number | null;
@@ -1079,7 +1083,13 @@ export function createEngine(deps: EngineDeps): Engine {
           // count reported for another model is taken at OTHER_MODEL_TOKENS times, as the target's
           // tokenizer may count more.
           const unvouched = kept || recorded.estimated;
-          if (unvouched) assumed.pdfs += sent.pdfs;
+          const sameModel = rec.provider === target.provider && rec.model === target.model;
+          // The PDFs the worst case counts at the most pages the target takes: every one, where no
+          // provider's count vouches for the call; else each whose pages could not be counted (none
+          // shows, or they sit in a stream that cannot be read), unless the count is this very model's.
+          const atMost = unvouched ? sent.pdfs : sameModel ? 0 : sent.uncountedPdfs;
+          const pdfAllowance = atMost * MAX_PDF_PAGES[target.provider] * (PDF_PAGE_TOKENS.text + PDF_PAGE_TOKENS.image);
+          assumed.pdfs += atMost;
           // reasoning the provider looks up by id is billed beyond the request's own bytes
           storedReasoning += sent.storedReasoning;
           const reasoning = sent.storedReasoning * STORED_REASONING_TOKENS;
@@ -1088,18 +1098,17 @@ export function createEngine(deps: EngineDeps): Engine {
           // image: each is added again at the most the target counts for one, over the scaled count
           // that already holds it. Another provider's count leaves out the target's own
           // instructions for tools.
-          const sameModel = rec.provider === target.provider && rec.model === target.model;
           const pictures = (sent.images + sent.pages) * IMAGE_TOKENS_AT_MOST[target.provider];
           const tools = rec.provider === target.provider ? 0 : sent.toolsOverhead;
           const scaled = sameModel ? 0 : Math.ceil(claimed * OTHER_MODEL_TOKENS) + pictures + tools;
-          const bound = Math.max(inputTokens, sent.tokens, unvouched ? sent.ceiling : 0);
+          const bound = Math.max(inputTokens, sent.tokens, unvouched ? sent.ceiling : sent.tokens + pdfAllowance);
           if (scaled > bound) {
             rescaled.calls += 1;
             rescaled.images ||= pictures > 0;
             rescaled.tools ||= tools > 0;
           }
           ceilings.push(Math.max(scaled, bound) + reasoning);
-          pdfAllowances.push(unvouched ? sent.pdfs * MAX_PDF_PAGES[target.provider] * (PDF_PAGE_TOKENS.text + PDF_PAGE_TOKENS.image) : 0);
+          pdfAllowances.push(pdfAllowance);
           return { inputTokens, outputTokens: tokens(recorded.outputTokens), estimated: recorded.estimated || low || sent.unboundedFiles > 0 };
         });
         const price = priceFor(target.provider, target.model, overrides);

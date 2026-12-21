@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_PDF_PAGES, pdfPages, requestTokens, roughTokens } from '../../src/replay/count.js';
+import { MAX_PDF_PAGES, pdfPageCount, pdfPages, requestTokens, roughTokens } from '../../src/replay/count.js';
+import { objectStreamPdf, plainPdf } from './pdfs.js';
 
 const pdf = (body: string) => Buffer.from(`%PDF-1.7\n${body}\n%%EOF`);
 
@@ -12,7 +13,32 @@ describe('pdfPages', () => {
     expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj'))).toBe(0);
     expect(pdfPages(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 >> stream x endstream endobj'))).toBe(1);
   });
+
+  it('counts the pages inside compressed object streams, as PDF 1.5 writers put them (round 2, M1)', () => {
+    expect(pdfPages(plainPdf(50))).toBe(50);
+    expect(pdfPages(objectStreamPdf(50))).toBe(50);
+    // a /Length given by reference: the stream ends at endstream
+    expect(pdfPages(objectStreamPdf(7, { length: false }))).toBe(7);
+    expect(pdfPageCount(objectStreamPdf(50))).toEqual({ pages: 50, known: true });
+  });
+
+  it('has no count for a PDF that shows no page, or whose object streams cannot be read (round 2, M1)', () => {
+    expect(pdfPageCount(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj')).known).toBe(false);
+    // an object stream that is not what its filter says
+    expect(pdfPageCount(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 /Filter /FlateDecode /Length 3 >> stream\nxyz\nendstream endobj'))).toEqual({ pages: 1, known: false });
+    // a filter Depth Chart does not undo
+    expect(pdfPageCount(pdf('5 0 obj << /Type /ObjStm /N 40 /Filter /LZWDecode >> stream\nxyz\nendstream endobj')).known).toBe(false);
+  });
+
+  it('counts a PDF with no count once, at the expected figure’s one page, and says it has none', () => {
+    const shown = requestTokens(inChatPdf(plainPdf(3)), 0, 600);
+    expect(shown).toMatchObject({ pdfs: 1, pages: 3, uncountedPdfs: 0 });
+    const hidden = requestTokens(inChatPdf(Buffer.from('%PDF-1.7\ncompressed objects\n%%EOF')), 0, 600);
+    expect(hidden).toMatchObject({ pdfs: 1, pages: 1, uncountedPdfs: 1 });
+  });
 });
+
+const inChatPdf = (bytes: Buffer) => ({ messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'a.pdf', file_data: `data:application/pdf;base64,${bytes.toString('base64')}` } }] }] });
 
 /** The ceiling of one PDF: the most pages a provider accepts in one request, 600, at 4,600 tokens a page. */
 const PDF_CEILING = 600 * 4600;

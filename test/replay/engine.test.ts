@@ -16,6 +16,7 @@ import { newRecordingId } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
 import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../fakes/provider.js';
 import { closedPort, tmpDir, waitFor } from '../helpers.js';
+import { objectStreamPdf, plainPdf } from './pdfs.js';
 
 const SYSTEM = 'You answer questions from customers of a small online shop. Keep answers short and polite.';
 const KEYS = { openai: 'sk-openai-test-4f1d9a7c2b55', anthropic: 'sk-ant-test-8e3b6d1f0a77', google: 'AIza-google-test-5c7e2a9d31' };
@@ -534,6 +535,28 @@ describe('estimate', () => {
     expect(JSON.stringify(toOpenai.messages)).toContain(`data:application/pdf;base64,${pdf(3)}`);
     const toGoogle = JSON.parse(sentFor(fake, 'fake-pdf-g')[0].body.toString('utf8'));
     expect(toGoogle.contents[0].parts).toContainEqual({ inlineData: { mimeType: 'application/pdf', data: pdf(3) } });
+  });
+
+  it('puts the same worst case under a PDF whatever way it is written, and the most pages the target takes under one it cannot count (round 2, M1)', async () => {
+    const onClaude = async (bytes: Buffer, model = 'gpt-5') => {
+      const rec = recording('openai.chat', 'unused', { model, usage: { inputTokens: 61_500, outputTokens: 400, estimated: false } }, {
+        model,
+        max_completion_tokens: 1000,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Summarise this report.' }, { type: 'file', file: { filename: 'report.pdf', file_data: `data:application/pdf;base64,${bytes.toString('base64')}` } }] }],
+      });
+      const w = await world([rec]);
+      return (await w.engine.estimate(w.groupId, [rec.id], [target('anthropic', 'claude-opus-5-5')])).perTarget[0];
+    };
+    const plain = await onClaude(plainPdf(50));
+    const compressed = await onClaude(objectStreamPdf(50));
+    expect(compressed.upToUsd).toBe(plain.upToUsd);
+    expect(compressed.documentPages).toBe(50);
+    // pages hidden from a reader: the most a provider takes in one request
+    const hidden = await onClaude(Buffer.from(`%PDF-1.7\n${'compressed objects '.repeat(1000)}%%EOF`));
+    expect(hidden).toMatchObject({ pdfDocuments: 1 });
+    expect(hidden.pdfAllowanceUsd).toBeCloseTo((600 * 4600 * 4) / 1e6, 9);
+    expect(hidden.upToUsd!).toBeGreaterThan(plain.upToUsd!);
+    expect(hidden.documentNote).toContain('600 pages');
   });
 
   it('refuses an inline file that is neither a PDF nor text: it cannot be costed before sending (round 4)', async () => {
