@@ -375,3 +375,38 @@ it('leaves text that only shares short runs with a key, as the made-up keys of t
   const value = { target: { provider: 'openai', model: 'fake-small' }, text: 'the openai-test suite ran on 4f1d9 machines' };
   expect(scrubSecrets(value, [key])).toEqual({ value, scrubbed: false });
 });
+
+// ---- round 2: floods a hostile upstream or a planted recording can hold (review M-2) ----
+
+const FLOOD_KEY = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
+
+it('scrubs a text that repeats one 12-character piece of a key 150,000 times in well under a second (review M-2)', () => {
+  const text = 'APPKEYfake01 '.repeat(150_000);
+  const started = performance.now();
+  const { value, scrubbed } = scrubSecrets({ content: [{ type: 'text', text }] }, [FLOOD_KEY]);
+  const ms = performance.now() - started;
+  expect(scrubbed).toBe(true);
+  expect(value.content[0].text).toBe('REDACTED '.repeat(150_000));
+  expect(ms).toBeLessThan(1000);
+});
+
+it('scrubs 12,000 pairs of pieces that each want the other, quickly and in bounded memory, leaving neither (review M-2)', () => {
+  const text = 'APPKEYfake0 1234567 '.repeat(12_000);
+  const before = process.memoryUsage().heapUsed;
+  const started = performance.now();
+  const { value, scrubbed } = scrubSecrets({ content: [{ type: 'text', text }] }, [FLOOD_KEY]);
+  const ms = performance.now() - started;
+  const grew = process.memoryUsage().heapUsed - before;
+  expect(scrubbed).toBe(true);
+  expect(value.content[0].text).not.toMatch(/APPKEYfake0|1234567/);
+  expect(ms).toBeLessThan(1000);
+  expect(grew).toBeLessThan(300 * 1024 * 1024);
+});
+
+it('still pairs the two pieces of one key split in two, past many other anchors', () => {
+  const noise = Array.from({ length: 200 }, (_, i) => `zz${String(i).padStart(4, '0')}qq`).join(' ');
+  const { value } = scrubSecrets({ a: `${noise} sk-ant-APPKEYfake0`, b: '123456789ABCDEFGHIJ tail' }, [FLOOD_KEY]);
+  expect(value.a).not.toContain('APPKEYfake0');
+  expect(value.b).not.toContain('123456789ABCDEFGHIJ');
+  expect(value.b).toContain('tail');
+});

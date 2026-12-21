@@ -594,7 +594,22 @@ function segments(text: string, m: Matcher, least: number, each: (start: number,
   }
 }
 
-const covered = (spans: Span[], at: number) => spans.some(([start, end]) => at >= start && at < end);
+/**
+ * Whether `at` is inside one of `spans`, which windowSpans makes in order and apart: a binary
+ * search, so a text holding many pieces costs no more per question than one holding few.
+ */
+function covered(spans: Span[], at: number): boolean {
+  let low = 0;
+  let high = spans.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const [start, end] = spans[middle];
+    if (at < start) high = middle - 1;
+    else if (at >= end) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
 
 /** A run of ANCHOR_CHARS to PIECE_CHARS - 1 characters of a body at one end of a segment, which may join up with another elsewhere. */
 interface Anchor {
@@ -619,9 +634,26 @@ function edgeRun(text: string, start: number, end: number, side: 'head' | 'tail'
 }
 
 /**
+ * More anchors than this in one value is no quoted key but a flood (a hostile upstream, a planted
+ * recording): every one of them is then redacted as it is, with no search for what joins them up.
+ * That fails closed, and stays linear in the size of the value.
+ */
+export const MAX_ANCHORS = 10_000;
+
+/** What a partner must be to join up with some anchors: the same body, at the same place. */
+interface Wanted {
+  body: number;
+  /** Where in the body the partner starts (a head) or ends (a tail). */
+  at: number;
+  anchors: Anchor[];
+  /** Set once its anchors are redacted, so that each is redacted once however many partners it has. */
+  done: boolean;
+}
+
+/**
  * Where in each string pieces of the keys are: runs of PIECE_CHARS or more characters of a
  * body, and two shorter runs that join up across strings (one string's end and another's start,
- * or two runs inside one, as a stream's text holds its events).
+ * or two runs inside one, as a stream's text holds its events). Linear in the size of the strings.
  */
 function pieceSpans(texts: Iterable<string>, m: Matcher): Map<string, Span[]> {
   const found = new Map<string, Span[]>();
@@ -641,9 +673,19 @@ function pieceSpans(texts: Iterable<string>, m: Matcher): Map<string, Span[]> {
     if (spans.length > 0) found.set(text, spans);
   }
   if (anchors.length === 0) return found;
+  const add = (text: string, span: Span) => {
+    const spans = found.get(text) ?? [];
+    spans.push(span);
+    found.set(text, spans);
+  };
+  if (anchors.length > MAX_ANCHORS) {
+    for (const anchor of anchors) add(anchor.text, anchor.span);
+    return found;
+  }
 
-  // What would join each anchor up: the run of the same body right after it (for a tail) or right before it (for a head).
-  const wanted = { head: new Map<string, Array<{ anchor: Anchor; body: number; at: number }>>(), tail: new Map<string, Array<{ anchor: Anchor; body: number; at: number }>>() };
+  // What would join each anchor up: the run of the same body right after it (for a tail) or right
+  // before it (for a head). Kept once per run, body and place, however many anchors want it.
+  const wanted = { head: new Map<string, Map<number, Wanted>>(), tail: new Map<string, Map<number, Wanted>>() };
   const lengths = { head: new Set<number>(), tail: new Set<number>() };
   /** The hashes of what is wanted, so that a segment that holds none of it is passed over without a string being made. */
   const hashes = { head: new Set<number>(), tail: new Set<number>() };
@@ -651,7 +693,8 @@ function pieceSpans(texts: Iterable<string>, m: Matcher): Map<string, Span[]> {
     const length = anchor.span[1] - anchor.span[0];
     const need = Math.max(PARTNER_CHARS, PIECE_CHARS - length);
     for (let k = 0; k < anchor.places.length; k += 2) {
-      const body = m.bodies[anchor.places[k]];
+      const bodyIndex = anchor.places[k];
+      const body = m.bodies[bodyIndex];
       const begins = anchor.places[k + 1];
       // a tail anchor is followed by a head elsewhere, and a head anchor follows a tail
       const side = anchor.side === 'tail' ? 'head' : 'tail';
@@ -660,40 +703,44 @@ function pieceSpans(texts: Iterable<string>, m: Matcher): Map<string, Span[]> {
       if (from < 0 || from + need > body.length) continue;
       const run = body.slice(from, from + need);
       if (run.includes('"') || run.includes('\\')) continue;
-      const list = wanted[side].get(run) ?? [];
-      list.push({ anchor, body: anchor.places[k], at });
-      wanted[side].set(run, list);
+      let byPlace = wanted[side].get(run);
+      if (!byPlace) wanted[side].set(run, (byPlace = new Map()));
+      // body and place in one number: a body is far shorter than 2^20 characters
+      const place = bodyIndex * 0x100000 + at;
+      const entry = byPlace.get(place);
+      if (entry) entry.anchors.push(anchor);
+      else byPlace.set(place, { body: bodyIndex, at, anchors: [anchor], done: false });
       lengths[side].add(need);
       hashes[side].add(hashAt(run, 0, need));
     }
   }
   if (wanted.head.size === 0 && wanted.tail.size === 0) return found;
-  const add = (text: string, span: Span) => {
-    const spans = found.get(text) ?? [];
-    spans.push(span);
-    found.set(text, spans);
+  const joined = (entry: Wanted) => {
+    if (entry.done) return;
+    entry.done = true;
+    for (const anchor of entry.anchors) add(anchor.text, anchor.span);
   };
   for (const text of all) {
     segments(text, m, PARTNER_CHARS, (start, end) => {
       for (const length of lengths.head) {
         if (end - start < length || !hashes.head.has(hashAt(text, start, length))) continue;
-        for (const { anchor, body, at } of wanted.head.get(text.slice(start, start + length)) ?? []) {
+        for (const entry of wanted.head.get(text.slice(start, start + length))?.values() ?? []) {
           // the whole run that follows on, as far as it goes
-          const source = m.bodies[body];
+          const source = m.bodies[entry.body];
           let stop = start + length;
-          while (stop < end && at + (stop - start) < source.length && text.charCodeAt(stop) === source.charCodeAt(at + (stop - start))) stop += 1;
+          while (stop < end && entry.at + (stop - start) < source.length && text.charCodeAt(stop) === source.charCodeAt(entry.at + (stop - start))) stop += 1;
           add(text, [start, stop]);
-          add(anchor.text, anchor.span);
+          joined(entry);
         }
       }
       for (const length of lengths.tail) {
         if (end - start < length || !hashes.tail.has(hashAt(text, end - length, length))) continue;
-        for (const { anchor, body, at } of wanted.tail.get(text.slice(end - length, end)) ?? []) {
-          const source = m.bodies[body];
+        for (const entry of wanted.tail.get(text.slice(end - length, end))?.values() ?? []) {
+          const source = m.bodies[entry.body];
           let begin = end - length;
-          while (begin > start && at - (end - begin) > 0 && text.charCodeAt(begin - 1) === source.charCodeAt(at - (end - begin) - 1)) begin -= 1;
+          while (begin > start && entry.at - (end - begin) > 0 && text.charCodeAt(begin - 1) === source.charCodeAt(entry.at - (end - begin) - 1)) begin -= 1;
           add(text, [begin, end]);
-          add(anchor.text, anchor.span);
+          joined(entry);
         }
       }
     });
