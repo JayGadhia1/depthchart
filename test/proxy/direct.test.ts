@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { directDispatcher, isLoopbackUrl } from '../../src/proxy/direct.js';
+import { directDispatcher, isLoopbackUrl, noProxyForLoopback } from '../../src/proxy/direct.js';
 
 const servers: http.Server[] = [];
 afterEach(async () => {
@@ -55,6 +55,19 @@ it('sends to 127.0.0.1 straight, never through the proxy Node’s env proxy name
     expect(proxy.seen).toEqual([]);
   }
 }, 30_000);
+
+it('adds this machine to NO_PROXY and no_proxy, keeping what they held, as one variable on Windows', () => {
+  const posix: NodeJS.ProcessEnv = { NO_PROXY: 'corp.example, localhost', PATH: '/bin' };
+  noProxyForLoopback(posix, 'linux');
+  expect(posix).toEqual({ NO_PROXY: 'corp.example,localhost,127.0.0.1,::1', no_proxy: '127.0.0.1,localhost,::1', PATH: '/bin' });
+  // everything already passes the proxy by
+  const all: NodeJS.ProcessEnv = { NO_PROXY: '*' };
+  noProxyForLoopback(all, 'linux');
+  expect(all).toEqual({ NO_PROXY: '*', no_proxy: '127.0.0.1,localhost,::1' });
+  const windows: NodeJS.ProcessEnv = { No_Proxy: 'corp.example', no_proxy: '.internal' };
+  noProxyForLoopback(windows, 'win32');
+  expect(windows).toEqual({ NO_PROXY: 'corp.example,.internal,127.0.0.1,localhost,::1' });
+});
 
 it('knows an address on this machine', () => {
   for (const url of ['http://127.0.0.1:4664/x', 'http://localhost:9/', 'http://[::1]:80/', 'http://127.1.2.3/', 'http://api.localhost/']) expect(isLoopbackUrl(url), url).toBe(true);

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants } from 'node:os';
+import { noProxyForLoopback } from '../proxy/direct.js';
 import { anthropicRoot } from '../proxy/upstream.js';
 import { safeUpstream } from '../record/redact.js';
 import { AlreadyRunningError, runningServer, type InstanceFile } from '../server/instance.js';
@@ -397,9 +398,13 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   });
   for (const [signal, listener] of listeners) signals.on(signal, listener);
   const startedAt = new Date();
+  // Depth Chart's address is on this machine: an app whose HTTP client honours an env proxy (Node's
+  // NODE_USE_ENV_PROXY, among others) would otherwise send its calls, key and all, to that proxy
+  const childEnv = { ...env, ...addresses };
+  noProxyForLoopback(childEnv);
   let ending: Ending;
   try {
-    ending = await runChild(opts.command, { ...env, ...addresses }, io.cwd ?? process.cwd(), (started) => {
+    ending = await runChild(opts.command, childEnv, io.cwd ?? process.cwd(), (started) => {
       child = started;
     });
     exited = true;

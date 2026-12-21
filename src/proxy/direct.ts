@@ -76,10 +76,17 @@ const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
  * Depth Chart's address on 127.0.0.1 then sends its calls (and its key) there directly, even with
  * an env proxy of its own on.
  */
-export function noProxyForLoopback(env: NodeJS.ProcessEnv): void {
-  for (const name of NO_PROXY_VARIABLES) {
-    const had = (env[name] ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
-    if (had.includes('*')) continue;
-    env[name] = [...had, ...LOOPBACK_HOSTS.filter((host) => !had.includes(host))].join(',');
+export function noProxyForLoopback(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): void {
+  const entries = (value: string | undefined) => (value ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  const added = (had: string[]) => (had.includes('*') ? had : [...had, ...LOOPBACK_HOSTS.filter((host) => !had.includes(host))]).join(',');
+  if (platform === 'win32') {
+    // one variable on Windows, whatever the case of its name: two spellings of it in a copy of the
+    // environment would reach a program in no telling which order, so they become one
+    const names = Object.keys(env).filter((name) => name.toUpperCase() === 'NO_PROXY');
+    const had = [...new Set(names.flatMap((name) => entries(env[name])))];
+    for (const name of names) delete env[name];
+    env.NO_PROXY = added(had);
+    return;
   }
+  for (const name of NO_PROXY_VARIABLES) env[name] = added(entries(env[name]));
 }

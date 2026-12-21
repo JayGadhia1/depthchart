@@ -79,6 +79,8 @@ Or keep Depth Chart running on its own and point your app at it:
 depthchart                # in your project's folder; opens the browser
 ```
 
+If your app sends through an HTTP proxy named in its environment (Node's `NODE_USE_ENV_PROXY=1` with `HTTP_PROXY`, for example), add `127.0.0.1` to `NO_PROXY` when you set its base URL yourself, or its calls, key included, go to that proxy on their way to Depth Chart. `depthchart run` adds it for you.
+
 Your app gets exactly the response the provider sent, streaming included, and if recording a call fails, the call itself still succeeds. Recorded: OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Other endpoints are forwarded without being recorded. Google is a replay target only.
 
 While it runs, `depthchart` and `depthchart run` print one line, starting "Depth Chart:", for each kind of problem (an upstream it cannot reach, a stream that broke, a folder it cannot write, a request to a path it does not forward, `.depthchart` deleted), at most once a minute. A request from a web page (one carrying Origin or a browser's Sec-Fetch headers) to a path Depth Chart does not forward gets 403, and no line in the terminal. If `.depthchart` is deleted while Depth Chart runs, it makes the folder again, with its lock and `server.json`; the calls deleted with it are gone. A start that cannot write its folder says so and suggests `--dir`, and starting in your home folder or at `/` prints a warning, since every app pointed there lands in one `.depthchart`.

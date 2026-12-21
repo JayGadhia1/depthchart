@@ -13,6 +13,11 @@ Try the whole flow in one command, with no key and no app: `depthchart demo`. An
 - **The app says it is the demo.** In the demo a row across the top of every page says "Demo: fake models, made-up prices", so no screenshot passes for real results. The model picker offers the fake models alone, a replay on any other model is refused, and the prices are the demo's own: "made up for the demo" in the picker and beside a run's cost, and "Prices made up for the demo: not what any real model costs." in sight under the estimate, whatever `depthchart/prices.json` the folder holds. The replay dialog says its models are fake and nothing is billed. `pnpm demo:fake` runs the app this way too.
 - The docs are on the website, at https://depthchart.dev/docs: the quick start, the guide a page for each part, every command and option, Windows and the known limits, made from the same Markdown as `docs/` and the README. "Docs" and "Read the docs" on the landing page lead there.
 
+### Security
+
+- What Depth Chart sends to this machine goes straight there, even when Node is told to send everything through a proxy (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, with `HTTP_PROXY`): its checks for a running server, a replay to a gateway on `127.0.0.1`, and everything the demo sends no longer pass through that proxy.
+- `depthchart run` adds `127.0.0.1`, `localhost` and `::1` to `NO_PROXY` and `no_proxy` for its command, keeping what they held, so an app whose HTTP client honours an env proxy sends its calls, and its key, to Depth Chart directly rather than through the proxy.
+
 ### Changed
 
 - The README's quick start starts with the demo, and its demo section and the guide's lead with `depthchart demo`; the `pnpm demo:fake`, `demo:calls` and `demo:replay` route stays, for contributors. The landing page names the command under the install command.
