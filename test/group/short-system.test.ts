@@ -190,6 +190,53 @@ it('a kept case named after its own prompt waits there on a clone, with the call
   expect(clone.groups()).toMatchObject([{ id: fresh.groupId, name, calls: 2, kept: 1 }]);
 });
 
+// ---- scale: a short system prompt's calls are found in one lookup, generic or not
+
+/** A grouper on a store that keeps nothing, so that a timing measures grouping and not the disk. */
+async function bareGrouper(): Promise<Grouper> {
+  const nothing = { version: 1 as const, groups: [], moved: {}, merged: {} };
+  const grouper = createGrouper({ readGroupsFile: async () => nothing, writeGroupsFile: async () => {}, setCaseGroup: async () => {} } as unknown as Store);
+  await grouper.load([]);
+  return grouper;
+}
+let seed = 3;
+const rnd = () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const VOCAB = 'order refund tent jacket boots warranty invoice delivery account login payment return size stock coupon courier'.split(' ');
+const sentence = () => Array.from({ length: 9 }, () => VOCAB[Math.floor(rnd() * VOCAB.length)] + Math.floor(rnd() * 1000)).join(' ');
+
+it('grouping thousands of calls under short system prompts, specific or generic, costs a few times reading them', async () => {
+  const { extractGroupParts } = await import('../../src/group/parts.js');
+  // every other call is the story's, with every kind of message; the rest are under a generic prompt
+  const recs = Array.from({ length: 4000 }, (_, i) => {
+    const kind = Math.floor(i / 2) % 4;
+    if (i % 2 === 0) return chatRec(STORY, kind === 0 ? 'Hi' : kind === 1 ? `Continue the story ${i % 25}` : kind === 2 ? `Summarize this ticket: ${sentence()}` : sentence());
+    return chatRec('You are a helpful assistant.', kind === 0 ? 'Hi' : kind === 1 ? `Summarize this ticket: ${sentence()}` : sentence());
+  });
+  const grouping: number[] = [];
+  const least: number[] = [];
+  let grouper = await bareGrouper();
+  for (let round = 0; round < 3; round += 1) {
+    grouper = await bareGrouper();
+    let started = performance.now();
+    for (const rec of recs) await grouper.assign(rec);
+    grouping.push(performance.now() - started);
+    started = performance.now();
+    for (const rec of recs) extractGroupParts(rec);
+    least.push(performance.now() - started);
+  }
+  // the story's 2,000 calls are one prompt; under the generic prompt, "Hi", the template, and the rest
+  expect(sizes(grouper)).toEqual([2000, 1000, 500, 500]);
+  // The least any grouper must do with a call: read the parts that say which prompt it came
+  // from. Timed in turn with the grouping, the fastest of three each. A grouper whose cost per
+  // call grows with the calls before it takes hundreds of times that.
+  expect(Math.min(...grouping) / Math.min(...least)).toBeLessThan(30);
+}, 120_000);
+
 it('merged into another prompt, such a prompt’s later calls follow it there, also after a restart', async () => {
   const story = await add(chatRec(STORY, 'Continue the story 0'));
   const other = await add(chatRec(BOT, 'Hi'));
