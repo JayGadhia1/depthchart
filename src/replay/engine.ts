@@ -607,10 +607,15 @@ export function createEngine(deps: EngineDeps): Engine {
       // an odd body is reported below, not thrown
     }
     if (!answer) return { status: 'error', reason: 'the response is not an answer Depth Chart can read', httpStatus, notCarriedOver, totalMs };
-    // a key quoted back in blocks or choices too short to find one by one: the raw body is not kept
+    // An answer that quotes a key is kept scrubbed, but not its raw body: the key may be in it in
+    // pieces no scrubber finds. So too a key quoted in blocks or choices too short to find one by one.
     const keys = keysInUse();
-    const quoted = answerTexts(body).some((parts) => joinHoldsSecret(scrubSecrets(parts, keys).value, keys));
-    return { status: 'ok', answer, usage, ...(!quoted && { raw: body }), httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    const quoted = scrubSecrets(body, keys).scrubbed || answerTexts(body).some((parts) => joinHoldsSecret(parts, keys));
+    if (!quoted) return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    // the answer is scrubbed beside the body it came from, so that a piece of a key in it is
+    // found from the piece the body holds elsewhere; then the body goes
+    const scrubbedAnswer = scrub({ answer, raw: body }).answer;
+    return { status: 'ok', answer: scrubbedAnswer, usage, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
   }
 
   function sdkFailure(err: unknown): Failure {

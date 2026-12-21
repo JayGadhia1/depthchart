@@ -11,7 +11,7 @@ import { TooLargeToStoreError, type Store } from '../store/store.js';
 import { assembleStream, isStreamComplete } from './assemble.js';
 import { decodeBody } from './decode.js';
 import { detectKind } from './detect.js';
-import { createSecrets, credentialsIn, redactBody, redactPath, safeUpstream, scrubbed, streamJoinHoldsSecret, type Secrets } from './redact.js';
+import { createSecrets, credentialsIn, redactBody, redactPath, safeUpstream, scrubbed, type Secrets } from './redact.js';
 import { SseParser } from './sse.js';
 import { estimateUsage, extractUsage } from './usage.js';
 
@@ -85,6 +85,17 @@ function withinLimits(rec: Recording, requestAsText: boolean): Recording {
   return out;
 }
 
+/** An event that can be read: the end marker, or JSON that is an object, as every API's events are. */
+function readableEvent(event: { data: string }): boolean {
+  if (event.data === '[DONE]') return true;
+  try {
+    const parsed: unknown = JSON.parse(event.data);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
 export function createRecorder(deps: {
   store: Store;
   grouper: Grouper;
@@ -156,6 +167,8 @@ export function createRecorder(deps: {
     const streamed = (header(e.responseHeaders, 'content-type') ?? '').toLowerCase().startsWith('text/event-stream');
     let responseBody: unknown | null = null;
     let responseText: string | undefined;
+    /** How many events a stream had, when it is kept as text: one that could not be assembled, or an error sent as a stream. */
+    let streamEvents: number | null = null;
     /** The provider closed the response before the stream's final event. */
     let cutShort = false;
     let decoded: Buffer | null = null;
@@ -179,7 +192,18 @@ export function createRecorder(deps: {
         }
       } catch (err) {
         responseText = decoded.toString('utf8');
+        streamEvents = events.length;
         notes.push(`stream could not be assembled: ${(err as Error).message}`);
+        // what the events that can be read say: the answer, put together from them alone
+        const readable = events.filter(readableEvent);
+        try {
+          if (readable.length > 0) {
+            responseBody = assembleStream(kind, readable);
+            notes.push(`the answer was put together from the ${readable.length} of its ${events.length} events that could be read`);
+          }
+        } catch {
+          // nothing of it can be read
+        }
       }
     } else if (decoded) {
       // without a stream's final event there is no telling whether a cut-off body is whole
@@ -189,6 +213,10 @@ export function createRecorder(deps: {
         responseBody = JSON.parse(asText);
       } catch {
         responseText = asText;
+        if (streamed) {
+          const parser = new SseParser();
+          streamEvents = [...parser.push(decoded), ...parser.end()].length;
+        }
       }
     }
 
@@ -199,16 +227,14 @@ export function createRecorder(deps: {
     const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
     secrets.remember(carried);
     const known = [...carried, ...secrets.values()];
-    // An event stream kept as raw text (one that could not be assembled, or an error sent as a
-    // stream, whatever its status): a key streamed a token at a time shows in no one event, but
-    // the events joined up give it back. Then the raw text is not kept at all.
-    if (responseText !== undefined && streamed && decoded) {
-      const parser = new SseParser();
-      const datas = [...parser.push(decoded), ...parser.end()].map((event) => event.data);
-      if (streamJoinHoldsSecret(datas, known)) {
-        responseText = undefined;
-        notes.push("the stream's raw text was not kept: joined up, its events held a key or credential");
-      }
+    // An event stream that cannot be read (it could not be assembled, or it is an error sent as a
+    // stream) is not kept as raw text while any key is known: a key streamed a few characters at a
+    // time, in any arrangement of events, shows in no one place a scrubber can find it. Only the
+    // answer put together from the events that can be read is kept, scrubbed with the rest.
+    if (streamEvents !== null && known.length > 0) {
+      responseText = undefined;
+      const counted = streamEvents === 1 ? '1 event' : `${streamEvents} events`;
+      notes.push(`the stream could not be read, so its raw text was not kept: it may hold a key in pieces (status ${e.status}, ${counted})`);
     }
 
     const headers: Record<string, string> = {};

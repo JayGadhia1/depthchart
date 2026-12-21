@@ -1881,7 +1881,8 @@ describe('where a key goes', () => {
       const ok = results.find((r) => r.target.model === 'echo-ok')!;
       expect(ok.status).toBe('ok');
       expect(ok.answer!.text).toContain('you sent Bearer [key]');
-      expect(ok.raw).toMatchObject({ echoed: { authorization: 'Bearer [key]' } });
+      // an answer that quoted the key keeps no raw body at all (review L-1, round 2)
+      expect(ok.raw).toBeUndefined();
       const cut = results.find((r) => r.target.model === 'echo-long')!;
       expect(cut.reason).toHaveLength(300);
       // not even the start of the key survives the cut
@@ -1943,6 +1944,23 @@ describe('where a key goes', () => {
       echo.closeAllConnections();
       await new Promise<void>((resolve) => echo.close(() => resolve()));
     }
+  });
+
+  it('keeps no raw body of an answer it had to scrub a key out of; the answer itself is kept, scrubbed (review L-1, round 2)', async () => {
+    const recs = [recording('openai.chat', 'Quote it'), recording('anthropic.messages', 'Quote it too')];
+    const w = await world(recs);
+    // the fake's `leak-key-ok` answers 200, quoting the key it was sent
+    const { results } = await replay(w, [target('openai', 'leak-key-ok'), target('anthropic', 'leak-key-ok')]);
+    const sameFormat = results.filter((r) => r.path === 'same-format');
+    expect(sameFormat).toHaveLength(2);
+    for (const result of sameFormat) {
+      expect(result.status).toBe('ok');
+      expect(result.raw).toBeUndefined();
+      expect(result.answer!.text).toContain('[key]');
+    }
+    // an answer with nothing to scrub keeps its raw body
+    const plain = await replay(w, [target('openai', 'fake-small')]);
+    expect(plain.results.find((r) => r.path === 'same-format')!.raw).toBeDefined();
   });
 
   it('drops the raw body when the provider quotes it back in 5-character blocks or choices, which join up to it (review L-1)', async () => {

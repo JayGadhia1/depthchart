@@ -195,13 +195,21 @@ it('keeps non-JSON error text', async () => {
   expect(r.response.text).toBe('<html>bad gateway</html>');
 });
 
-it('keeps the raw text and a note when a stream cannot be assembled', async () => {
+it('keeps no raw text of a stream that cannot be assembled while it knows a key, and says why; with none known, keeps it', async () => {
   const e = await exchangeFor(cases[2].path, text, cases[2].headers);
-  const broken = { ...e, responseBody: Buffer.from('event: message_stop\ndata: {"type":"message_stop"}\n\n') };
-  const r = (await recorder.handle(broken))!;
+  const brokenBody = Buffer.from('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+  // no credential in the request, and no replay key: nothing could be in it
+  const bare = (await recorder.handle({ ...e, requestHeaders: { 'anthropic-version': '2023-06-01' }, responseBody: brokenBody }))!;
+  expect(bare.response.body).toBeNull();
+  expect(bare.response.text).toContain('message_stop');
+  expect(bare.note).toBe(`stream could not be assembled: ${bare.note!.slice('stream could not be assembled: '.length)}`);
+  expect(bare.usage).toBeNull();
+  // the app's key: a key could be in it in pieces no scrubber can find, so the raw text goes
+  const r = (await recorder.handle({ ...e, responseBody: brokenBody }))!;
   expect(r.response.body).toBeNull();
-  expect(r.response.text).toContain('message_stop');
+  expect(r.response.text).toBeUndefined();
   expect(r.note).toMatch(/^stream could not be assembled: /);
+  expect(r.note).toContain('the stream could not be read, so its raw text was not kept: it may hold a key in pieces (status 200, 1 event)');
   expect(r.usage).toBeNull();
 });
 

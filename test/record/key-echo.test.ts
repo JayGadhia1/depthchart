@@ -410,14 +410,16 @@ it('a key quoted back token by token in a stream that cannot be assembled, or in
     if (recording.response.streamed) {
       // the raw text is not kept, and the note says why
       expect(recording.response.text).toBeUndefined();
-      expect(recording.note).toContain('joined up, its events held a key or credential');
+      expect(recording.note).toContain('raw text was not kept: it may hold a key in pieces');
     }
   }
 });
 
 /**
- * Event streams kept as raw text, the key in tokens: alternating between JSON events and events
- * that are not JSON, all in events that are not JSON, and in a streamed 400.
+ * Event streams that cannot be assembled, the key in tokens: alternating between JSON events and
+ * events that are not JSON; all in events that are not JSON; as JSON scalars (strings, numbers);
+ * as JSON that is not an object (arrays); spread across different fields in event order; and in a
+ * streamed 400 and 500. (The review's cases, round 2.)
  */
 async function mixedEventsUpstream(): Promise<string> {
   const server = http.createServer((req, res) => {
@@ -430,9 +432,12 @@ async function mixedEventsUpstream(): Promise<string> {
       const json = (content: string) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`;
       const raw = (data: string) => `data: ${data}\n\n`;
       const mode = /MODE:([a-z0-9-]+)/.exec(text)?.[1];
-      res.writeHead(mode === 'stream-400' ? 400 : 200, { 'content-type': 'text/event-stream' });
+      res.writeHead(mode === 'stream-400' ? 400 : mode === 'stream-500' ? 500 : 200, { 'content-type': 'text/event-stream' });
       if (mode === 'json-and-raw') res.write(tokens.map((token, i) => (i % 2 === 0 ? json(token) : raw(token))).join(''));
       else if (mode === 'raw-only') res.write(tokens.map(raw).join(''));
+      else if (mode === 'scalars') res.write(tokens.map((token, i) => raw(i % 3 === 0 && /^\d+$/.test(token) ? token : JSON.stringify(token))).join('') + raw('{oops'));
+      else if (mode === 'arrays') res.write(tokens.map((token) => raw(JSON.stringify([token]))).join('') + raw('{oops'));
+      else if (mode === 'places') res.write(tokens.map((token, i) => raw(JSON.stringify({ [`f${i}`]: token }))).join('') + raw('{oops'));
       else res.write(tokens.map(json).join(''));
       res.end('data: [DONE]\n\n');
     });
@@ -448,12 +453,13 @@ async function mixedEventsUpstream(): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-it('a key in tokens across JSON events and events that are not JSON, or in a streamed 400, never reaches recordings, the API or Keep (review L-1, round 2)', async () => {
+it('a stream that cannot be read keeps no raw text: a key in tokens in any arrangement, or in a streamed 4xx or 5xx, never reaches recordings, the API or Keep (review L-1, round 2)', async () => {
   const dir = await tmpDir();
   const upstream = await mixedEventsUpstream();
   const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
   echoes.push(() => app.close());
-  for (const mode of ['json-and-raw', 'raw-only', 'stream-400']) {
+  const modes = ['json-and-raw', 'raw-only', 'scalars', 'arrays', 'places', 'stream-400', 'stream-500'];
+  for (const mode of modes) {
     const res = await post(`${app.url}/openai/v1/chat/completions`, { model: 'm', stream: true, messages: [{ role: 'user', content: `MODE:${mode} hi` }] }, { authorization: `Bearer ${PIECES_OPENAI}` });
     await res.text();
   }
@@ -461,7 +467,7 @@ it('a key in tokens across JSON events and events that are not JSON, or in a str
   const ids = await waitFor(async () => {
     const groups: any[] = await readJson(await api('/api/groups'));
     const calls = (await Promise.all(groups.map(async (g) => readJson(await api(`/api/groups/${g.id}/calls`))))).flat();
-    return calls.length === 3 ? calls.map((c: any) => c.id as string) : null;
+    return calls.length === modes.length ? calls.map((c: any) => c.id as string) : null;
   }, 5000);
   /** What a reader gets by joining up every letter and digit: the tokens, whatever stands between them. */
   const letters = (value: unknown) => JSON.stringify(value).replace(/[^A-Za-z0-9]/g, '');
@@ -469,7 +475,8 @@ it('a key in tokens across JSON events and events that are not JSON, or in a str
   for (const id of ids) {
     const served = await readJson(await api(`/api/calls/${id}`));
     expect(served.recording.response.text, id).toBeUndefined();
-    expect(served.recording.note, id).toContain('joined up, its events held a key or credential');
+    expect(served.recording.note, id).toContain('raw text was not kept: it may hold a key in pieces');
+    expect(served.recording.note, id).toMatch(/\(status \d{3}, \d+ events?\)/);
     for (const run of runs) expect(letters(served), id).not.toContain(run);
   }
   for (const run of runs) expect(letters(await everything(join(dir, '.depthchart')))).not.toContain(run);
