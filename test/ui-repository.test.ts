@@ -267,6 +267,13 @@ const status = (keyProblem: string | null): StatusInfo => ({
   keyProblem,
 });
 
+it('says the Status page’s count of calls is since Depth Chart started, not of the folder', async () => {
+  const { StatusSections } = await import('../ui/src/pages/Status.tsx' as string);
+  const html = draw(StatusSections, { status: status(null), state: null, now });
+  expect(html).toContain('<th class="r">Calls since start</th>');
+  expect(html).toContain('<th class="r">Errors since start</th>');
+});
+
 it('says on the Status page, in one quiet line, when the recording key is for this session only', async () => {
   const { StatusSections } = await import('../ui/src/pages/Status.tsx' as string);
   const html = draw(StatusSections, { status: status(PROBLEM), state: null, now });

@@ -220,8 +220,8 @@ export function StatusSections({
             <tr>
               <th>Provider</th>
               <th>Address</th>
-              <th className="r">Calls</th>
-              <th className="r">Errors</th>
+              <th className="r">Calls since start</th>
+              <th className="r">Errors since start</th>
               <th className="r">Last call</th>
               <th>Last error</th>
             </tr>
