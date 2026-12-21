@@ -581,4 +581,14 @@ it('keeps a prompt that says what Helicone’s session headers, an API version a
   const recording = JSON.parse(await readFile(join(dir, '.depthchart', 'recordings', file), 'utf8'));
   expect(recording.request.body).toEqual(body);
   expect(recording.response.body.choices[0].message.content).toBe(`Noted: ${prompt}`);
+
+  // a random idempotency key is a secret by its value, wherever it is quoted
+  const random = '3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74';
+  const quoted = { model: 'm', messages: [{ role: 'user', content: `Retry ${random} once.` }] };
+  expect((await post(`${app.url}/openai/v1/chat/completions`, quoted, { authorization: `Bearer ${APP_KEY}`, 'Idempotency-Key': random })).status).toBe(200);
+  const stored = await waitFor(async () => {
+    const all = await everything(join(dir, '.depthchart', 'recordings'));
+    return all.includes('Retry REDACTED once.') ? all : null;
+  }, 5000);
+  expect(stored).not.toContain(random);
 });

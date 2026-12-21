@@ -317,8 +317,6 @@ const NOT_SECRET_HEADERS = new Set([
   'content-type',
   'expect',
   'host',
-  // a request id the client picks so that a retry is not done twice (OpenAI's, Stripe's): it ends in "key", and is none
-  'idempotency-key',
   'keep-alive',
   'openai-beta',
   'pragma',
@@ -332,16 +330,31 @@ const NOT_SECRET_HEADERS = new Set([
 /** The same, by prefix: the official SDKs' own `x-stainless-*` (package, runtime, OS, retries, timeout), and a browser's `sec-*`. */
 const NOT_SECRET_HEADER_PREFIXES = ['x-stainless-', 'sec-'];
 /**
- * A header name that says its value is a credential: one of these exact names, or one whose last
- * part (split on - and _) is a credential word, as gateways name theirs (helicone-auth,
- * cf-aig-authorization, x-portkey-api-key, x-auth-token). Such a word inside a name says nothing:
- * Helicone-Session-Name, x-api-version.
+ * A header name that says its value is a credential, deny by default: a credential stem anywhere in
+ * it (helicone-auth, cf-aig-authorization, x-authtoken-v2, x-bearer, x-portkey-api-key, x-session-id),
+ * or `key` as a whole part of it (x-client-key).
  */
-const CREDENTIAL_HEADER_NAMES = new Set(['authorization', 'x-api-key', 'api-key', 'cookie']);
-const CREDENTIAL_NAME_ENDINGS = new Set(['auth', 'authorization', 'key', 'apikey', 'token', 'secret', 'password', 'passwd', 'credential', 'credentials', 'cookie', 'signature']);
-const credentialNamed = (lower: string) => CREDENTIAL_HEADER_NAMES.has(lower) || CREDENTIAL_NAME_ENDINGS.has(lower.split(/[-_]/).filter(Boolean).at(-1) ?? '');
-/** A value that looks like a key whatever its header is called: long, no spaces, letters and digits. */
-const looksLikeKey = (value: string) => value.length >= 16 && !/\s/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
+const CREDENTIAL_STEMS = /auth|token|secret|passw|credential|cookie|bearer|apikey|api-key|api_key|signature|session[-_]?(?:id|token|key)/;
+const nameHasKey = (lower: string) => lower.split(/[-_]/).includes('key');
+/**
+ * Names a stem above would catch that are known to hold no credential: Helicone's session name, path
+ * and id, an API's version, and the idempotency key a client picks so a retry is not done twice. Like
+ * any other header, they count when their value looks like a key (a random session id or idempotency key).
+ */
+const HARMLESS_HEADER_NAMES = new Set(['helicone-session-name', 'helicone-session-path', 'helicone-session-id', 'x-api-version', 'idempotency-key']);
+const credentialNamed = (lower: string) => !HARMLESS_HEADER_NAMES.has(lower) && (CREDENTIAL_STEMS.test(lower) || nameHasKey(lower));
+/**
+ * What people write between separators, words and short numbers (retry-of-order-1234, 2024-10-21),
+ * as no key is: a key has a part mixing letters and digits, a long run of digits, or a run of
+ * letters no word is as long as.
+ */
+const readable = (value: string) =>
+  value
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .every((part) => /^[A-Za-z]{1,24}$/.test(part) || /^\d{1,6}$/.test(part));
+/** A value that looks like a key whatever its header is called: long, no spaces, letters and digits, and not words and short numbers. */
+const looksLikeKey = (value: string) => value.length >= 16 && !/\s/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value) && !readable(value);
 
 const headerValues = (headers: IncomingHttpHeaders, name: string): string[] => {
   const value = headers[name];

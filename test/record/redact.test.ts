@@ -465,8 +465,7 @@ it('takes a header’s value for a secret only when its name says so or the valu
       'helicone-auth': 'Bearer sk-helicone-abcdef123456',
       'cf-aig-authorization': 'Bearer cfaig-token-123456789',
       'x-portkey-api-key': 'pk-1234567890abcdef',
-      // a session's token: the name ends in a credential word (a bare "session" inside a name does not count, integration re-check)
-      'x-session-token': 'sess-01HV5Z',
+      'x-session-id': 'sess-01HV5Z',
       'x-request-trace': '8f3c2a1b9d7e6f5a4b3c',
       'x-app-name': 'my-long-app-name-without-digits',
     },
@@ -489,7 +488,9 @@ it('never looks for pieces of a secret that is no random key: a 5,000-line answe
   expect(value).toBe(answer);
 });
 
-// the integration re-check of N-2: a credential word must be a whole part of the name, at its end
+// the integration re-check of N-2, as revised by the security review: credential stems anywhere in
+// a name still count (deny by default), apart from a few known harmless names, which, like every
+// other header, count only when their value looks like a key
 const REVIEWER_HEADERS = {
   'helicone-session-name': 'Customer Support Chat',
   'helicone-session-path': '/support/billing',
@@ -498,31 +499,56 @@ const REVIEWER_HEADERS = {
 };
 const REVIEWER_PROMPT = 'Customer Support Chat for /support/billing as of 2024-10-21. Handle retry-of-order-1234 carefully.';
 
-it('takes a header for a credential by the last part of its name, so words such as session or api inside a name do not count (integration)', () => {
+it('takes a header for a credential by a credential stem in its name, but a few harmless names only by a value that looks like a key (integration)', () => {
   const found = credentialsIn(
     {
       ...REVIEWER_HEADERS,
-      'x-session-id': 'sess-01HV5Z',
       'openai-organization': 'org-team-analytics',
-      // a name that ends in a credential word, as a gateway's does
+      // a credential stem anywhere in the name
       'helicone-auth': 'Bearer sk-helicone-abcdef123456',
       'cf-aig-authorization': 'Bearer cfaig-token-123456789',
       'x-portkey-api-key': 'pk-1234567890abcdef',
-      'x-session-token': 'sess-01HV5Z',
-      'x-auth-token': 'short-tok-1',
+      'x-authtoken-v2': 'short-tok-1',
+      'x-session-token': 'sess-tok-01',
+      'x-session-token-id': 'sess-tok-02',
+      'x-session-id': 'sess-01HV5Z',
+      'x-bearer': 'bearer-value-1',
+      'x-my-api-key': 'my-api-value',
+      'x-apikey': 'plainvalue1',
+      'x-client-key': 'client-k-1',
       my_client_secret: 'hunter-two-x',
       'x-db-password': 'swordfish!',
       'x-upstream-signature': 'sig-abcd-1',
       'x-tenant-credential': 'cred-abc',
-      // any other header counts when its value looks like a key
+      // any other header, and a harmless name, counts when its value looks like a key
       'x-request-trace': '8f3c2a1b9d7e6f5a4b3c',
     },
     '/chat/completions',
   );
   for (const value of [...Object.values(REVIEWER_HEADERS), 'org-team-analytics']) expect(found, value).not.toContain(value);
   expect(found).toEqual(
-    expect.arrayContaining(['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'sess-01HV5Z', 'short-tok-1', 'hunter-two-x', 'swordfish!', 'sig-abcd-1', 'cred-abc', '8f3c2a1b9d7e6f5a4b3c']),
+    expect.arrayContaining([
+      'sk-helicone-abcdef123456',
+      'cfaig-token-123456789',
+      'pk-1234567890abcdef',
+      'short-tok-1',
+      'sess-tok-01',
+      'sess-tok-02',
+      'sess-01HV5Z',
+      'bearer-value-1',
+      'my-api-value',
+      'plainvalue1',
+      'client-k-1',
+      'hunter-two-x',
+      'swordfish!',
+      'sig-abcd-1',
+      'cred-abc',
+      '8f3c2a1b9d7e6f5a4b3c',
+    ]),
   );
+  // an idempotency key or a Helicone session id that is random is a secret by its value
+  const random = credentialsIn({ 'idempotency-key': '3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74', 'helicone-session-id': '9b7d4e21-8a5f-4c6d-a2b9-e1a743f2a6c1' }, '/x');
+  expect(random).toEqual(expect.arrayContaining(['3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74', '9b7d4e21-8a5f-4c6d-a2b9-e1a743f2a6c1']));
   // the reviewer's prompt, with the app's key known too, is left as it is
   const secrets = credentialsIn({ ...REVIEWER_HEADERS, authorization: 'Bearer sk-proj-APPKEYfakeOPENAI0123456789abcdefgh' }, '/chat/completions');
   const prompt = { messages: [{ role: 'user', content: REVIEWER_PROMPT }] };
