@@ -7,11 +7,13 @@ const pdf = (body: string) => Buffer.from(`%PDF-1.7\n${body}\n%%EOF`);
 
 describe('pdfPages', () => {
   it('counts page objects, written with or without a space, and not the page tree', () => {
-    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj'))).toBe(2);
+    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Kids [2 0 R 3 0 R] >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj'))).toBe(2);
+    // the tree's /Count, when it says more, is the count (round 3, N2)
+    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj'))).toBe(9);
   });
 
   it('finds none in a PDF that shows none, and counts what shows in one with compressed streams', () => {
-    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj'))).toBe(0);
+    expect(pdfPages(pdf('1 0 obj << /Type /Pages /Kids [] >> endobj'))).toBe(0);
     expect(pdfPages(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 >> stream x endstream endobj'))).toBe(1);
   });
 
@@ -24,7 +26,7 @@ describe('pdfPages', () => {
   });
 
   it('has no count for a PDF that shows no page, or whose object streams cannot be read (round 2, M1)', () => {
-    expect(pdfPageCount(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj')).known).toBe(false);
+    expect(pdfPageCount(pdf('1 0 obj << /Type /Pages /Kids [] >> endobj')).known).toBe(false);
     // an object stream that is not what its filter says
     expect(pdfPageCount(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 /Filter /FlateDecode /Length 3 >> stream\nxyz\nendstream endobj'))).toEqual({ pages: 1, known: false });
     // a filter Depth Chart does not undo
@@ -92,6 +94,63 @@ describe('pdfPages', () => {
     // a length that stops short of endstream, or runs past it
     expect(pdfPageCount(Buffer.concat([head, stream(1, 5, (data) => data.length - 3), stream(2, 7), tail])).known).toBe(false);
     expect(pdfPageCount(Buffer.concat([head, stream(1, 5, (data) => data.length + 40), stream(2, 7), tail])).known).toBe(false);
+  });
+
+  describe('crafted to read as one page (round 3, N2)', () => {
+    const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>';
+    /** An object stream holding n objects written as `dict`, compressed. */
+    const objstm = (num: number, n: number, { marker = '/Type /ObjStm', dict = page } = {}) => {
+      let header = '';
+      let data = '';
+      for (let i = 0; i < n; i++) {
+        header += `${100 + i} ${data.length} `;
+        data += `${dict}\n`;
+      }
+      const body = deflateSync(Buffer.from(header + data, 'latin1'));
+      return Buffer.concat([
+        Buffer.from(`${num} 0 obj\n<< ${marker} /N ${n} /First ${header.length} /Filter /FlateDecode /Length ${body.length} >>\nstream\n`, 'latin1'),
+        body,
+        Buffer.from('\nendstream\nendobj\n', 'latin1'),
+      ]);
+    };
+    const visible = (n: number, dict = page) => Buffer.from(Array.from({ length: n }, (_, i) => `${10 + i} 0 obj\n${dict}\nendobj\n`).join(''), 'latin1');
+    /** `count`: the page tree's /Count; left out, the tree says nothing about the pages. */
+    const pdf = (count: number | null, ...parts: Buffer[]) =>
+      Buffer.concat([
+        Buffer.from(`%PDF-1.5\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages ${count === null ? '' : `/Count ${count} `}/Kids [] >>\nendobj\n`, 'latin1'),
+        ...parts,
+        Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1'),
+      ]);
+
+    it('reads names written with #xx escapes: an object stream marked /Obj#53tm, pages typed /Pa#67e', () => {
+      expect(pdfPageCount(pdf(null, visible(1), objstm(60, 49, { marker: '/Type /Obj#53tm' })))).toEqual({ pages: 50, known: true });
+      expect(pdfPageCount(pdf(null, visible(1), objstm(60, 49, { dict: '<< /Type /Pa#67e /Parent 2 0 R /MediaBox [0 0 612 792] >>' })))).toEqual({ pages: 50, known: true });
+      expect(pdfPageCount(pdf(null, visible(3, '<< /#54ype /Pag#65 /Parent 2 0 R >>')))).toEqual({ pages: 3, known: true });
+    });
+
+    it('takes the page tree’s /Count when it is more than the page objects found', () => {
+      expect(pdfPageCount(pdf(50, visible(1)))).toEqual({ pages: 50, known: true });
+      expect(pdfPageCount(pdf(2, visible(5)))).toEqual({ pages: 5, known: true });
+    });
+
+    it('has no count when objects that look like pages outnumber the pages counted, as pages with no /Type do', () => {
+      const untyped = (n: number) => visible(n, '<< /Parent 2 0 R /MediaBox [0 0 612 792] >>');
+      expect(pdfPageCount(pdf(null, untyped(49), visible(1)))).toMatchObject({ known: false });
+      expect(pdfPageCount(pdf(null, objstm(60, 49, { dict: '<< /Parent 2 0 R /Contents 7 0 R >>' }), visible(1)))).toMatchObject({ known: false });
+      // with the tree's /Count saying 50, the count is 50
+      expect(pdfPageCount(pdf(50, untyped(49), visible(1)))).toEqual({ pages: 50, known: true });
+      // what is not a page: a node of the tree with kids, an annotation's text /Contents, an outline item
+      const others = visible(1, '<< /Type /Pages /Parent 2 0 R /Kids [] /MediaBox [0 0 612 792] >>');
+      const notes = visible(4, '<< /Type /Annot /Subtype /Popup /Parent 30 0 R /Contents (a note) >>');
+      const outline = visible(4, '<< /Title (Chapter) /Parent 40 0 R /Dest [10 0 R /Fit] >>');
+      expect(pdfPageCount(pdf(null, visible(2), others, notes, outline))).toEqual({ pages: 2, known: true });
+    });
+
+    it('still counts the real 50-page PDFs, plain and compressed', () => {
+      expect(pdfPageCount(plainPdf(50))).toEqual({ pages: 50, known: true });
+      expect(pdfPageCount(objectStreamPdf(50))).toEqual({ pages: 50, known: true });
+      expect(pdfPageCount(objectStreamPdf(7, { length: false }))).toEqual({ pages: 7, known: true });
+    });
   });
 
   it('counts a PDF with no count once, at the expected figure’s one page, and says it has none', () => {
