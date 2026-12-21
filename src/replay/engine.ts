@@ -9,7 +9,7 @@ import { newRecordingId } from '../store/paths.js';
 import type { StoredCall } from '../store/store.js';
 import { answerOf } from './answer.js';
 import { changeBetween } from './change.js';
-import { convertedOutputLimit, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
+import { convertedOutputLimit, countedRequest, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
 import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TOOLS_OVERHEAD_TOKENS, type RequestCount } from './count.js';
 import type { Keys } from './keys.js';
 import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOverrides, priceFactors, priceFor, ratesFor, type Price } from './prices.js';
@@ -907,10 +907,7 @@ export function createEngine(deps: EngineDeps): Engine {
         const each = IMAGE_TOKENS_AT_MOST[target.provider];
         const pages = MAX_PDF_PAGES[target.provider];
         try {
-          if (pathFor(rec, target) === 'converted') {
-            const { notCarriedOver: _notes, ...carried } = forTarget(toNeutral(rec), target);
-            return requestTokens(carried as unknown as Record<string, unknown>, each, pages);
-          }
+          if (pathFor(rec, target) === 'converted') return requestTokens(countedRequest(forTarget(toNeutral(rec), target), target), each, pages);
           const upstream = target.provider === 'anthropic' ? deps.upstreams.anthropic : deps.upstreams.openai;
           return requestTokens(JSON.parse(sameFormatRequest(rec, target, upstream, 'not-a-key').body), each, pages);
         } catch {

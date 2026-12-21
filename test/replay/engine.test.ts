@@ -347,9 +347,12 @@ describe('estimate', () => {
       expect(same.inputTokens).toBeGreaterThan(least);
       expect(same.estimated).toBe(true);
     }
-    // a converted call sends neither the functions nor the schema, so neither is counted there
-    const converted = await w.engine.estimate(w.groupId, [inFunctions.id, inFormat.id], [target('anthropic')]);
+    // a converted call does not send the functions, so they are not counted there
+    const converted = await w.engine.estimate(w.groupId, [inFunctions.id], [target('anthropic')]);
     expect(converted.perTarget[0].inputTokens).toBeLessThan(1000);
+    // it does send the schema (0.3, test B I3), so that is counted
+    const schema = await w.engine.estimate(w.groupId, [inFormat.id], [target('anthropic')]);
+    expect(schema.perTarget[0].inputTokens).toBeGreaterThan(least);
   });
 
   it('counts an image at the most the target provider counts for one, not by its bytes, and says the count is assumed', async () => {
@@ -1411,6 +1414,25 @@ describe('the worst case, by the target’s count of the input', () => {
       tools: [{ name: 'lookup', input_schema: { type: 'object', properties: {} } }],
     });
     expect((await upTo(anthropic, target('anthropic', 'claude-opus-5-5'))).upToUsd).toBeCloseTo((1620 * 4 + 500 * 20) / 1e6, 12);
+  });
+
+  it('adds the instructions for tools to a JSON schema Anthropic may be sent as a tool, and counts the schema (0.3, test B I3)', async () => {
+    const schema = { type: 'object', properties: { order_id: { type: 'string', description: 'x'.repeat(4000) } }, required: ['order_id'] };
+    // OpenAI's count held the schema, about 1,000 tokens of it
+    const rec = recording('openai.chat', 'Give me the order', { usage: { inputTokens: 1100, outputTokens: 10, estimated: false } }, {
+      max_completion_tokens: 500,
+      response_format: { type: 'json_schema', json_schema: { name: 'order', schema } },
+    });
+    const t = await upTo(rec, target('anthropic', 'claude-opus-5-5'));
+    // 1,100 at 1.35x is 1,485, and 1,000 for the instructions that come with the tool
+    expect(t.upToUsd).toBeCloseTo(((1485 + 1000) * 4 + 500 * 20) / 1e6, 12);
+    expect(t.ceilingNotes).toEqual([SCALED_NOTE(1, { tools: true })]);
+    // the schema's own text is in the request that is sent: a count that left it out is not believed
+    const low = await upTo({ ...rec, usage: { inputTokens: 20, outputTokens: 10, estimated: false } }, target('anthropic', 'claude-opus-5-5'));
+    expect(low.inputTokens).toBeGreaterThan(1000);
+    // Google is sent the schema as a response schema: its text, and no instructions for tools
+    const google = await upTo(rec, target('google', 'gemini-3-pro'));
+    expect(google.ceilingNotes).not.toContainEqual(expect.stringContaining('instructions for tools'));
   });
 
   it('counts a call recorded on Sonnet 4.6 at 100,000 tokens as 135,000 on Opus 5.5', async () => {

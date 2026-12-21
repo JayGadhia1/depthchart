@@ -179,7 +179,9 @@ describe('toNeutral', () => {
       temperature: 0.5,
       maxTokens: 300,
       json: true,
-      notCarriedOver: ['text.format.json_schema: sent as plain JSON mode'],
+      // the schema goes along with JSON mode (0.3, test B I3)
+      jsonSchema: { schema: SCHEMA, name: 'eta' },
+      notCarriedOver: [],
     });
   });
 
@@ -263,7 +265,7 @@ describe('toNeutral', () => {
     });
   });
 
-  it('carries Anthropic structured output as JSON mode', () => {
+  it('carries Anthropic structured output as JSON mode with its schema', () => {
     const neutral = toNeutral(
       recording('anthropic.messages', {
         ...simple['anthropic.messages'],
@@ -271,7 +273,25 @@ describe('toNeutral', () => {
       }),
     );
     expect(neutral.json).toBe(true);
-    expect(neutral.notCarriedOver).toEqual(['output_config.format.json_schema: sent as plain JSON mode', 'output_config.effort']);
+    expect(neutral.jsonSchema).toEqual({ schema: SCHEMA });
+    expect(neutral.notCarriedOver).toEqual(['output_config.effort']);
+    // the older beta field, output_format, the same way
+    const beta = toNeutral(recording('anthropic.messages', { ...simple['anthropic.messages'], output_format: { type: 'json_schema', schema: SCHEMA } }));
+    expect(beta).toMatchObject({ json: true, jsonSchema: { schema: SCHEMA }, notCarriedOver: [] });
+  });
+
+  it('carries the schema of OpenAI structured output, its name, description and strictness, and says when none was recorded (0.3, test B I3)', () => {
+    const chat = toNeutral(
+      recording('openai.chat', {
+        ...simple['openai.chat'],
+        response_format: { type: 'json_schema', json_schema: { name: 'order', description: 'An order', schema: SCHEMA, strict: true } },
+      }),
+    );
+    expect(chat).toMatchObject({ json: true, jsonSchema: { schema: SCHEMA, name: 'order', description: 'An order', strict: true }, notCarriedOver: [] });
+    const bare = toNeutral(recording('openai.chat', { ...simple['openai.chat'], response_format: { type: 'json_schema', json_schema: { name: 'order' } } }));
+    expect(bare.json).toBe(true);
+    expect(bare.jsonSchema).toBeUndefined();
+    expect(bare.notCarriedOver).toEqual(['response_format.json_schema: no schema was recorded, so only JSON mode was asked for']);
   });
 
   it('names every set field it does not carry, and never model, stream or stream_options', () => {
@@ -301,9 +321,9 @@ describe('toNeutral', () => {
       'parallel_tool_calls',
       'n',
       'reasoning_effort',
-      'response_format.json_schema: sent as plain JSON mode',
     ]);
     expect(chat.json).toBe(true);
+    expect(chat.jsonSchema).toEqual({ schema: SCHEMA, name: 'x' });
 
     const responses = toNeutral(
       recording('openai.responses', {
@@ -571,6 +591,34 @@ describe('sendConverted', () => {
     ]);
     // the fake echoes the last user message
     expect(result.answer.text).toBe('Fake answer from fake-target to: Where is order 42?');
+  });
+
+  it('gives each target the recorded JSON schema: Anthropic’s output format, Google’s response schema and OpenAI’s json_schema (0.3, test B I3)', async () => {
+    const jsonSchema = { schema: SCHEMA, name: 'order' };
+    const native = await send({ ...NEUTRAL_SIMPLE, maxTokens: 50, json: true, jsonSchema }, 'anthropic', 'claude-opus-5-5');
+    expect(lastSeen().json.output_config).toMatchObject({ format: { type: 'json_schema', schema: expect.objectContaining({ properties: SCHEMA.properties }) } });
+    expect(native.warnings).toEqual([]);
+
+    await send({ ...NEUTRAL_SIMPLE, maxTokens: 50, json: true, jsonSchema }, 'google');
+    expect(lastSeen().json.generationConfig).toMatchObject({ responseMimeType: 'application/json', responseJsonSchema: expect.objectContaining({ properties: SCHEMA.properties }) });
+
+    await send({ ...NEUTRAL_SIMPLE, maxTokens: 50, json: true, jsonSchema: { ...jsonSchema, strict: true } }, 'openai');
+    expect(lastSeen().json.response_format).toMatchObject({ type: 'json_schema', json_schema: { name: 'order', strict: true, schema: expect.objectContaining({ properties: SCHEMA.properties }) } });
+    // a schema recorded without strict is not made strict: the target could refuse it
+    await send({ ...NEUTRAL_SIMPLE, maxTokens: 50, json: true, jsonSchema }, 'openai');
+    expect(lastSeen().json.response_format.json_schema.strict).toBe(false);
+  });
+
+  it('says so when the target’s library sends the schema to Anthropic as a tool the answer must call, and keeps the answer as text', async () => {
+    const result = await send({ ...NEUTRAL_SIMPLE, maxTokens: 50, json: true, jsonSchema: { schema: SCHEMA } }, 'anthropic');
+    const body = lastSeen().json;
+    expect(body.tools).toEqual([expect.objectContaining({ name: 'json', input_schema: expect.objectContaining({ properties: SCHEMA.properties }) })]);
+    expect(body.output_config).toBeUndefined();
+    // the fake calls the first tool it is given
+    expect(JSON.parse(result.answer.text)).toEqual({ query: 'What is my order sta' });
+    expect(result.warnings).toEqual([
+      'JSON schema: sent to this model as a tool the answer must call, which the target’s library does for a model it does not know to take a schema directly',
+    ]);
   });
 
   it('labels a .jpg image as image/jpeg for the target (round 5)', async () => {

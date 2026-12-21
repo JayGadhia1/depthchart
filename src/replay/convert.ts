@@ -58,6 +58,15 @@ export interface NeutralTool {
 
 export type NeutralToolChoice = 'auto' | 'none' | 'required' | { type: 'tool'; toolName: string };
 
+/** The JSON schema structured output asked the answer to follow, as recorded. */
+export interface NeutralJsonSchema {
+  schema: Record<string, unknown>;
+  name?: string;
+  description?: string;
+  /** OpenAI's strict mode, as recorded; a target is only asked for it when the recording was. */
+  strict?: boolean;
+}
+
 /**
  * A recorded request in a shape no provider owns. It is plain JSON and does
  * not use the AI SDK's types, so an SDK upgrade only touches `sendConverted`.
@@ -72,6 +81,8 @@ export interface Neutral {
   maxTokens?: number;
   stop?: string[];
   json?: boolean;
+  /** The schema the answer was asked to follow, with `json`; left out for JSON mode without one. */
+  jsonSchema?: NeutralJsonSchema;
   /** Request fields that were set and not sent, and things sent in a weaker form. */
   notCarriedOver: string[];
 }
@@ -197,9 +208,22 @@ class Reader {
     };
   }
 
-  json(weaker?: string) {
+  json() {
     this.settings.json = true;
-    if (weaker) this.note(`${weaker}: sent as plain JSON mode`);
+  }
+
+  /**
+   * Structured output: JSON mode and the schema the answer was asked to follow. `field` names
+   * where it was recorded, for the note when no schema was.
+   */
+  jsonSchema(field: string, format: Record<string, unknown>) {
+    this.settings.json = true;
+    if (!isObject(format.schema)) return this.note(`${field}: no schema was recorded, so only JSON mode was asked for`);
+    const schema: NeutralJsonSchema = { schema: format.schema };
+    if (isString(format.name) && format.name !== '') schema.name = format.name;
+    if (isString(format.description) && format.description !== '') schema.description = format.description;
+    if (format.strict === true) schema.strict = true;
+    this.settings.jsonSchema = schema;
   }
 
   build(): Neutral {
@@ -315,10 +339,10 @@ function readChat(r: Reader, body: Record<string, unknown>) {
       else if (!Array.isArray(value)) r.note(field);
     },
     response_format: (value, field) => {
-      const type = isObject(value) ? value.type : undefined;
-      if (type === 'json_object') r.json();
-      else if (type === 'json_schema') r.json('response_format.json_schema');
-      else if (type !== 'text') r.note(field);
+      const format = isObject(value) ? value : {};
+      if (format.type === 'json_object') r.json();
+      else if (format.type === 'json_schema') r.jsonSchema('response_format.json_schema', isObject(format.json_schema) ? format.json_schema : {});
+      else if (format.type !== 'text') r.note(field);
     },
   });
 }
@@ -410,7 +434,7 @@ function readResponses(r: Reader, body: Record<string, unknown>) {
         }
         const type = isObject(setting) ? setting.type : undefined;
         if (type === 'json_object') r.json();
-        else if (type === 'json_schema') r.json('text.format.json_schema');
+        else if (type === 'json_schema') r.jsonSchema('text.format.json_schema', setting as Record<string, unknown>);
         else if (type !== 'text') r.note('text.format');
       }
     },
@@ -524,9 +548,14 @@ function readAnthropic(r: Reader, body: Record<string, unknown>) {
       if (!isObject(value)) return r.note(field);
       for (const [key, setting] of Object.entries(value)) {
         if (setting == null) continue;
-        if (key === 'format' && isObject(setting) && setting.type === 'json_schema') r.json(`${field}.format.json_schema`);
+        if (key === 'format' && isObject(setting) && setting.type === 'json_schema') r.jsonSchema(`${field}.format.json_schema`, setting);
         else r.named(`${field}.${short(key)}`);
       }
+    },
+    // the structured outputs beta's name for output_config.format
+    output_format: (value, field) => {
+      if (isObject(value) && value.type === 'json_schema') r.jsonSchema(`${field}.json_schema`, value);
+      else r.note(field);
     },
   });
 }
@@ -660,12 +689,52 @@ function languageModel(target: Target, key: string, baseUrl: string | undefined,
 /** Recorded image URLs go to the provider as URLs; this machine never fetches an address from a recording. */
 const neverDownload: Experimental_DownloadFunction = async (requested) => requested.map(() => null);
 
-/** JSON mode, but the answer stays text: an answer that is not JSON is a difference to show, not an error. */
-const jsonModeKeepingText: OutputInterface<string, string, never> = {
-  ...Output.text(),
-  name: 'json-text',
-  responseFormat: Promise.resolve({ type: 'json' }),
-};
+/**
+ * JSON mode, with the recorded schema when there is one, but the answer stays text: an answer
+ * that is not JSON, or does not follow the schema, is a difference to show, not an error.
+ */
+function jsonKeepingText(schema: NeutralJsonSchema | undefined): OutputInterface<string, string, never> {
+  return {
+    ...Output.text(),
+    name: 'json-text',
+    responseFormat: Promise.resolve(
+      schema
+        ? { type: 'json' as const, schema: schema.schema as JSONSchema7, ...(schema.name && { name: schema.name }), ...(schema.description && { description: schema.description }) }
+        : { type: 'json' as const },
+    ),
+  };
+}
+
+/** What a converted request to this target carries for the estimate to count, and how. */
+export const JSON_TOOL_NOTE =
+  'JSON schema: sent to this model as a tool the answer must call, which the target’s library does for a model it does not know to take a schema directly';
+
+/**
+ * The converted request as the estimate counts it: what it carries. To Anthropic, the target's
+ * library may send the JSON schema as a tool the answer must call, so it is counted as one, and
+ * so given the allowance for the instructions a provider adds for tools.
+ */
+export function countedRequest(neutral: Neutral, target: Target): Record<string, unknown> {
+  const { notCarriedOver: _notes, jsonSchema, ...carried } = neutral;
+  if (!jsonSchema) return carried;
+  if (target.provider !== 'anthropic') return { ...carried, jsonSchema };
+  return { ...carried, tools: [...carried.tools, { name: 'json', description: 'Respond with a JSON object.', parameters: jsonSchema.schema }] };
+}
+
+/** Whether a request body sent to Anthropic carried the JSON schema as the library's own `json` tool. */
+function sentJsonTool(neutral: Neutral, body: unknown): boolean {
+  const parsed = typeof body === 'string' ? safeParse(body) : body;
+  if (!isObject(parsed) || !Array.isArray(parsed.tools)) return false;
+  return parsed.tools.some((t) => isObject(t) && t.name === 'json') && !neutral.tools.some((t) => t.name === 'json');
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
 
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -828,13 +897,15 @@ async function generate(neutral: Neutral, target: Target, opts: SendOptions): Pr
     topP: neutral.topP,
     maxOutputTokens: convertedOutputLimit(neutral, target),
     stopSequences: neutral.stop,
-    output: neutral.json ? jsonModeKeepingText : undefined,
+    output: neutral.json ? jsonKeepingText(neutral.jsonSchema) : undefined,
+    // a schema recorded without strict mode is not made strict: the target could refuse it
+    ...(target.provider === 'openai' && neutral.jsonSchema && { providerOptions: { openai: { strictJsonSchema: neutral.jsonSchema.strict === true } } }),
     stopWhen: isStepCount(1),
     maxRetries: 0,
     abortSignal: opts.signal,
     telemetry: { isEnabled: false },
     experimental_download: neverDownload,
-    include: { responseBody: true },
+    include: { requestBody: true, responseBody: true },
     // the warnings are returned below rather than printed
     onWarning: () => {},
   });
@@ -847,6 +918,9 @@ async function generate(neutral: Neutral, target: Target, opts: SendOptions): Pr
     },
     usage: usageFrom(result.usage),
     raw: result.finalStep.response.body,
-    warnings: (result.warnings ?? []).map(describeWarning).filter(isString),
+    warnings: [
+      ...(target.provider === 'anthropic' && neutral.jsonSchema && sentJsonTool(neutral, result.finalStep.request?.body) ? [JSON_TOOL_NOTE] : []),
+      ...(result.warnings ?? []).map(describeWarning).filter(isString),
+    ],
   };
 }
