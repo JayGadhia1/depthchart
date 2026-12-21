@@ -859,8 +859,8 @@ it('status, groups and replay keep the calls a folder came with apart from this 
   expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
   expect(status.text()).toMatch(/Not recorded here: +1 call the folder came with/);
   expect(status.text()).toContain(
-    '1 call in .depthchart/recordings was not recorded on this machine: the folder came with it, as from a repository. It is kept in prompts of its own, costed as kept cases are, and left out of replays unless you include them. ' +
-      "If an earlier version of Depth Chart recorded it on this machine, press Trust them on the app's Status page, or stop Depth Chart and run `depthchart trust` in this folder, to seal it as this machine's own.",
+    '1 recording was not made on this machine, so replays leave it out. ' +
+      "Trust it on the app's Status page, or stop Depth Chart and run `depthchart trust`.",
   );
   const json = terminal();
   expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);
@@ -919,8 +919,8 @@ it('trust says how many recordings it will seal and asks; only a yes seals them,
 
   const no = terminal({ answers: ['n'] });
   expect(await main(['trust', '--dir', s.dir], no.io)).toBe(0);
-  expect(no.text()).toContain('1 recording in .depthchart/recordings is not sealed as this machine’s own.');
-  expect(no.text()).toContain('Do this only if this machine recorded it');
+  expect(no.text()).toContain('1 recording was not made on this machine, so replays leave it out.');
+  expect(no.text()).toContain('Do this only if this machine made it');
   expect(no.asked).toEqual(['Seal it as recorded on this machine? [y/N] ']);
   expect(no.text()).toContain('Nothing was sealed.');
   const still = terminal();

@@ -176,9 +176,9 @@ it('says how many recordings the folder came with, in the state, the status and 
   await cloned();
   expect((await get('/api/state')).fromRepository).toBe(2);
   expect((await get('/api/status')).storage).toMatchObject({ recordings: 3, kept: 1, fromRepository: 2 });
-  const notice = await waitFor(() => s!.events.find((e) => e.type === 'notice' && e.message.includes('not recorded on this machine')));
+  const notice = await waitFor(() => s!.events.find((e) => e.type === 'notice' && e.message.includes('not made on this machine')));
   expect(notice).toMatchObject({ level: 'info' });
-  expect((notice as { message: string }).message).toMatch(/^2 calls in \.depthchart\/recordings were not recorded on this machine/);
+  expect((notice as { message: string }).message).toBe("2 recordings were not made on this machine, so replays leave them out. Trust them on the app's Status page, or stop Depth Chart and run `depthchart trust`.");
   expect((await get(`/api/calls/${OWN}`)).fromRepository).toBe(true);
   expect((await get(`/api/calls/${KEPT}`)).fromRepository).toBe(false);
 });
@@ -310,7 +310,7 @@ it.skipIf(!hasGit)('will not offer to trust recordings git tracks, and refuses t
   expect(res.status).toBe(409);
   expect((await get('/api/state')).fromRepository).toBe(2);
   // nor does the notice offer it: it says why not
-  const notice = (s.app.notes.find((note) => note.includes('not recorded on this machine')) ?? '') as string;
+  const notice = (s.app.notes.find((note) => note.includes('not made on this machine')) ?? '') as string;
   expect(notice).toContain('git tracks recordings in .depthchart/recordings in this folder, so they came with the repository');
   expect(notice).not.toContain('depthchart trust');
 });

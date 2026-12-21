@@ -10,7 +10,7 @@ import { Table } from '../components/Table';
 import { TopBar } from '../components/TopBar';
 import { destinationHost, formatBytes, formatCount, formatTime, providerLabel, timeAgo } from '../format';
 import { formatUptime, keySource } from '../status';
-import { keyLine, sealedText, trustMeaning, trustNotice, trustRefusalText } from '../trust';
+import { isFromRepositoryNotice, keyLine, sealedText, trustMeaning, trustNotice, trustRefusalText } from '../trust';
 import { useStatus } from '../useStatus';
 
 const KEY_PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
@@ -28,7 +28,8 @@ export function Status({ state, changes, now }: { state: AppState | null; change
   const [sealed, setSealed] = useState<string | null>(null);
   return (
     <>
-      <TopBar title="Status" />
+      {/* the recordings the folder came with are said in Storage, with Trust them */}
+      <TopBar title="Status" hideNotice={isFromRepositoryNotice} />
       {error && <Notice level="error">{error}</Notice>}
       {sealed && (
         <Notice level="info" onDismiss={() => setSealed(null)}>
@@ -189,6 +190,8 @@ export function StatusSections({
   onTrust?: () => void;
 }) {
   const { storage } = status;
+  // the recordings the folder came with are said once, in Storage, with Trust them; once trusted, not at all
+  const notices = status.notices.filter((notice) => !isFromRepositoryNotice(notice.message));
   return (
     <>
       <Section id="server" title="Server">
@@ -294,11 +297,11 @@ export function StatusSections({
       </Section>
 
       <Section id="notices" title="Recent notices">
-        {status.notices.length === 0 ? (
+        {notices.length === 0 ? (
           <p className="status-line">None</p>
         ) : (
           <ul className="notices">
-            {status.notices.map((notice, index) => (
+            {notices.map((notice, index) => (
               <li key={`${notice.at}-${index}`}>
                 <Notice level={notice.level} announce={false}>
                   {notice.message} <span className="t3" title={formatTime(notice.at)}>{timeAgo(notice.at, now)}</span>

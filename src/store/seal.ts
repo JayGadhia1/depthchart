@@ -269,19 +269,26 @@ export function sealerFor(projectDir: string): Sealer {
 /** Why `trust` will not seal while the key is for this session only: the seal would not outlast it. */
 export const sessionKeyRefusal = (problem: string) => `Depth Chart is using a key for this session only, so a seal made now would not last: ${problem}`;
 
+/** The one line said about the recordings the folder came with: how many, and what follows from it. */
+export const notMadeHereLine = (count: number): string =>
+  count === 1 ? '1 recording was not made on this machine, so replays leave it out.' : `${count} recordings were not made on this machine, so replays leave them out.`;
+
+/** What trusting them means, in two sentences: said before anything is sealed, by `depthchart trust` and the app. */
+export function trustMeaningText(count: number): string {
+  const [it, its, a] = count === 1 ? ['it', 'its', 'a recording'] : ['them', 'their', 'recordings'];
+  return (
+    `Trusting ${it} seals ${it} as made here, so the estimate believes ${its} token counts and replays include ${it}. ` +
+    `Do this only if this machine made ${it} (with Depth Chart 0.2 or earlier), never for ${a} from a repository or an archive.`
+  );
+}
+
 /**
- * What the app, the terminal and `status` say about the recordings the folder came with; null when
- * there are none. `refused`: why `trust` would not seal them (git tracks them, or git could not
- * say), which is then said in place of how to trust them.
+ * What the app, the terminal and `status` say about the recordings the folder came with: the one
+ * line, then where to trust them; null when there are none. `refused`: why `trust` would not seal
+ * them (git tracks them, or git could not say), said in place of where to trust them.
  */
 export function fromRepositoryNotice(count: number, refused: string | null = null): string | null {
   if (count === 0) return null;
-  const [calls, were, they, them] = count === 1 ? ['1 call', 'was', 'It is', 'it'] : [`${count} calls`, 'were', 'They are', 'them'];
-  return (
-    `${calls} in .depthchart/recordings ${were} not recorded on this machine: the folder came with ${them}, as from a repository. ` +
-    `${they} kept in prompts of ${count === 1 ? 'its' : 'their'} own, costed as kept cases are, and left out of replays unless you include them. ` +
-    (refused
-      ? refused
-      : `If an earlier version of Depth Chart recorded ${them} on this machine, press Trust them on the app's Status page, or stop Depth Chart and run \`depthchart trust\` in this folder, to seal ${them} as this machine's own.`)
-  );
+  const them = count === 1 ? 'it' : 'them';
+  return `${notMadeHereLine(count)} ${refused ?? `Trust ${them} on the app's Status page, or stop Depth Chart and run \`depthchart trust\`.`}`;
 }

@@ -12,7 +12,7 @@ import type { BoardRow, GroupSummary, Recording, StatusInfo } from '../src/share
 import { recordingPath } from '../src/store/paths.js';
 import { goToResults } from '../ui/src/goto.js';
 import { NOT_RECORDED_HERE, promptLabel } from '../ui/src/prompt.js';
-import { keyLine, outdatedNotice, sealedText, trustMeaning, trustNotice, trustRefusalText } from '../ui/src/trust.js';
+import { isFromRepositoryNotice, keyLine, outdatedNotice, sealedText, trustMeaning, trustNotice, trustRefusalText } from '../ui/src/trust.js';
 import { fromRepositoryNotice } from '../src/store/seal.js';
 import { tmpDir } from './helpers.js';
 
@@ -145,12 +145,46 @@ it('words the trust notice, its question and its result as depthchart trust does
   expect(out).toContain(trustNotice(2));
   expect(out).toContain(trustMeaning(2));
   expect(out).toContain(sealedText(2));
-  expect(trustNotice(2)).toBe('2 recordings in .depthchart/recordings are not sealed as this machine’s own.');
-  expect(trustNotice(1)).toBe('1 recording in .depthchart/recordings is not sealed as this machine’s own.');
+  // one short line, in the app's terse style; the question adds two short sentences
+  expect(trustNotice(2)).toBe('2 recordings were not made on this machine, so replays leave them out.');
+  expect(trustNotice(1)).toBe('1 recording was not made on this machine, so replays leave it out.');
   expect(trustMeaning(1)).toBe(
-    'Trusting it seals it as recorded here: the estimate then believes its token counts, and replays include it. Do this only if this machine recorded it (with Depth Chart 0.2 or earlier), never for recordings that came with a repository or an archive.',
+    'Trusting it seals it as made here, so the estimate believes its token counts and replays include it. Do this only if this machine made it (with Depth Chart 0.2 or earlier), never for a recording from a repository or an archive.',
   );
   expect(sealedText(1)).toBe('Sealed 1 recording as recorded on this machine.');
+  // the start-up notice says the same line, then where to trust them
+  expect(fromRepositoryNotice(2)).toBe(`${trustNotice(2)} Trust them on the app's Status page, or stop Depth Chart and run \`depthchart trust\`.`);
+  expect(fromRepositoryNotice(1, 'git tracks it.')).toBe(`${trustNotice(1)} git tracks it.`);
+});
+
+it('links the start-up banner about them to the Status page, and leaves it to the Status page’s own line there', async () => {
+  const { NoticesContext, Notices } = await import('../ui/src/components/Notices.tsx' as string);
+  const notices = [
+    { id: 1, level: 'info', message: fromRepositoryNotice(2)! },
+    { id: 2, level: 'info', message: 'Something else.' },
+  ];
+  const banner = (props: Record<string, unknown>) =>
+    renderToStaticMarkup(createElement(NoticesContext.Provider as never, { value: { notices, dismiss: () => undefined } } as never, createElement(Notices as never, props as never) as never));
+  const everywhere = banner({});
+  expect(everywhere).toContain(trustNotice(2));
+  expect(everywhere).toContain('href="#/status"');
+  // the other notice gets no link
+  expect(everywhere.split('href="#/status"')).toHaveLength(2);
+  // on the Status page, its own line with Trust them says it
+  const onStatus = banner({ hide: isFromRepositoryNotice });
+  expect(onStatus).not.toContain(trustNotice(2));
+  expect(onStatus).toContain('Something else.');
+});
+
+it('says it once on the Status page: in Storage with Trust them, not again under Recent notices, and not after it is trusted', async () => {
+  const { StatusSections } = await import('../ui/src/pages/Status.tsx' as string);
+  const withNotice = { ...status(null), notices: [{ at: '2026-12-20T09:00:00Z', level: 'info', message: fromRepositoryNotice(2)! }, { at: '2026-12-20T09:01:00Z', level: 'info', message: 'Something else.' }] };
+  const before = draw(StatusSections, { status: withNotice, state: null, now, trust: { recordings: 2, refused: null }, onTrust: () => undefined });
+  expect(before.split(trustNotice(2))).toHaveLength(2);
+  expect(before).toContain('Something else.');
+  const after = draw(StatusSections, { status: { ...withNotice, storage: { ...withNotice.storage, fromRepository: 0 } }, state: null, now, trust: { recordings: 0, refused: null }, onTrust: () => undefined });
+  expect(after).not.toContain(trustNotice(2));
+  expect(after).toContain('Something else.');
 });
 
 it('knows the start-up notice about the calls the folder came with, so it goes once they are all trusted', () => {

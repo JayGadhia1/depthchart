@@ -2,18 +2,19 @@
 // (src/cli/trust.ts; test/ui-repository.test.ts runs the command and compares).
 import { plural } from './format.js';
 
-const forms = (count: number) => (count === 1 ? { is: 'is', it: 'it', its: 'its' } : { is: 'are', it: 'them', its: 'their' });
+const forms = (count: number) => (count === 1 ? { was: 'was', it: 'it', its: 'its' } : { was: 'were', it: 'them', its: 'their' });
 
-/** How many recordings this machine did not seal: the notice's count. */
+/** How many recordings this machine did not make, and what follows: the one line (notMadeHereLine in src/store/seal.ts). */
 export const trustNotice = (count: number): string =>
-  `${plural(count, 'recording')} in .depthchart/recordings ${forms(count).is} not sealed as this machine’s own.`;
+  `${plural(count, 'recording')} ${forms(count).was} not made on this machine, so replays leave ${forms(count).it} out.`;
 
-/** What trusting them does, and when not to: said before anything is sealed. */
+/** What trusting them does, and when not to, in two sentences: said before anything is sealed (trustMeaningText). */
 export function trustMeaning(count: number): string {
   const { it, its } = forms(count);
+  const a = count === 1 ? 'a recording' : 'recordings';
   return (
-    `Trusting ${it} seals ${it} as recorded here: the estimate then believes ${its} token counts, and replays include ${it}. ` +
-    `Do this only if this machine recorded ${it} (with Depth Chart 0.2 or earlier), never for recordings that came with a repository or an archive.`
+    `Trusting ${it} seals ${it} as made here, so the estimate believes ${its} token counts and replays include ${it}. ` +
+    `Do this only if this machine made ${it} (with Depth Chart 0.2 or earlier), never for ${a} from a repository or an archive.`
   );
 }
 
@@ -32,12 +33,18 @@ export function trustRefusalText(refused: string, keyProblem: string | null): st
   return `${refused.slice(0, -(keyProblem.length + 2))}.`;
 }
 
-/** How the server's start-up notice about the calls the folder came with begins (fromRepositoryNotice in src/store/seal.ts). */
-const FROM_REPOSITORY_NOTICE = /^\d+ calls? in \.depthchart\/recordings (?:was|were) not recorded on this machine: /;
+/** How the server's start-up notice about the recordings the folder came with begins (fromRepositoryNotice in src/store/seal.ts). */
+const FROM_REPOSITORY_NOTICE = /^\d+ recordings? (?:was|were) not made on this machine, so replays leave /;
+
+/**
+ * Whether a notice is the server's start-up notice about the recordings the folder came with. The
+ * Status page says it in its own line, with Trust them; elsewhere the banner links to that page.
+ */
+export const isFromRepositoryNotice = (message: string): boolean => FROM_REPOSITORY_NOTICE.test(message);
 
 /**
  * Whether a notice is the server's start-up notice about the calls the folder came with, now that
  * none is left (`fromRepository`, the app's state): once they are trusted it would say what is no
  * longer so, and is taken off the page. The Status page's list of notices keeps it, as history.
  */
-export const outdatedNotice = (message: string, fromRepository: number): boolean => fromRepository === 0 && FROM_REPOSITORY_NOTICE.test(message);
+export const outdatedNotice = (message: string, fromRepository: number): boolean => fromRepository === 0 && isFromRepositoryNotice(message);

@@ -1,5 +1,5 @@
 import { createStore } from '../store/store.js';
-import { sealerFor, sessionKeyRefusal } from '../store/seal.js';
+import { notMadeHereLine, sealerFor, sessionKeyRefusal, trustMeaningText } from '../store/seal.js';
 import { spellingRefusal, trustRefusal } from '../store/tracked.js';
 import { parseTrustArgs, requireFolder } from './args.js';
 import { nothingRecorded, readFolder, runningAt } from './folder.js';
@@ -55,12 +55,9 @@ export async function trustCommand(argv: string[], io: CliIo, cwd: string): Prom
     return 1;
   }
   const one = ids.length === 1;
-  io.out(`${plural(ids.length, 'recording')} in .depthchart/recordings ${one ? 'is' : 'are'} not sealed as this machine’s own.`);
-  io.out(
-    `Trusting ${one ? 'it' : 'them'} seals ${one ? 'it' : 'them'} as recorded here: the estimate then believes ${one ? 'its' : 'their'} token counts, ` +
-      `and replays include ${one ? 'it' : 'them'}. Do this only if this machine recorded ${one ? 'it' : 'them'} (with Depth Chart 0.2 or earlier), ` +
-      'never for recordings that came with a repository or an archive.',
-  );
+  // the app's Status page says the same (ui/src/trust.ts)
+  io.out(notMadeHereLine(ids.length));
+  io.out(trustMeaningText(ids.length));
   if (!opts.yes) {
     const asked = await io.ask(`Seal ${one ? 'it' : 'them'} as recorded on this machine? [y/N] `);
     if (asked === null) {

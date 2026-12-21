@@ -14,12 +14,15 @@ export function TopBar({
   meta,
   actions,
   progress,
+  hideNotice,
 }: {
   crumbs?: ReactNode[];
   title: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
   progress?: { value: number; max: number; label: string };
+  /** Notices this screen says itself, left out of the ones under the bar. */
+  hideNotice?: (message: string) => boolean;
 }) {
   return (
     <>
@@ -40,7 +43,7 @@ export function TopBar({
         {actions}
       </header>
       {progress && <progress className="progress" value={progress.value} max={progress.max} aria-label={progress.label} />}
-      <Notices />
+      <Notices hide={hideNotice} />
     </>
   );
 }
