@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
@@ -1334,13 +1334,20 @@ const SHIMS: Record<string, (js: string) => string> = {
 const ECHO_JS = `require('node:fs').writeFileSync(process.env.REPORT, JSON.stringify(process.argv.slice(2)))`;
 const runArgs = async (program: string, args: string[]) => ['run', '--dir', await tmpDir(), '--port', String(await closedPort()), ...(await nowhere()), '--', program, ...args];
 
+/** A folder named with what cmd.exe reads as syntax. npm's shim cannot run from it, with or without Depth Chart: see below. */
+const HOSTILE_FOLDER = 'a&b (x) ^ %PATH% !PATH! ,= é';
+/** As much of that as npm's own shim survives: no & and no ^. */
+const NPM_FOLDER = 'npm (x) %PATH% !PATH! é';
+
 itWindows('on Windows, npm\'s and pnpm\'s own shim shapes, in a folder named with cmd.exe syntax, hand every argument on unchanged and run nothing else', async () => {
   const scratch = await tmpDir();
   const marker = join(scratch, 'injected');
   const report = join(scratch, 'args.json');
-  const bin = join(await tmpDir(), 'a&b (x) ^ %PATH% !PATH! ,= é');
-  await mkdir(bin);
-  await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+  const folders: Record<string, string> = { plain: join(await tmpDir(), HOSTILE_FOLDER), pnpm: join(await tmpDir(), HOSTILE_FOLDER), npm: join(await tmpDir(), NPM_FOLDER) };
+  for (const folder of Object.values(folders)) {
+    await mkdir(folder);
+    await writeFile(join(folder, 'echo-args.js'), ECHO_JS);
+  }
   const args = [
     '%DC_EVIL%', '%dc_evil%', '!DC_EVIL!', '%DC_EVIL:~0%', '%DC_EVIL:a=b%', '%%DC_EVIL%%', '%DC_EVIL%%DC_EVIL%', '^%DC_EVIL^%',
     '%cd:~,%', '%=C:%', '%*', '%0', '%1', '%random%', '%CMDCMDLINE%', '%__CD__%', '100%', '%%%', '%:%', '%~%',
@@ -1348,6 +1355,7 @@ itWindows('on Windows, npm\'s and pnpm\'s own shim shapes, in a folder named wit
     `") & echo injected> "${marker}" & ("`, `)& echo injected> "${marker}"`, ' ', 'ÿ', '＂ --evil', ' ', '‮', '中文', '😀',
   ];
   for (const [kind, shim] of Object.entries(SHIMS)) {
+    const bin = folders[kind];
     await writeFile(join(bin, `echo-${kind}.cmd`), shim('echo-args.js'));
     for (const program of [join(bin, `echo-${kind}.cmd`), `echo-${kind}`]) {
       await rm(report, { force: true });
@@ -1360,6 +1368,33 @@ itWindows('on Windows, npm\'s and pnpm\'s own shim shapes, in a folder named wit
     }
   }
 }, 120_000);
+
+// npm's cmd-shim starts with `SET dp0=%~dp0`, unquoted: cmd.exe reads an & in the folder's path
+// as the end of that command, and a ^ as an escape, so the shim looks for its script in the wrong
+// place. Run here as a user would, from the folder itself, with no Depth Chart involved.
+itWindows('on Windows, npm\'s own shim cannot run from a folder whose path holds & or ^, even without Depth Chart', async () => {
+  const cmd = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
+  for (const name of [HOSTILE_FOLDER, 'x ^ y']) {
+    const bin = join(await tmpDir(), name);
+    await mkdir(bin);
+    const report = join(await tmpDir(), 'args.json');
+    await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+    for (const [kind, shim] of Object.entries(SHIMS)) await writeFile(join(bin, `echo-${kind}.cmd`), shim('echo-args.js'));
+    const direct = (kind: string) =>
+      spawnSync(cmd, ['/d', '/s', '/c', `"echo-${kind}.cmd ok"`], { cwd: bin, env: realEnv({ REPORT: report }), encoding: 'utf8', windowsVerbatimArguments: true });
+    // the folder itself is no trouble for a shim that quotes %~dp0
+    const plain = direct('plain');
+    expect(plain.status, `${name}: ${plain.stderr}`).toBe(0);
+    expect(JSON.parse(await readFile(report, 'utf8'))).toEqual(['ok']);
+    await rm(report, { force: true });
+    // npm's looks for its script where the path was cut, or with the ^ gone
+    const npm = direct('npm');
+    expect(npm.status, name).not.toBe(0);
+    expect(npm.stderr, name).toContain('Cannot find module');
+    if (name.includes('&')) expect(npm.stderr, name).toContain('\\a\\echo-args.js');
+    expect(existsSync(report), name).toBe(false);
+  }
+}, 60_000);
 
 itWindows('on Windows, every control character but a line break reaches a .cmd unchanged; NUL and line breaks are refused before anything runs', async () => {
   const bin = await tmpDir();
