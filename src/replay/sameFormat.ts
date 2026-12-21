@@ -146,6 +146,10 @@ const UNPRICED_FIELDS: Array<{ field: string; asks: (value: unknown) => boolean;
 /** Why an OpenAI call asks for a billed feature Depth Chart cannot price, or null. */
 function unpriced(rec: Recording, body: Record<string, unknown>): string | null {
   if (rec.provider !== 'openai') return null;
+  // an earlier audio answer given by its id: the provider reads it back, billed at audio rates
+  if (Array.isArray(body.messages) && body.messages.some((message) => isObject(message) && message.audio != null)) {
+    return 'it refers to an earlier audio answer kept at the provider (audio.id), billed at audio rates, which Depth Chart cannot price';
+  }
   for (const { field, asks, what } of UNPRICED_FIELDS) {
     if (body[field] != null && asks(body[field])) return `it asks for ${what} (${field}), which Depth Chart cannot price`;
   }

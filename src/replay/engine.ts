@@ -13,7 +13,19 @@ import { continues, indexConversations, rebuildConversation, type ConversationIn
 import { convertedOutputLimit, countedRequest, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
 import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TOOLS_OVERHEAD_TOKENS, type RequestCount } from './count.js';
 import type { Keys } from './keys.js';
-import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOverrides, priceFactors, priceFor, ratesFor, type Price } from './prices.js';
+import {
+  BELOW_THRESHOLD,
+  checkProjectPrice,
+  costOf,
+  isLongPrompt,
+  isSearchModel,
+  loadPriceOverrides,
+  priceFactors,
+  priceFor,
+  ratesFor,
+  searchPriceNote,
+  type Price,
+} from './prices.js';
 import { createRunStore } from './runs.js';
 import { refusesKey } from './refusal.js';
 import { pathFor, replayable, replayAsks, sameFormatRequest } from './sameFormat.js';
@@ -477,6 +489,16 @@ type Sent =
   | { status: 'error'; reason: string; httpStatus?: number; keyRefused?: boolean; notCarriedOver: string[]; totalMs: number }
   | { status: 'cannot-replay'; reason: string };
 
+/**
+ * Why a call made on an OpenAI search model is not replayed, or null: each search is billed on
+ * top of the tokens, and only a project price with a note says what was counted for it.
+ */
+function searchRecorded(rec: Recording, overrides: Record<string, Price>): string | null {
+  const model = isObject(rec.request.body) && typeof rec.request.body.model === 'string' ? rec.request.body.model : rec.model;
+  if (!model || !isSearchModel(rec.provider, model) || searchPriceNote(rec.provider, model, overrides) !== null) return null;
+  return `it was made on an OpenAI search model (${model.slice(0, 80)}), which bills each search on top of its tokens; Depth Chart cannot price that unless depthchart/prices.json prices the model with a "note"`;
+}
+
 /** The models a run stopped sending to, as run.json lists them. */
 const stoppedOf = (run: ActiveRun): NonNullable<RunFile['stopped']> =>
   [...run.stopped].map(([targetId, { httpStatus, reason }]) => ({ targetId, httpStatus, reason }));
@@ -802,6 +824,8 @@ export function createEngine(deps: EngineDeps): Engine {
     if (fingerprintOf(rec) !== confirmed) return notSent(CHANGED);
     const gate = replayable(rec, { kept });
     if (!gate.ok) return notSent(gate.reason);
+    const searched = searchRecorded(rec, overrides);
+    if (searched) return notSent(searched);
 
     // A model that refused this run's key once would refuse it again: nothing more goes to it.
     // The provider's words are in run.json once, not in every answer.
@@ -967,6 +991,16 @@ export function createEngine(deps: EngineDeps): Engine {
       const resolvedId = members[0].groupId;
       const groupName = deps.grouper.groups().find((g) => g.id === resolvedId)?.name ?? resolvedId;
       const limit = capOf(cap);
+      const overrides = await loadPriceOverrides(deps.dir);
+      // a search model bills each search on top of its tokens: only a project price with a note says what was counted
+      for (const target of chosenTargets) {
+        if (isSearchModel(target.provider, target.model) && searchPriceNote(target.provider, target.model, overrides) === null) {
+          throw new InvalidRunRequestError(
+            `${target.provider}:${target.model} is an OpenAI search model, which bills each search on top of its tokens, and Depth Chart cannot price that; ` +
+              'to replay on it, price it in depthchart/prices.json with a "note" saying what the price includes',
+          );
+        }
+      }
 
       /**
        * The input tokens in the request a replay of `rec` on `target` sends: the same-format body
@@ -1000,8 +1034,10 @@ export function createEngine(deps: EngineDeps): Engine {
         }
         const { rec, kept } = prepared;
         const gate = replayable(rec, { kept });
+        const searched = gate.ok ? searchRecorded(rec, overrides) : null;
         const fingerprint = gate.ok ? fingerprintOf(rec) : null;
         if (!gate.ok) cannotReplay.push({ callId: id, reason: gate.reason });
+        else if (searched) cannotReplay.push({ callId: id, reason: searched });
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);
@@ -1011,7 +1047,6 @@ export function createEngine(deps: EngineDeps): Engine {
         }
       }
 
-      const overrides = await loadPriceOverrides(deps.dir);
       /** Calls whose recorded input count is below what they send, on at least one model. */
       const under = new Set<string>();
       const perTarget = chosenTargets.map((target) => {
@@ -1098,6 +1133,12 @@ export function createEngine(deps: EngineDeps): Engine {
               ]
             : []),
           ...(rescaled.calls > 0 ? [rescaledNote(rescaled)] : []),
+          ...(isSearchModel(target.provider, target.model)
+            ? [
+                `${target.provider}:${target.model} is an OpenAI search model; its price comes from depthchart/prices.json, whose note says: ` +
+                  searchPriceNote(target.provider, target.model, overrides),
+              ]
+            : []),
           ...[...priced].map((reason) => `The most it can cost prices ${reason}.`),
           ...(longPrompts > 0
             ? [

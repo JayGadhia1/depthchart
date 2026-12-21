@@ -955,6 +955,38 @@ describe('estimate', () => {
     ]);
   });
 
+  it('replays on or from an OpenAI search model only when depthchart/prices.json prices it with a note, and says so (round 2, L7)', async () => {
+    const searched = recording('openai.chat', 'Who won?', { model: 'gpt-4o-search-preview' }, { model: 'gpt-4o-search-preview' });
+    const plain = recording('openai.chat', 'Hello');
+    const w = await world([searched, plain]);
+    const onSearch = [target('openai', 'gpt-4o-mini-search-preview-2025-03-11')];
+    await expect(w.engine.estimate(w.groupId, [plain.id], onSearch)).rejects.toThrow(
+      'openai:gpt-4o-mini-search-preview-2025-03-11 is an OpenAI search model, which bills each search on top of its tokens, and Depth Chart cannot price that; to replay on it, price it in depthchart/prices.json with a "note" saying what the price includes',
+    );
+    const fromSearch = await w.engine.estimate(w.groupId, w.ids, [target('openai')]);
+    expect(fromSearch.cannotReplay).toEqual([
+      {
+        callId: searched.id,
+        reason: 'it was made on an OpenAI search model (gpt-4o-search-preview), which bills each search on top of its tokens; Depth Chart cannot price that unless depthchart/prices.json prices the model with a "note"',
+      },
+    ]);
+
+    await mkdir(join(w.dir, 'depthchart'), { recursive: true });
+    const price = { inputPerMTok: 2.5, outputPerMTok: 10, asOf: '2026-12-01' };
+    await writeFile(
+      join(w.dir, 'depthchart', 'prices.json'),
+      JSON.stringify({
+        'openai:gpt-4o-search-preview': { ...price, note: 'Includes $25 per 1,000 searches.' },
+        'openai:gpt-4o-mini-search-preview-2025-03-11': { ...price, note: 'Includes $25 per 1,000 searches.' },
+      }),
+    );
+    const allowed = await w.engine.estimate(w.groupId, w.ids, onSearch);
+    expect(allowed.cannotReplay).toEqual([]);
+    expect(allowed.perTarget[0].ceilingNotes).toContain(
+      'openai:gpt-4o-mini-search-preview-2025-03-11 is an OpenAI search model; its price comes from depthchart/prices.json, whose note says: Includes $25 per 1,000 searches.',
+    );
+  });
+
   it('counts a call chosen twice once', async () => {
     const w = await world(chats(2));
     const estimate = await w.engine.estimate(w.groupId, [w.ids[0], w.ids[0], w.ids[1]], [target('openai')]);

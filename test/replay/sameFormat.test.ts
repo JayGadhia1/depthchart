@@ -93,6 +93,13 @@ describe('billed features Depth Chart does not price (0.3, F L4)', () => {
     }
   });
 
+  it('refuses an earlier audio answer given by its id, which the provider bills at audio rates (round 2, L7)', () => {
+    no(
+      rec({}, { messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', audio: { id: 'audio_abc123' } }, { role: 'user', content: 'and?' }] }),
+      'it refers to an earlier audio answer kept at the provider (audio.id), billed at audio rates, which Depth Chart cannot price',
+    );
+  });
+
   it('accepts text-only modalities and fields set to null', () => {
     expect(replayable(rec({}, { modalities: ['text'] }))).toEqual({ ok: true });
     expect(replayable(rec({}, { audio: null, web_search_options: null, prediction: null }))).toEqual({ ok: true });
