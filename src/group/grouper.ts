@@ -14,7 +14,7 @@ import {
   SYSTEM_THRESHOLD,
   type WordCounts,
 } from './match.js';
-import { extractGroupParts, previewText } from './parts.js';
+import { extractGroupParts, isSpecificSystem, previewText } from './parts.js';
 import { bandKeysOf, likelySimilar, signatureOf } from './sketch.js';
 import { VERSION } from '../version.js';
 import { words } from './tokens.js';
@@ -273,6 +273,19 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     return sketch;
   };
 
+  /** The last short system prompt read: a chatbot's calls all send the same one. */
+  let lastShort: { system: string; specific: boolean } | undefined;
+  /**
+   * Is this a call whose short system prompt says which prompt it is? Then that prompt's calls
+   * are one, whatever their user messages say: only under a generic one, or none, does the
+   * first user message tell prompts apart (see isSpecificSystem).
+   */
+  const underSpecificSystem = (parts: GroupParts): boolean => {
+    if (parts.source !== 'first-user' || parts.system === '') return false;
+    if (lastShort?.system !== parts.system) lastShort = { system: parts.system, specific: isSpecificSystem(parts.system) };
+    return lastShort.specific;
+  };
+
   /** The full comparison, for a candidate whose sketch says it may be close. */
   const similar = (mine: Sketch & { counts: WordCounts }, group: Group & { exemplar: GroupParts }): boolean => {
     const theirs = sketchOf(group);
@@ -529,8 +542,14 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       .find((group) => group.exemplar !== undefined && partsMatch(group.exemplar, parts));
   };
 
+  /** The catch-all of calls with the same endpoint, tools and short system prompt, made when it is first needed. */
+  const catchAllOf = (parts: GroupParts, name = catchAllName(parts)): Group => {
+    const key = catchAllKeyOf(parts);
+    return catchAllByKey.get(key) ?? createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, name);
+  };
+
   /** Chooses the group for a call. Synchronous, so two calls arriving together cannot both create it. */
-  const pick = (rec: Recording, parts: GroupParts): string => {
+  const pick = (rec: Recording, parts: GroupParts, specific: boolean): string => {
     // 1. the user put this call somewhere by hand
     const movedTo = registry.moved[rec.id];
     if (movedTo !== undefined && byId.has(movedTo)) return movedTo;
@@ -550,21 +569,28 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const existing = names.get(caseGroup);
       if (existing) return existing.id;
       // No such group yet (a fresh clone): rebuild it from the case itself, so
-      // new calls of the same prompt join it instead of forming a twin.
+      // new calls of the same prompt join it instead of forming a twin. Under a
+      // short system prompt that says which prompt it is, that is its catch-all.
+      if (specific) return catchAllOf(parts, caseGroup).id;
       const canMatch = parts.source === 'system' || joinKeys(parts).length > 0;
       return (canMatch ? createAutoGroup(parts, caseGroup) : createGroup({ type: 'named' }, 'n', caseGroup, caseGroup)).id;
     }
 
-    // 4. an existing group whose prompt matches
+    // 4. a short system prompt that says which prompt this is: sent exactly the same, it
+    //    makes one prompt, whatever the user messages say. Its calls never pair off, and a
+    //    group an older version paired them into is not looked for.
+    if (specific) return catchAllOf(parts).id;
+
+    // 5. an existing group whose prompt matches
     const match = matchingGroup(parts);
     if (match) return match.id;
 
-    // 5. the instructions are in the first user message: a group forms only
+    // 6. the instructions are in the first user message: a group forms only
     //    once two calls share a template; until then calls wait in a catch-all
     if (parts.source === 'first-user') {
       const key = catchAllKeyOf(parts);
       const catchAll = catchAllByKey.get(key);
-      if (!catchAll) return createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, catchAllName(parts)).id;
+      if (!catchAll) return catchAllOf(parts).id;
       // a person merged these calls into a prompt: none of them leaves it to form another
       if (registry.merged[catchAll.id] !== undefined) return catchAll.id;
 
@@ -581,7 +607,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       return group.id;
     }
 
-    // 6. a new prompt
+    // 7. a new prompt
     return createAutoGroup(parts, defaultName(parts)).id;
   };
 
@@ -596,7 +622,8 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     if (origins && origins.size > 0 && registry.moved[rec.id] === undefined) {
       for (const key of originsOf(parts)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
     }
-    const groupId = pick(rec, parts);
+    const specific = underSpecificSystem(parts);
+    const groupId = pick(rec, parts, specific);
     const entry: Entry = {
       groupId: '',
       seq: nextSeq++,
@@ -617,9 +644,11 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     };
     entries.set(rec.id, entry);
     putIn(entry, groupId);
-    // Only a call waiting in a catch-all needs its text again. Everything else
-    // keeps just the summary, so memory does not grow with what was recorded.
-    const waits = byId.get(groupId)?.type === 'catch-all' && registry.merged[groupId] === undefined && registry.moved[rec.id] === undefined;
+    // Only a call waiting in a catch-all needs its text again. Everything else, a call
+    // under a short system prompt that says which prompt it is included (it never
+    // leaves its catch-all), keeps just the summary, so memory does not grow with what was recorded.
+    const waits =
+      !specific && byId.get(groupId)?.type === 'catch-all' && registry.merged[groupId] === undefined && registry.moved[rec.id] === undefined;
     if (waits) wait(entry, parts);
     return entry;
   };
