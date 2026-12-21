@@ -375,7 +375,8 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
     return sendJson(res, 200, { sealed });
   }
 
-  if (is('GET', 'status')) return sendJson(res, 200, await ctx.status.report());
+  // with why the recording key is for this session only, as `status --json` says it
+  if (is('GET', 'status')) return sendJson(res, 200, { ...(await ctx.status.report()), keyProblem: ctx.keyProblem() });
   if (is('GET', 'board')) return sendJson(res, 200, { rows: await ctx.board.rows() });
   // the model picker's list: read from the price tables, nothing is asked of a provider
   if (is('GET', 'models')) return sendJson(res, 200, { models: pricedModels(await loadPriceOverrides(ctx.dir)) });

@@ -25,7 +25,8 @@ export interface Status {
   forwarded(e: Exchange): void;
   /** Remembers a notice with the time it was raised. */
   noticed(notice: { level: 'error' | 'info'; message: string }): void;
-  report(): Promise<StatusInfo>;
+  /** What it counted; GET /api/status adds `keyProblem`, which the sealer knows. */
+  report(): Promise<Omit<StatusInfo, 'keyProblem'>>;
 }
 
 /** Short, and made only from what Depth Chart saw: a provider's error body can quote the app's key back. */

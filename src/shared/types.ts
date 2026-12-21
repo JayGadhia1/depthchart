@@ -158,6 +158,12 @@ export interface StatusInfo {
   storage: { recordings: number; kept: number; fromRepository: number; groups: number; runs: number; bytes: number };
   /** Newest first, at most 20. */
   notices: Array<{ at: string; level: 'error' | 'info'; message: string }>;
+  /**
+   * Why the key that seals recordings is for this session only (what is recorded now will count as
+   * not recorded on this machine once Depth Chart restarts, and nothing can be trusted), as
+   * `status --json` says it; null when the key is the user's own.
+   */
+  keyProblem: string | null;
 }
 
 // ---- Replay, as the API sends it. The server's own definitions are in src/replay;

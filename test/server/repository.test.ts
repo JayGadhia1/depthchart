@@ -154,6 +154,25 @@ it('will not trust with a key for this session only, and says why (round 3, N-3)
   }
 });
 
+it('says in GET /api/status why the key is for this session only, as status --json does, and null when it is the user’s own', async () => {
+  await cloned();
+  expect((await get('/api/status')).keyProblem).toBeNull();
+  await s!.close();
+  s = undefined;
+  const dir = await tmpDir();
+  const was = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(dir, 'config');
+  try {
+    s = await startStack({ dir });
+    const status = await get('/api/status');
+    expect(status.keyProblem).toMatch(/is inside the project folder, where a repository could put a key of its own, so a key for this session only is used/);
+    // the same words the trust refusal gives after its own
+    expect((await get('/api/trust')).refused).toBe(`Depth Chart is using a key for this session only, so a seal made now would not last: ${status.keyProblem}`);
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
+});
+
 it('says how many recordings the folder came with, in the state, the status and a notice', async () => {
   await cloned();
   expect((await get('/api/state')).fromRepository).toBe(2);
