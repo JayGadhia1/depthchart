@@ -1,10 +1,13 @@
 // The landing page in site/: a static page that must open from the file system or any
 // static host, load nothing from another origin, run no inline script or style, name a real
-// model only in the words for the real run's screenshot, and link out only to the repository.
-// Also its 404 page, robots.txt, and how site/Dockerfile and site/Caddyfile serve them.
+// model only in the words for the real run's screenshots, and link out only to the repository.
+// Also its 404 page, robots.txt, the docs pages made from docs/*.md, the sitemap, and how
+// site/Dockerfile and site/Caddyfile serve them.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { docsRoutes, staleDocs } from '../scripts/site-docs.js';
 
 const SITE = new URL('../site/', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, SITE), 'utf8');
@@ -20,13 +23,16 @@ const cssRefs = (css: string) => [
   ...[...css.matchAll(/@import\s+["']([^"']+)["']/gi)].map((m) => m[1]),
 ];
 
-/** Every address the page loads: src, srcset and poster on any tag, href on <link>, and the stylesheet's url() and @import. */
+/**
+ * Every address the page loads: src, srcset and poster on any tag, href on <link> (but a
+ * canonical one, which only names the page's address), and the stylesheet's url() and @import.
+ */
 function loads(html: string, css: string): string[] {
   const out: string[] = [];
   for (const tag of tagsOf(html)) {
     out.push(...attrs(tag, 'src'), ...attrs(tag, 'poster'));
     for (const set of attrs(tag, 'srcset')) out.push(...set.split(',').map((part) => part.trim().split(/\s+/)[0]));
-    if (/^<link\b/i.test(tag)) out.push(...attrs(tag, 'href'));
+    if (/^<link\b/i.test(tag) && attrs(tag, 'rel')[0] !== 'canonical') out.push(...attrs(tag, 'href'));
   }
   return [...out, ...cssRefs(css)];
 }
@@ -79,7 +85,8 @@ const linkTexts = (html: string, href: string) =>
 const outbound = (html: string) => links(html).filter((href) => /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href));
 
 const REPO = 'https://github.com/JayGadhia1/depthchart';
-const DOCS = `${REPO}#readme`;
+/** The docs, on the site itself. */
+const DOCS = '/docs';
 const CHANGELOG = `${REPO}/blob/main/CHANGELOG.md`;
 const LICENCE = `${REPO}/blob/main/LICENSE`;
 /** The issue forms' chooser. */
@@ -107,6 +114,7 @@ describe('the checks on the page', () => {
       '<img srcset="a.png 1x, https://img.example/b.png 2x" alt="b">',
       '<script src="https://js.example/x.js"></script>',
       '<a href="https://github.example/repo">a link is not a load</a>',
+      '<link rel="canonical" href="https://page.example/docs">',
       '<img src="assets/local.jpg" alt="local">',
     ].join('\n');
     const css = '@import url("https://css.example/a.css"); @import \'//css.example/b.css\'; @font-face { src: url(https://font.example/f.woff2) } .x { background: url(assets/ok.png) }';
@@ -209,12 +217,15 @@ describe('site/index.html', () => {
     expect(readmeInstall()).toBe('npm i -g depthchart-cli');
   });
 
-  it('links out only to the repository: GitHub, the docs, the changelog, the licence, the issue forms and the add-on discussion', () => {
+  it('links out only to the repository: GitHub, the changelog, the licence, the issue forms and the add-on discussion', () => {
     const out = outbound(html);
-    expect(out).toHaveLength(10);
+    expect(out).toHaveLength(6);
     for (const href of out) expect(allowedOut(href), href).toBe(true);
-    expect([...new Set(out)].sort()).toEqual([REPO, DOCS, CHANGELOG, LICENCE, FEEDBACK, TEAMS].sort());
+    expect([...new Set(out)].sort()).toEqual([REPO, CHANGELOG, LICENCE, FEEDBACK, TEAMS].sort());
     expect(linkTexts(html, REPO)).toEqual(['GitHub', 'GitHub']);
+  });
+
+  it('sends Docs in the header and the footer, and both Read the docs buttons, to the docs on the site', () => {
     expect(linkTexts(html, DOCS)).toEqual(['Docs', 'Read the docs', 'Read the docs', 'Docs']);
     expect(linkTexts(html, CHANGELOG)).toEqual(['Changelog']);
     expect(linkTexts(html, LICENCE)).toEqual(['MIT licence']);
@@ -316,6 +327,8 @@ describe('site/styles.css', () => {
     ['accent', 'soft'], ['good', 'soft'], ['fail', 'soft'], ['flag', 'soft'],
     ['add-ink', 'add@soft'], ['del-ink', 'del@soft'],
     ['btn-text', 'btn'], ['btn-text', 'cmd-key@btn'], ['cmd-dim', 'btn'],
+    // the docs' code blocks, and the comments in their commands
+    ['text', 'code'], ['text-3', 'code'],
   ];
   // The focus ring, on the page and on the figures.
   const RING_PAIRS: Array<[string, string]> = [['accent', 'bg'], ['accent', 'soft']];
@@ -335,6 +348,18 @@ describe('site/styles.css', () => {
     const used = [...new Set([...css.matchAll(/(?:^|[\s;{])color:\s*var\(--([a-z0-9-]+)\)/g)].map((m) => m[1]))];
     expect(used.length).toBeGreaterThan(5);
     for (const name of used) expect(TEXT_PAIRS.some(([fg]) => fg === name), `--${name} is measured`).toBe(true);
+  });
+
+  it("leaves docs.css no colour of its own, and measures every colour it gives to text", () => {
+    const docs = read('docs.css');
+    expect(docs).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|color-mix)\(/i);
+    expect(docs, 'docs.css defines no tokens').not.toMatch(/--[a-z0-9-]+\s*:/);
+    expect(docs).not.toContain('data-theme');
+    const used = [...new Set([...docs.matchAll(/(?:^|[\s;{])color:\s*var\(--([a-z0-9-]+)\)/g)].map((m) => m[1]))];
+    expect(used.length).toBeGreaterThan(3);
+    for (const name of used) expect(TEXT_PAIRS.some(([fg]) => fg === name), `--${name} is measured`).toBe(true);
+    const behind = [...new Set([...docs.matchAll(/background:\s*var\(--([a-z0-9-]+)\)/g)].map((m) => m[1]))];
+    for (const name of behind) expect(TEXT_PAIRS.some(([, bg]) => bg === name), `text on --${name} is measured`).toBe(true);
   });
 
   // The install command's box is 40 px tall and must not wrap or overflow on a 360 px phone,
@@ -470,17 +495,162 @@ describe('site/404.html', () => {
     expect(html).toContain('<header class="nav">');
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     expect(linkTexts(html, '/')).toEqual(['Depth Chart', 'Go to the home page']);
+    expect(linkTexts(html, DOCS)).toEqual(['Docs']);
   });
 
   it('links out only to the repository', () => {
     const out = outbound(html);
-    expect(out).toEqual([DOCS, REPO]);
+    expect(out).toEqual([REPO]);
     for (const href of out) expect(allowedOut(href), href).toBe(true);
   });
 });
 
-it('site/robots.txt lets every crawler in', () => {
-  expect(read('robots.txt')).toBe('User-agent: *\nAllow: /\n');
+describe('the docs: site/docs/, made from docs/*.md and the README by scripts/site-docs.ts', () => {
+  const ROOT = fileURLToPath(new URL('../', import.meta.url));
+  const ORIGIN = 'https://depthchart.dev';
+  const routes = docsRoutes(ROOT);
+  /** The file under site/ that answers at an address, as site/Caddyfile maps it. */
+  const fileOf = (path: string) => {
+    if (path === '/') return 'index.html';
+    if (path === '/docs') return 'docs/index.html';
+    if (/^\/docs\/[a-z0-9-]+$/.test(path)) return `docs/${path.slice('/docs/'.length)}.html`;
+    return path.slice(1);
+  };
+  const pages = routes.map((route) => ({ route, html: read(fileOf(route)) }));
+  const metaOf = (html: string, key: string) => {
+    const tag = tagsOf(html).find((t) => /^<meta\b/i.test(t) && (attrs(t, 'property')[0] ?? attrs(t, 'name')[0]) === key);
+    return tag === undefined ? undefined : attrs(tag, 'content')[0];
+  };
+  /** The Markdown the pages are made from, where an address a page links to must come from. */
+  const markdown = ['README.md', ...readdirSync(new URL('../docs/', import.meta.url)).filter((name) => name.endsWith('.md')).map((name) => `docs/${name}`)]
+    .map((path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'))
+    .join('\n');
+
+  it('are what pnpm site:docs makes from the Markdown as it is now, so the two cannot drift apart', () => {
+    expect(staleDocs(ROOT), 'run pnpm site:docs').toEqual([]);
+  });
+
+  it('are /docs and a page for each part of the docs, each at an address without .html', () => {
+    expect(routes[0]).toBe('/docs');
+    for (const route of ['/docs/demo', '/docs/recording', '/docs/grouping', '/docs/replay', '/docs/trust', '/docs/storage', '/docs/privacy', '/docs/cli', '/docs/windows', '/docs/limits']) {
+      expect(routes, route).toContain(route);
+    }
+    expect(readdirSync(new URL('docs/', SITE)).sort()).toEqual(routes.map((route) => fileOf(route).slice('docs/'.length)).sort());
+  });
+
+  it("load only the site's stylesheets, copy.js and the icon, from the site's root, and run no inline script or style", () => {
+    for (const { route, html } of pages) {
+      expect([...loads(html, '')].sort(), route).toEqual(['/assets/favicon.svg', '/copy.js', '/docs.css', '/styles.css']);
+      expect(foreignLoads(html, read('docs.css')), route).toEqual([]);
+      expect(inlineCode(html), route).toEqual([]);
+      expect(imagesWithoutText(html), route).toEqual([]);
+      expect(html, route).toMatch(/<html lang="en">/);
+      expect(html, route).toMatch(/<meta name="viewport" content="width=device-width, initial-scale=1">/);
+    }
+  });
+
+  it('each have a title, a description and a canonical address of their own, and a link preview with the shared image', () => {
+    const titles = new Set<string>();
+    const descriptions = new Set<string>();
+    for (const { route, html } of pages) {
+      const title = /<title>([^<]+)<\/title>/.exec(html)?.[1] ?? '';
+      const description = metaOf(html, 'description') ?? '';
+      expect(title, route).toMatch(/Depth Chart docs$/);
+      expect(description.length, route).toBeGreaterThan(40);
+      titles.add(title);
+      descriptions.add(description);
+      expect(html, route).toContain(`<link rel="canonical" href="${ORIGIN}${route}">`);
+      expect(metaOf(html, 'og:url'), route).toBe(`${ORIGIN}${route}`);
+      expect(metaOf(html, 'og:title'), route).toBe(title);
+      expect(metaOf(html, 'og:description'), route).toBe(description);
+      expect(metaOf(html, 'og:image'), route).toBe(`${ORIGIN}/assets/og.png`);
+      expect(metaOf(html, 'twitter:image'), route).toBe(`${ORIGIN}/assets/og.png`);
+      expect(metaOf(html, 'twitter:card'), route).toBe('summary_large_image');
+    }
+    expect(titles.size).toBe(pages.length);
+    expect(descriptions.size).toBe(pages.length);
+  });
+
+  it('start with a skip link to the page, and have one h1 and headings that never skip a level', () => {
+    for (const { route, html } of pages) {
+      const body = withoutComments(html).split('<body class="docs">')[1] ?? '';
+      expect(body.trimStart().startsWith('<a class="skip" href="#content">Skip to content</a>'), route).toBe(true);
+      expect(html, route).toContain('<main id="content" tabindex="-1">');
+      const levels = [...withoutComments(html).matchAll(/<h([1-6])\b/g)].map((m) => Number(m[1]));
+      expect(levels[0], route).toBe(1);
+      expect(levels.filter((level) => level === 1), route).toHaveLength(1);
+      levels.forEach((level, i) => i > 0 && expect(level, `${route}: h${level} after h${levels[i - 1]}`).toBeLessThanOrEqual(levels[i - 1] + 1));
+    }
+  });
+
+  it('mark the page itself, and only it, as the current one in the menu', () => {
+    for (const { route, html } of pages) {
+      const current = tagsOf(html).filter((tag) => /^<a\b/.test(tag) && attrs(tag, 'aria-current')[0] === 'page').map((tag) => attrs(tag, 'href')[0]);
+      // the menu is written twice: beside the page, and folded above it on a narrow screen
+      expect(current, route).toEqual([route, route]);
+    }
+  });
+
+  it('resolve every link within the site to a page that is there, and every anchor to an id on it', () => {
+    const sitePages = [...pages, { route: '/', html: read('index.html') }, { route: '/404.html', html: read('404.html') }];
+    let checked = 0;
+    for (const { route, html } of sitePages) {
+      for (const href of links(html).filter((h) => h.startsWith('/') || h.startsWith('#'))) {
+        const [path, hash] = href.split('#', 2);
+        const target = path === '' ? route : path;
+        const file = fileOf(target);
+        expect(existsSync(new URL(file, SITE)), `${route}: ${href} (${file})`).toBe(true);
+        if (hash) expect(read(file), `${route}: ${href}`).toContain(` id="${hash}"`);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(200);
+  });
+
+  it('link out only to the repository, the package, or an address the Markdown gives', () => {
+    for (const { route, html } of pages) {
+      for (const href of outbound(html)) {
+        const fromMarkdown = markdown.includes(href.replace(/^mailto:/, ''));
+        expect(allowedOut(href) || fromMarkdown, `${route}: ${href}`).toBe(true);
+      }
+      // and to the Markdown it is made from, to change it there
+      const edit = /<a href="([^"]+)">Edit this page on GitHub<\/a>/.exec(html)?.[1] ?? '';
+      expect(edit, route).toMatch(/^https:\/\/github\.com\/JayGadhia1\/depthchart\/edit\/main\/(?:README\.md|docs\/[a-z-]+\.md)$/);
+      expect(existsSync(new URL(`../${edit.split('/edit/main/')[1]}`, import.meta.url)), route).toBe(true);
+    }
+  });
+
+  it('give each command a Copy button that copy.js can work, hidden until it does, and none to output', () => {
+    let buttons = 0;
+    for (const { route, html } of pages) {
+      const all = html.match(/<button\b[^>]*>/g) ?? [];
+      const inBlocks = [...html.matchAll(/<div class="code"><pre><code>[\s\S]*?<\/code><\/pre>(<button type="button" data-copy hidden><span aria-live="polite">Copy<\/span><\/button>)?<\/div>/g)];
+      expect(inBlocks.filter((m) => m[1]).length, route).toBe(all.length);
+      buttons += all.length;
+    }
+    expect(buttons).toBeGreaterThan(5);
+    // the demo's depth chart is a program's output, not a command
+    const demo = pages.find((p) => p.route === '/docs/demo')!.html;
+    expect(demo).toMatch(/<div class="code"><pre><code>MODEL [^<]*[\s\S]*?<\/code><\/pre><\/div>/);
+  });
+
+  it('name the version being released in the footer, as package.json has it', () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    for (const { route, html } of pages) expect(html, route).toContain(`<span>Depth Chart ${version}</span>`);
+  });
+
+  it('are listed in site/sitemap.xml, after the home page', () => {
+    const locs = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    expect(locs).toEqual([`${ORIGIN}/`, ...routes.map((route) => `${ORIGIN}${route}`)]);
+  });
+
+  it('are named in the README, beside the other docs', () => {
+    expect(readFileSync(new URL('../README.md', import.meta.url), 'utf8')).toContain(`(${ORIGIN}/docs)`);
+  });
+});
+
+it('site/robots.txt lets every crawler in, and names the sitemap', () => {
+  expect(read('robots.txt')).toBe('User-agent: *\nAllow: /\nSitemap: https://depthchart.dev/sitemap.xml\n');
 });
 
 describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () => {
@@ -504,13 +674,19 @@ describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () =>
     expect(read('Dockerfile')).toMatch(/^FROM caddy:\d+\.\d+\.\d+-alpine$/m);
   });
 
-  it('serves the two pages, robots.txt, what the pages load and the font licences, and nothing else', () => {
-    const loaded = [...loads(read('index.html'), ''), ...loads(read('404.html'), '').map((ref) => ref.slice(1))];
+  it('serves the pages, the docs, robots.txt, the sitemap, what the pages load and the font licences, and nothing else', () => {
+    const docs = readdirSync(new URL('docs/', SITE)).map((name) => `docs/${name}`);
+    // 404.html and the docs pages name their files from the site's root
+    const fromRoot = (page: string) => loads(read(page), '').map((ref) => ref.slice(1));
+    const loaded = [...loads(read('index.html'), ''), ...fromRoot('404.html'), ...docs.flatMap(fromRoot)];
     const fontLicences = readdirSync(new URL('assets/fonts/', SITE))
       .filter((name) => name.endsWith('-LICENSE.txt'))
       .map((name) => `assets/fonts/${name}`);
-    const want = [...new Set(['index.html', '404.html', 'robots.txt', ...loaded, ...cssRefs(read('styles.css')), ...fontLicences, 'assets/og.png'])].sort();
+    const want = [
+      ...new Set(['index.html', '404.html', 'robots.txt', 'sitemap.xml', ...docs, ...loaded, ...cssRefs(read('styles.css')), ...cssRefs(read('docs.css')), ...fontLicences, 'assets/og.png']),
+    ].sort();
     expect(served()).toEqual(want);
+    expect(docs.length).toBeGreaterThan(5);
     for (const never of ['README.md', 'Dockerfile', 'Caddyfile']) expect(served()).not.toContain(never);
   });
 
@@ -519,7 +695,7 @@ describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () =>
     expect(caddyfile).toContain(
       `Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"`,
     );
-    for (const line of ['admin off', 'auto_https off', ':{$PORT:8080} {', 'encode zstd gzip', '-Server', 'rewrite * /404.html', 'exclude http.log.error']) {
+    for (const line of ['admin off', 'auto_https off', ':{$PORT:8080} {', 'encode zstd gzip', '-Server', 'rewrite * /404.html', 'exclude http.log.error', 'rewrite * /docs/index.html', 'rewrite * {path}.html']) {
       expect(caddyfile, line).toContain(line);
     }
     // `browse` would list folders; a `log` inside the site block would be an access log
