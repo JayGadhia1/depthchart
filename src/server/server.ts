@@ -9,6 +9,7 @@ import { anthropicRoot, matchRoute, providerPath, splitRequestUrl, unknownPathBo
 import { createRecorder } from '../record/recorder.js';
 import { bareUpstream, createSecrets, safeUpstream } from '../record/redact.js';
 import { createEngine } from '../replay/engine.js';
+import { loadPriceOverrides, type Price } from '../replay/prices.js';
 import { createKeys } from '../replay/keys.js';
 import { createRunStore, failInterruptedRuns, refileRuns } from '../replay/runs.js';
 import type { AppState, ServerEvent } from '../shared/types.js';
@@ -75,6 +76,12 @@ export interface ServerOptions {
   onProblem?: (line: string) => void;
   /** How often the server looks that .depthchart, its lock and server.json are still there. Tests only. */
   folderCheckMs?: number;
+  /**
+   * The no-cost demo (`depthchart demo`, `pnpm demo:fake`), whose upstreams are all the fake
+   * provider: its own made-up prices in place of any the folder holds, replays on those models
+   * alone, and the app says on every page that it is the demo.
+   */
+  demo?: { prices: Record<string, Price> };
 }
 
 export interface RunningServer {
@@ -255,6 +262,8 @@ async function serveFolder(
   // a few recordings in memory at once, bounded by count and bytes, however many there are
   await grouper.load(store.stream(skipped));
   const runs = createRunStore(opts.dir);
+  const demo = opts.demo;
+  const prices = demo ? async () => demo.prices : () => loadPriceOverrides(opts.dir);
   // none of this server's runs can be running yet; another process's may be
   await failInterruptedRuns(runs);
   // a run whose prompt this start dropped (an upgrade groups calls differently) goes where its calls are
@@ -270,6 +279,8 @@ async function serveFolder(
     upstreams: { openai: openaiUpstream, anthropic: anthropicUpstream },
     ...(googleUpstream && { googleBaseUrl: googleUpstream.href }),
     events,
+    prices,
+    onlyPriced: demo !== undefined,
   });
   const token = randomBytes(32).toString('base64url');
 
@@ -300,9 +311,9 @@ async function serveFolder(
     pending.unshift({ type: 'notice', level: 'info', message: keyNotice });
     notes.push(keyNotice);
   }
-  // said once: without it every cost reads "unknown" with no reason given
-  const prices = await pricesFileNotice(opts.dir);
-  if (prices) pending.push({ type: 'notice', level: 'error', message: prices });
+  // said once: without it every cost reads "unknown" with no reason given. The demo reads no prices file.
+  const pricesProblem = demo ? null : await pricesFileNotice(opts.dir);
+  if (pricesProblem) pending.push({ type: 'notice', level: 'error', message: pricesProblem });
   for (const message of groupingNotices) if (pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message });
   if (scatteredRuns && pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message: scatteredRuns });
   // Notices raised while nobody is listening wait for the first subscriber.
@@ -339,6 +350,7 @@ async function serveFolder(
     fromRepository: totals().fromRepository,
     bytes: await sizeOnDisk(),
     version: VERSION,
+    demo: demo !== undefined,
   });
 
   const status = createStatus({
@@ -391,10 +403,12 @@ async function serveFolder(
     keys,
     runs,
     status,
-    board: createBoard({ dir: opts.dir, grouper, runs, readCall: async (id) => (await store.readCall(id))?.recording ?? null }),
+    board: createBoard({ dir: opts.dir, prices, grouper, runs, readCall: async (id) => (await store.readCall(id))?.recording ?? null }),
     state,
     streams,
     keyProblem: () => sealer.problem(),
+    prices,
+    demo: demo !== undefined,
     takePendingNotices() {
       const out = pending;
       pending = [];

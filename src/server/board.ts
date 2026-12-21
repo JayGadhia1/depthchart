@@ -196,6 +196,8 @@ export interface Board {
 export function createBoard(deps: {
   /** The project folder, for depthchart/prices.json. */
   dir: string;
+  /** The prices to use: the project's depthchart/prices.json unless replaced (the demo's own). */
+  prices?: () => Promise<Record<string, Price>>;
   grouper: Pick<Grouper, 'groups' | 'callsIn'> & Partial<Pick<Grouper, 'awaitingTrust'>>;
   runs: Pick<RunStore, 'listRuns' | 'readResults'>;
   /** A stored call, for a prompt compared on a choice of its own: its answers are compared again with the recorded one. */
@@ -203,6 +205,7 @@ export function createBoard(deps: {
   maxRuns?: number;
 }): Board {
   const held = new RunSummaries(deps.maxRuns);
+  const pricesNow = deps.prices ?? (() => loadPriceOverrides(deps.dir));
   /**
    * Each prompt's compare choices, under a key of everything they are worked out from: the
    * choice, the prices, the latest run of each model (as listed) and the newest calls. Stored
@@ -295,7 +298,7 @@ export function createBoard(deps: {
   return {
     async rows() {
       held.begin();
-      const overrides = await loadPriceOverrides(deps.dir);
+      const overrides = await pricesNow();
       const prices = JSON.stringify(overrides);
       const { finished, waiting } = await finishedRuns();
 
@@ -326,7 +329,7 @@ export function createBoard(deps: {
       held.begin();
       const group = deps.grouper.groups().find((g) => g.id === groupId);
       if (!group || group.calls === 0) return undefined;
-      const overrides = await loadPriceOverrides(deps.dir);
+      const overrides = await pricesNow();
       const prices = JSON.stringify(overrides);
       const chosen = group.compare ?? null;
       const latest = await latestOf(group, (await finishedRuns()).finished.get(group.id) ?? [], prices, overrides);

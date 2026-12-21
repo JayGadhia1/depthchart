@@ -5,7 +5,7 @@ import type { Grouper } from '../group/grouper.js';
 import { answerTexts, joinHoldsSecret, scrubSecrets } from '../record/redact.js';
 import { estimateUsage, extractUsage } from '../record/usage.js';
 import type { EventHub } from '../server/events.js';
-import type { CallSummary, Recording, Usage } from '../shared/types.js';
+import type { CallSummary, PriceSource, Recording, Usage } from '../shared/types.js';
 import { newRecordingId } from '../store/paths.js';
 import type { StoredCall } from '../store/store.js';
 import { answerOf } from './answer.js';
@@ -79,7 +79,7 @@ export interface Estimate {
     outputTokens: number;
     costUsd: number | null;
     estimated: boolean;
-    price: { source: 'bundled' | 'override'; asOf: string } | null;
+    price: { source: PriceSource; asOf: string } | null;
     /** The output tokens if every answer ran to the limit its request sets (a thinking budget included); null when a call sets none. */
     maxOutputTokens: number | null;
     /** The worst case: the input as counted, and every answer at its limit, priced at the output rate. Null when either is unknown. */
@@ -171,6 +171,10 @@ export interface EngineDeps {
   requestTimeoutMs?: number;
   /** How often a run in progress writes its counts so far to its run.json. Every second unless replaced (tests). */
   progressEveryMs?: number;
+  /** The prices to use: the project's depthchart/prices.json unless replaced (the demo's own). */
+  prices?: () => Promise<Record<string, Price>>;
+  /** The demo: a replay goes only to a model `prices` names, so no real model's name shows a fake answer. */
+  onlyPriced?: boolean;
 }
 
 /** The request to estimate was not one Depth Chart can run. The API answers 400. */
@@ -561,6 +565,7 @@ const soFar = (run: ActiveRun): RunFile => ({
 
 export function createEngine(deps: EngineDeps): Engine {
   const now = deps.now ?? (() => new Date());
+  const pricesNow = deps.prices ?? (() => loadPriceOverrides(deps.dir));
   const sleep = deps.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
   const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   const pending = new Map<string, Pending>();
@@ -1002,7 +1007,7 @@ export function createEngine(deps: EngineDeps): Engine {
     }, deps.progressEveryMs ?? PROGRESS_EVERY_MS);
     progress.unref();
     try {
-      const overrides = await loadPriceOverrides(deps.dir);
+      const overrides = await pricesNow();
       const queues = new Map<TargetProvider, Array<{ callId: string; target: Target }>>();
       for (const callId of file.callIds) {
         for (const target of file.targets) {
@@ -1063,7 +1068,13 @@ export function createEngine(deps: EngineDeps): Engine {
       const resolvedId = members[0].groupId;
       const groupName = deps.grouper.groups().find((g) => g.id === resolvedId)?.name ?? resolvedId;
       const limit = capOf(cap);
-      const overrides = await loadPriceOverrides(deps.dir);
+      const overrides = await pricesNow();
+      // the demo answers any name with its fake: a real model's name must not show a fake answer
+      for (const target of deps.onlyPriced ? chosenTargets : []) {
+        if (!Object.hasOwn(overrides, `${target.provider}:${target.model}`)) {
+          throw new InvalidRunRequestError(`The demo replays on its own fake models only, and ${target.provider}:${target.model} is not one of them.`);
+        }
+      }
       // A search model bills each search on top of its tokens: only a project price with a note says
       // what was counted. A call recorded on one is replayed on another model as any call: nothing is searched there.
       for (const target of chosenTargets) {

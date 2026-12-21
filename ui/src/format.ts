@@ -1,5 +1,5 @@
 import { feedbackUrl, type FeedbackUrl } from '../../src/shared/feedback.js';
-import type { EndpointKind, Flag, RunFile, TargetProvider, Usage } from '../../src/shared/types.js';
+import type { EndpointKind, Flag, PriceSource, RunFile, TargetProvider, Usage } from '../../src/shared/types.js';
 
 /**
  * An address inside the app. Every link the UI draws is one, but for Feedback (below): a
@@ -238,8 +238,9 @@ export const modelInText = (target: { provider: TargetProvider; model: string },
 export const percentText = (score: number): string => `${Math.min(100, Math.max(1, Math.round(score * 100)))}%`;
 
 /** Where a price came from, to sit next to the cost it gave. */
-export function priceNote(price: { source: 'bundled' | 'override'; asOf: string } | null): string {
+export function priceNote(price: { source: PriceSource; asOf: string } | null): string {
   if (!price) return 'no price known; add one in depthchart/prices.json';
+  if (price.source === 'demo') return 'a made-up price, the demo’s own';
   return price.source === 'override' ? `your price from depthchart/prices.json, ${price.asOf}` : `bundled price, checked ${price.asOf}`;
 }
 

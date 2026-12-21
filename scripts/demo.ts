@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import type { CliIo } from '../src/cli/io.js';
 import { replayCommand } from '../src/cli/replay.js';
 import { FAKE_MARK } from '../src/demo/fake.js';
+import { DEMO_PRICES } from '../src/demo/prices.js';
 import { DEMO_KEY } from '../src/demo/settings.js';
 import type { ServerOptions } from '../src/server/server.js';
 
@@ -68,6 +69,8 @@ export function demoServerOptions(argv: string[], fake: FakeAddresses, cwd: stri
       googleUpstream: fake.google,
       // none of the environment: a real key may be in it. The demo's keys come in setDemoKeys.
       env: {},
+      // the app says it is the demo, and offers its fake models at their made-up prices alone
+      demo: { prices: DEMO_PRICES },
     },
     open: values['no-open'] !== true,
   };

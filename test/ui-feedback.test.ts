@@ -22,6 +22,7 @@ const state: AppState = {
   fromRepository: 0,
   bytes: 4096,
   version: '0.2.1',
+  demo: false,
 };
 
 /** Each link in the markup: its attributes, names lowercased, and its text. */

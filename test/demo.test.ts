@@ -29,6 +29,7 @@ import { words } from '../src/group/tokens.js';
 import { loadPriceOverrides, PRICES_FILE } from '../src/replay/prices.js';
 import { startServer } from '../src/server/server.js';
 import { demoLatencyMs, startFakeProvider, type FakeProvider } from '../src/demo/fake.js';
+import { DEMO_PRICES } from '../src/demo/prices.js';
 import { closedPort, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor } from './helpers.js';
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -138,6 +139,8 @@ it('pnpm demo:fake starts Depth Chart on the sample app’s folder with every up
     googleUpstream: fake.google,
     // no environment at all: the demo's keys are set for the session once it listens
     env: {},
+    // the app says it is the demo, and offers its fake models at their made-up prices alone
+    demo: { prices: DEMO_PRICES },
   });
   expect(open).toBe(false);
   expect(demoServerOptions([], fake, '/repo')).toMatchObject({ options: { port: 4664 }, open: true });
@@ -258,6 +261,8 @@ it('the demo’s prices are made up, say so, and price every fake model at every
   const terse = prices['openai:fake-terse'];
   const small = prices['openai:fake-small'];
   expect(terse.inputPerMTok).not.toBe(small.inputPerMTok);
+  // the same figures as depthchart demo's own, which the package carries
+  expect(Object.fromEntries(Object.entries(DEMO_PRICES).map(([key, { madeUp, ...price }]) => (expect(madeUp).toBe(true), [key, price])))).toEqual({ ...prices });
 });
 
 it('pnpm demo:replay sends a Google replay to the fake too, and says so', async () => {

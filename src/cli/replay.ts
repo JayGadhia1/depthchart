@@ -76,6 +76,7 @@ function printEstimate(say: Say, group: GroupSummary, calls: number, estimate: E
 
 /** Where a model's price came from, and for one from the project's file how it stands against the bundled price. */
 function priceLabel(t: Estimate['perTarget'][number]): string {
+  if (t.price?.source === 'demo') return 'made up for the demo';
   if (t.price?.source !== 'override') return `bundled price, ${t.price?.asOf}`;
   const check = t.priceCheck === 'unchecked' ? ', not checked' : t.priceCheck === 'lower' ? ', below the bundled price' : '';
   return `this project's depthchart/prices.json${check}, ${t.price.asOf}`;
