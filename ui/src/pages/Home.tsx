@@ -73,8 +73,15 @@ export function PromptsTable({
           return (
             <tr key={row.groupId} className="go" onClick={() => (window.location.hash = href)}>
               <td className="wide">
-                <a href={groupHref(row.groupId)}>{label.name}</a>
-                {label.notHere && <span className="not-here">not recorded here</span>}
+                {label.notHere ? (
+                  // in a narrow window the name is cut short, not the words after it
+                  <span className="named">
+                    <a href={groupHref(row.groupId)}>{label.name}</a>
+                    <span className="not-here">not recorded here</span>
+                  </span>
+                ) : (
+                  <a href={groupHref(row.groupId)}>{label.name}</a>
+                )}
               </td>
               <td className="mono">{row.starter?.model ?? <span className="t3">none measured</span>}</td>
               {closest ? (

@@ -12,7 +12,8 @@ import type { BoardRow, GroupSummary, Recording, StatusInfo } from '../src/share
 import { recordingPath } from '../src/store/paths.js';
 import { goToResults } from '../ui/src/goto.js';
 import { NOT_RECORDED_HERE, promptLabel } from '../ui/src/prompt.js';
-import { keyLine, sealedText, trustMeaning, trustNotice, trustRefusalText } from '../ui/src/trust.js';
+import { keyLine, outdatedNotice, sealedText, trustMeaning, trustNotice, trustRefusalText } from '../ui/src/trust.js';
+import { fromRepositoryNotice } from '../src/store/seal.js';
 import { tmpDir } from './helpers.js';
 
 // Components are loaded by path at run time: the type-check of test/ does not compile JSX.
@@ -79,7 +80,8 @@ it('marks such a prompt in the list of prompts with a quiet word after its name'
   const { PromptsTable } = await import('../ui/src/pages/Home.tsx' as string);
   const rows = [boardRow({}), boardRow({ groupId: 'r-1', name: theirs.name })];
   const html = draw(PromptsTable, { rows, error: '', now, prompts: [mine, theirs] });
-  expect(html).toContain('<a href="#/group/r-1">Summarise the documents…</a><span class="not-here">not recorded here</span>');
+  // the name is cut short in a narrow window, never the quiet words after it
+  expect(html).toContain('<span class="named"><a href="#/group/r-1">Summarise the documents…</a><span class="not-here">not recorded here</span></span>');
   expect(html).toContain('<a href="#/group/g-1">Classify the message</a></td>');
   expect(html).not.toContain('(not recorded here)');
 });
@@ -149,6 +151,17 @@ it('words the trust notice, its question and its result as depthchart trust does
     'Trusting it seals it as recorded here: the estimate then believes its token counts, and replays include it. Do this only if this machine recorded it (with Depth Chart 0.2 or earlier), never for recordings that came with a repository or an archive.',
   );
   expect(sealedText(1)).toBe('Sealed 1 recording as recorded on this machine.');
+});
+
+it('knows the start-up notice about the calls the folder came with, so it goes once they are all trusted', () => {
+  for (const count of [1, 2, 12]) {
+    const notice = fromRepositoryNotice(count)!;
+    expect(outdatedNotice(notice, 0)).toBe(true);
+    // still true while some are left
+    expect(outdatedNotice(notice, 1)).toBe(false);
+    expect(outdatedNotice(fromRepositoryNotice(count, 'git tracks them.')!, 0)).toBe(true);
+  }
+  expect(outdatedNotice('Skipped a damaged file: .depthchart/recordings/2026-12-01/x.json (not JSON)', 0)).toBe(false);
 });
 
 const PROBLEM =

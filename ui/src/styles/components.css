@@ -69,6 +69,8 @@ td.cur { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-w
 .again { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; color: var(--text-3); }
 /* a prompt of calls the folder came with, not this machine: "not recorded here", a quiet word after its name */
 .not-here { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+/* in a table cell that cuts its text short, the name is cut and the quiet words stay whole */
+td .named { display: flex; align-items: baseline; min-width: 0; } td .named > a { min-width: 0; overflow: hidden; text-overflow: ellipsis; } td .named .not-here { flex: none; }
 .goto-list .row .not-here { flex: none; margin-left: 0; } .goto-list .row[aria-selected="true"] .not-here { color: var(--text-2); }
 /* in the Models tab it is the line the others are read against: under the starter, unranked, a stronger hairline under it */
 tr.ref td { color: var(--text-2); border-bottom-color: var(--line-2); }

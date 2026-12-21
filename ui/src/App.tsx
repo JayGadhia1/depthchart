@@ -13,6 +13,7 @@ import { Run } from './pages/Run';
 import { Runs } from './pages/Runs';
 import { Status } from './pages/Status';
 import { createRefetcher, withRunEvent, type Refetcher } from './run';
+import { outdatedNotice } from './trust';
 
 type Route =
   | { page: 'home' }
@@ -118,6 +119,12 @@ export function App() {
       // the status bar stays on its last value; the next event retries
     });
   }, [tick]);
+
+  // once every call the folder came with is trusted, the start-up notice about them is no longer so
+  const fromRepository = state?.fromRepository;
+  useEffect(() => {
+    if (fromRepository === 0) setNotices((list) => (list.some((n) => outdatedNotice(n.message, 0)) ? list.filter((n) => !outdatedNotice(n.message, 0)) : list));
+  }, [fromRepository, notices.length]);
 
   useEffect(() => {
     let current = true;
