@@ -256,6 +256,19 @@ it('offers to trust them in one notice with the count, or says why it cannot', a
   expect(draw(TrustNotice, { offer: { recordings: 0, refused: null }, keyProblem: null, onTrust: () => undefined })).toBe('');
 });
 
+it('after a refusal, the trust dialog shows the count as it is now and offers nothing more to press (release review L4)', async () => {
+  const { TrustQuestion, afterRefusal } = await import('../ui/src/pages/Status.tsx' as string);
+  // trusted meanwhile from another tab: nothing left, and the button is off
+  expect(afterRefusal(2, { recordings: 0, refused: null })).toEqual({ recordings: 0, disabled: true });
+  // another count now: said, and the button is off until the dialog is opened again on it
+  expect(afterRefusal(2, { recordings: 3, refused: null })).toEqual({ recordings: 3, disabled: true });
+  // the offer not read again yet: the count shown stays
+  expect(afterRefusal(2, null)).toEqual({ recordings: 2, disabled: true });
+  expect(draw(TrustQuestion, { recordings: 0 })).toBe('<p>Nothing is left to trust: every recording here is sealed as made on this machine.</p>');
+  const { ConfirmDialog } = await import('../ui/src/components/ConfirmDialog.tsx' as string);
+  expect(ConfirmDialog).toBeTypeOf('function');
+});
+
 it('asks before trusting, saying what it means, and sends the count it showed', async () => {
   // the dialog itself is drawn into the page's body, which is not here: its words are
   const { TrustQuestion } = await import('../ui/src/pages/Status.tsx' as string);

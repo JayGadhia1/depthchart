@@ -48,6 +48,7 @@ export function Status({ state, changes, now }: { state: AppState | null; change
       {asking !== null && (
         <TrustDialog
           recordings={asking}
+          current={offer}
           onTrusted={(count) => {
             setSealed(sealedText(count));
             reload();
@@ -109,39 +110,56 @@ export function TrustNotice({ offer, keyProblem, onTrust }: { offer: TrustOffer 
 }
 
 /**
+ * What the trust dialog shows once the server refused (409: the count changed, as when they were
+ * trusted from another tab, or trusting is refused now): the count as it is now, read again, and
+ * no button to press; the dialog is opened again on the new count.
+ */
+export function afterRefusal(asked: number, current: TrustOffer | null): { recordings: number; disabled: true } {
+  return { recordings: current?.recordings ?? asked, disabled: true };
+}
+
+/**
  * Asks before trusting, in the app's own dialog, saying what it means as `depthchart trust` does;
  * then seals the `recordings` it named. The server refuses (and the dialog says why) when that is
- * not the count now: `onRefused` reads the count again.
+ * not the count now: `onRefused` reads the count again, which `current` then gives.
  */
 export function TrustDialog({
   recordings,
+  current = null,
   onTrusted,
   onRefused = () => undefined,
   onClose,
 }: {
   recordings: number;
+  current?: TrustOffer | null;
   onTrusted: (sealed: number) => void;
   onRefused?: () => void;
   onClose: () => void;
 }) {
+  const [refused, setRefused] = useState(false);
   const trust = async () => {
     try {
       const { sealed } = await api.trust(recordings);
       onTrusted(sealed);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) onRefused();
+      if (err instanceof ApiError && err.status === 409) {
+        setRefused(true);
+        onRefused();
+      }
       throw err;
     }
   };
+  const shown = refused ? afterRefusal(recordings, current) : { recordings, disabled: false };
   return (
-    <ConfirmDialog title="Trust recordings" action="Trust" onConfirm={trust} onClose={onClose}>
-      <TrustQuestion recordings={recordings} />
+    <ConfirmDialog title="Trust recordings" action="Trust" onConfirm={trust} onClose={onClose} disabled={shown.disabled}>
+      <TrustQuestion recordings={shown.recordings} />
     </ConfirmDialog>
   );
 }
 
-/** What the trust dialog says: how many, and what trusting them means. */
+/** What the trust dialog says: how many, and what trusting them means; that nothing is left, once nothing is. */
 export function TrustQuestion({ recordings }: { recordings: number }) {
+  if (recordings === 0) return <p>Nothing is left to trust: every recording here is sealed as made on this machine.</p>;
   return (
     <>
       <p>{trustNotice(recordings)}</p>

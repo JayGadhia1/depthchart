@@ -15,6 +15,7 @@ export function ConfirmDialog({
   action,
   onConfirm,
   onClose,
+  disabled = false,
 }: {
   title: string;
   children: ReactNode;
@@ -22,11 +23,13 @@ export function ConfirmDialog({
   action: string;
   onConfirm: () => Promise<void>;
   onClose: () => void;
+  /** Nothing more to do here (the reason is in `children`, or in the error the last try gave): the button is off. */
+  disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const confirm = async () => {
-    if (busy) return;
+    if (busy || disabled) return;
     setBusy(true);
     try {
       await onConfirm();
@@ -49,7 +52,7 @@ export function ConfirmDialog({
         <Button variant="quiet" data-avoid-focus onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="primary" data-autofocus aria-disabled={busy} onClick={() => void confirm()}>
+        <Button variant="primary" data-autofocus aria-disabled={busy || disabled} onClick={() => void confirm()}>
           {busy ? `${action}…` : action}
         </Button>
       </div>
