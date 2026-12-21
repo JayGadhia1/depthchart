@@ -1,12 +1,17 @@
-// What the no-cost demo runs with, in one place so that test/demo.test.ts can check it:
-// every provider's address is the fake provider on this machine, and every key is made up.
-// Nothing here reads a key or an address from the environment or from a file.
+// What `pnpm demo:fake` and `pnpm demo:replay` run with, in one place so that test/demo.test.ts
+// can check it: every provider's address is the fake provider on this machine, and every key is
+// made up. What they share with `depthchart demo` is in src/demo/settings.ts. Nothing here reads
+// a key or an address from the environment or from a file.
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { CliIo } from '../src/cli/io.js';
 import { replayCommand } from '../src/cli/replay.js';
-import type { ServerOptions } from '../src/server/server.js';
 import { FAKE_MARK } from '../src/demo/fake.js';
+import { DEMO_KEY } from '../src/demo/settings.js';
+import type { ServerOptions } from '../src/server/server.js';
+
+// shared with `depthchart demo`, from src/demo/settings.ts
+export { DEMO_FAKE_OPTIONS, DEMO_KEY, setDemoKeys } from '../src/demo/settings.js';
 
 /** The sample app's folder, from the repository root. Its recordings are the demo's. */
 export const DEMO_DIR = 'examples/support-bot';
@@ -14,14 +19,6 @@ export const DEMO_DIR = 'examples/support-bot';
 export const DEMO_PORT = 4664;
 /** The fake provider's port, fixed so that a replay command can carry it. */
 export const FAKE_PORT = 4663;
-/**
- * How `pnpm demo:fake` runs the fake: a short pause between stream chunks, so streaming is
- * visible, and each model answering in its own fixed time, so the demo's speeds compare as
- * real models' would.
- */
-export const DEMO_FAKE_OPTIONS = { chunkDelayMs: 20, demoLatency: true } as const;
-/** Long enough to pass for a key, and plainly not one. */
-export const DEMO_KEY = 'fake-key-for-the-depthchart-demo';
 /** The extract-invoice prompt, by the name Depth Chart gives it: it asks for JSON, so a broken answer shows. */
 export const DEMO_GROUP = 'Extract the invoice fields from the text the user sends…';
 export const DEMO_MODELS = ['openai:fake-terse', 'openai:fake-json-broken'];
@@ -74,22 +71,6 @@ export function demoServerOptions(argv: string[], fake: FakeAddresses, cwd: stri
     },
     open: values['no-open'] !== true,
   };
-}
-
-/**
- * Gives the demo's server the made-up key for every provider, for this session, as the
- * replay dialog would. They then show as the demo's own ("set in this session"), not as
- * if they came from the shell.
- */
-export async function setDemoKeys(server: { url: string; token: string }): Promise<void> {
-  for (const provider of ['openai', 'anthropic', 'google']) {
-    const res = await fetch(`${server.url}/api/keys`, {
-      method: 'POST',
-      headers: { 'x-depthchart-token': server.token, 'content-type': 'application/json' },
-      body: JSON.stringify({ provider, key: DEMO_KEY }),
-    });
-    if (!res.ok) throw new Error(`the demo's ${provider} key was refused (${res.status})`);
-  }
 }
 
 /**
