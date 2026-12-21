@@ -1,11 +1,6 @@
 import { spawn } from 'node:child_process';
 import { win32 } from 'node:path';
-
-/** SystemRoot, when it is a full path on a drive; otherwise where Windows usually is. */
-function windowsRoot(env: NodeJS.ProcessEnv): string {
-  const root = env.SystemRoot;
-  return root !== undefined && /^[A-Za-z]:[\\/]/.test(root) ? root : 'C:\\Windows';
-}
+import { windowsRoot } from './windows.js';
 
 /**
  * The program that opens a URL in the browser on `platform`, and its arguments. The URL is

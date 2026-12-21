@@ -21,6 +21,7 @@ import {
 import { helpFor } from './help.js';
 import { CliUsageError, plural, shown, type CliIo, type Signal } from './io.js';
 import { uiDir } from './start.js';
+import { windowsLaunch, type Launch } from './windows.js';
 
 type Ending = { code: number | null; signal: NodeJS.Signals | null } | { error: Error };
 
@@ -60,8 +61,36 @@ const ANOTHER_RUN =
  */
 const SIGINT_PASS_AFTER_MS = 2000;
 
-/** Passed on to the command. SIGHUP: the terminal closed or the ssh session dropped, and the server must still close. */
-const FORWARDED: Signal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+/**
+ * Caught while the command runs, so that run outlives it and closes its server. SIGHUP: the
+ * terminal closed or the ssh session dropped (on Windows, the console window closed). SIGBREAK:
+ * Ctrl+Break, which only Windows has.
+ */
+const CAUGHT: Signal[] = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+/**
+ * What run does with a signal that reaches it while its command runs: pass it on at once, a
+ * moment later, never, or not this time but end the command at a second one ('again').
+ *
+ * In a terminal, Ctrl+C reaches the whole foreground process group, the command included: passing
+ * it on at once would make it a second Ctrl+C, which many dev servers read as "quit now". But a
+ * SIGINT sent to Depth Chart alone (`kill -INT`, a background job) never reached the command: so
+ * it is passed on when the command is still running a moment later.
+ *
+ * On Windows the console gives Ctrl+C, Ctrl+Break and its own closing to every program attached
+ * to it, and the command shares run's console: it has them already. Nor could run pass one on:
+ * Windows can only end the command outright (TerminateProcess), which allows no graceful shutdown
+ * and loses the command's own exit code. So run passes none of them on, and waits for the command.
+ * A command that does not stop needs a way out, though: a second Ctrl+C or Ctrl+Break while it
+ * still runs ends it.
+ * Windows never sends run a SIGTERM: `taskkill /F` ends run outright, and with it the program it
+ * started (Node puts it in a job that ends with run), though not what that program started in
+ * turn. A SIGTERM raised any other way still ends the command.
+ */
+export function passing(signal: Signal, platform: NodeJS.Platform, foreground: boolean): 'now' | 'later' | 'never' | 'again' {
+  if (platform === 'win32') return signal === 'SIGTERM' ? 'now' : signal === 'SIGHUP' ? 'never' : 'again';
+  return signal === 'SIGINT' && foreground ? 'later' : 'now';
+}
 
 export interface UpstreamChoice {
   url: string;
@@ -226,12 +255,14 @@ function why(err: Error): string {
 
 /** Runs the command with stdio passed through, and resolves when it has ended. */
 function runChild(command: string[], env: NodeJS.ProcessEnv, cwd: string, forward: (child: ChildProcess) => void): Promise<Ending> {
-  const [file, ...args] = command;
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      // an argument array and no shell: nothing in the command is interpreted twice
-      child = spawn(file, args, { stdio: 'inherit', env, cwd });
+      // an argument array and no shell: nothing in the command is interpreted twice. On Windows a
+      // .cmd or .bat goes through cmd.exe, each argument quoted so that it arrives as it was given.
+      const [name, ...rest] = command;
+      const { file, args, options }: Launch = process.platform === 'win32' ? windowsLaunch(command, env, cwd) : { file: name, args: rest, options: {} };
+      child = spawn(file, args, { stdio: 'inherit', env, cwd, ...options });
     } catch (err) {
       return resolve({ error: err as Error });
     }
@@ -323,11 +354,7 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   );
   let child: ChildProcess | null = null;
   let exited = false;
-  const pass = (signal: Signal) => () => child?.kill(signal);
-  // In a terminal, Ctrl+C reaches the whole foreground process group, the command included:
-  // passing it on at once would make it a second Ctrl+C, which many dev servers read as "quit
-  // now". But a SIGINT sent to Depth Chart alone (`kill -INT`, a background job) never reached
-  // the command: so it is passed on when the command is still running a moment later.
+  const passNow = (signal: Signal) => () => child?.kill(signal);
   let later: NodeJS.Timeout | undefined;
   const passLater = () => {
     clearTimeout(later);
@@ -335,8 +362,23 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
       if (!exited) child?.kill('SIGINT');
     }, SIGINT_PASS_AFTER_MS);
   };
-  const passing = FORWARDED.map((signal) => [signal, signal === 'SIGINT' && io.foreground === true ? passLater : pass(signal)] as const);
-  for (const [signal, listener] of passing) signals.on(signal, listener);
+  // still a listener: without one, Node would end run at once, and the recordings still being written with it
+  const keep = () => undefined;
+  // the console gave the first Ctrl+C or Ctrl+Break to the command; one more while it runs ends it
+  let presses = 0;
+  let endedHere = false;
+  const again = () => {
+    presses += 1;
+    if (presses < 2 || exited || child === null || endedHere) return;
+    endedHere = true;
+    child.kill();
+    io.err('The command was still running at a second Ctrl+C or Ctrl+Break, so Depth Chart ended it.');
+  };
+  const listeners = CAUGHT.map((signal) => {
+    const when = passing(signal, process.platform, io.foreground === true);
+    return [signal, when === 'now' ? passNow(signal) : when === 'later' ? passLater : when === 'again' ? again : keep] as const;
+  });
+  for (const [signal, listener] of listeners) signals.on(signal, listener);
   const startedAt = new Date();
   let ending: Ending;
   try {
@@ -350,7 +392,7 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
     if (own) await own.close();
   } finally {
     clearTimeout(later);
-    for (const [signal, listener] of passing) signals.off(signal, listener);
+    for (const [signal, listener] of listeners) signals.off(signal, listener);
   }
 
   if ('error' in ending) {
@@ -361,6 +403,8 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   const recorded = await recordedSince(opts.dir, startedAt);
   io.err(recorded > 0 ? `${plural(recorded, 'call')} recorded.` : 'No calls recorded: check that your app uses OPENAI_BASE_URL or ANTHROPIC_BASE_URL.');
   if (ending.signal) {
+    // said already; and as a shell says a Ctrl+C: 128 + 2
+    if (endedHere) return 130;
     io.err(`The command was ended by ${ending.signal}.`);
     // as a shell says it: 128 and the signal's number
     return 128 + (constants.signals[ending.signal] ?? 0);
