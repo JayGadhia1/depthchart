@@ -16,7 +16,7 @@ import {
   fakeStreamEvents,
   startFakeProvider,
   type FakeProvider,
-} from '../../src/demo/fake.js';
+} from '../fakes.js';
 import { closedPort, post, startProxyHarness, text, tmpDir, tool, USER_TEXT, waitFor, type ProxyHarness } from '../helpers.js';
 
 const KEY = 'sk-test-SECRET';

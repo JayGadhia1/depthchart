@@ -148,7 +148,7 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
   }
 
   // on 127.0.0.1 only, at a port of the system's choosing, keeping nothing it is sent
-  const fake = await (settings.startFake ?? startFakeProvider)({ ...DEMO_FAKE_OPTIONS, remember: false });
+  const fake = await (settings.startFake ?? startFakeProvider)(DEMO_FAKE_OPTIONS);
   let server: RunningServer;
   try {
     server = await startServer({

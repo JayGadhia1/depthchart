@@ -15,7 +15,7 @@ import type { Recording } from '../src/shared/types.js';
 import { newRecordingId } from '../src/store/paths.js';
 import { createStore } from '../src/store/store.js';
 import { VERSION } from '../src/version.js';
-import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../src/demo/fake.js';
+import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from './fakes.js';
 import { closedPort, configFolderAt, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor, type Stack } from './helpers.js';
 
 // Windows has no POSIX signals, symlinks need a privilege, and control characters cannot be in file names there.

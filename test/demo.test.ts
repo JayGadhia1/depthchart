@@ -28,7 +28,7 @@ import type { CliIo } from '../src/cli.js';
 import { words } from '../src/group/tokens.js';
 import { loadPriceOverrides, PRICES_FILE } from '../src/replay/prices.js';
 import { startServer } from '../src/server/server.js';
-import { demoLatencyMs, startFakeProvider, type FakeProvider } from '../src/demo/fake.js';
+import { demoLatencyMs, startFakeProvider, type FakeProvider } from './fakes.js';
 import { DEMO_PRICES } from '../src/demo/prices.js';
 import { closedPort, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor } from './helpers.js';
 
@@ -451,7 +451,8 @@ async function answerTime(fake: FakeProvider, model: string, stream = false): Pr
 // from above only loosely, as "not stuck"; and the models to one another by their order,
 // which a delay common to all of them does not change.
 it('answers in those times when the demo starts the fake, streamed or not', async () => {
-  expect(DEMO_FAKE_OPTIONS).toMatchObject({ demoLatency: true });
+  // pnpm demo:fake's fake, as depthchart demo's, keeps nothing it is sent
+  expect(DEMO_FAKE_OPTIONS).toMatchObject({ demoLatency: true, remember: false });
   const fake = await startFakeProvider(DEMO_FAKE_OPTIONS);
   cleanup.push(() => fake.close());
   const took: Record<string, number> = {};

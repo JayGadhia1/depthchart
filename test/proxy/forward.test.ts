@@ -2,7 +2,7 @@ import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import type { Route } from '../../src/proxy/upstream.js';
-import { startFakeProvider, type FakeProvider } from '../../src/demo/fake.js';
+import { startFakeProvider, type FakeProvider } from '../fakes.js';
 import {
   chat,
   closedPort,

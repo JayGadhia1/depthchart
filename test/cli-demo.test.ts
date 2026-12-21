@@ -203,7 +203,9 @@ it('runs the whole flow with no key and no app, and reaches nothing but its own 
   expect(watch.connected.length).toBeGreaterThan(0);
   for (const to of watch.connected) expect(ports.has(/^127\.0\.0\.1:(\d+)$/.exec(to)?.[1] ?? ''), to).toBe(true);
   // the fake: on 127.0.0.1, at a port the system chose, keeping nothing it is sent (the test's own copy keeps it, to read)
-  expect(s.asked).toEqual([{ ...DEMO_FAKE_OPTIONS, remember: false }]);
+  expect(s.asked).toEqual([DEMO_FAKE_OPTIONS]);
+  expect(DEMO_FAKE_OPTIONS).toMatchObject({ remember: false });
+  expect(s.asked[0]).not.toHaveProperty('testSwitches');
   expect(new URL(fake.url).hostname).toBe('127.0.0.1');
 
   // (b) no key variable's value anywhere: the folder's files, what the fake was sent, the terminal

@@ -10,10 +10,12 @@ import type { FakeProviderOptions } from './fake.js';
 export const DEMO_KEY = 'fake-key-for-the-depthchart-demo';
 
 /**
- * How the demo runs the fake: a short pause between stream chunks, so streaming is visible, and
- * each model answering in its own fixed time, so the demo's speeds compare as real models' would.
+ * How the demo runs the fake: a short pause between stream chunks, so streaming is visible, each
+ * model answering in its own fixed time, so the demo's speeds compare as real models' would, and
+ * nothing it is sent kept. `depthchart demo` and `pnpm demo:fake` both run it so; neither has the
+ * tests' switches, so only the demo's models are answered.
  */
-export const DEMO_FAKE_OPTIONS = { chunkDelayMs: 20, demoLatency: true } as const satisfies FakeProviderOptions;
+export const DEMO_FAKE_OPTIONS = { chunkDelayMs: 20, demoLatency: true, remember: false } as const satisfies FakeProviderOptions;
 
 /**
  * Every variable a provider's key or address is read from, by Depth Chart (replay/keys.ts,
