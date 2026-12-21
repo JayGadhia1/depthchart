@@ -126,6 +126,59 @@ it('rename changes the group and the kept case file', async () => {
   expect((await send('PATCH', '/api/groups/g-nope', { name: 'x' })).status).toBe(404);
 });
 
+it('keeps a prompt’s compare choice, says what each choice gives, and refuses one it does not know', async () => {
+  await call('fake-small', 'q1', LONG);
+  const [g] = await groupsWhen(1);
+  // no replay yet: every choice counts nothing, and the usual rule compares the whole text
+  expect(await get(`/api/groups/${g.id}/compare`)).toMatchObject({
+    chosen: null,
+    mode: 'whole',
+    choices: [
+      { mode: 'whole', available: true, same: 0, total: 0 },
+      { mode: 'first-line', available: true, same: 0, total: 0 },
+      { mode: 'json', available: false },
+      { mode: 'tools', available: false },
+    ],
+  });
+  const events: ServerEvent[] = [];
+  const stop = await collectEvents(s.app, events);
+  const res = await send('PUT', `/api/groups/${g.id}/compare`, { mode: 'first-line' });
+  expect(res.status).toBe(200);
+  expect(await readJson(res)).toMatchObject({ chosen: 'first-line', mode: 'first-line' });
+  expect((await get('/api/groups'))[0]).toMatchObject({ id: g.id, compare: 'first-line' });
+  // the pages that show its verdicts fetch them again
+  await waitFor(() => events.some((e) => e.type === 'groups'));
+  stop();
+  expect((await send('PUT', `/api/groups/${g.id}/compare`, { mode: 'everything' })).status).toBe(400);
+  expect((await send('PUT', `/api/groups/${g.id}/compare`, {})).status).toBe(400);
+  expect((await send('PUT', '/api/groups/g-nope/compare', { mode: null })).status).toBe(404);
+  expect((await s.api('/api/groups/g-nope/compare')).status).toBe(404);
+  expect(await readJson(await send('PUT', `/api/groups/${g.id}/compare`, { mode: null }))).toMatchObject({ chosen: null, mode: 'whole' });
+  expect((await get('/api/groups'))[0]).not.toHaveProperty('compare');
+});
+
+it('lists the models with a price, from the bundled table and the project’s prices.json, each with its source', async () => {
+  const { models } = await get('/api/models');
+  expect(models).toContainEqual({
+    provider: 'anthropic', model: 'claude-haiku-5-5', inputPerMTok: 0.1, outputPerMTok: 0.5, source: 'bundled', asOf: '2026-12-17', priceCheck: null,
+  });
+  expect(models.every((m: any) => m.source === 'bundled')).toBe(true);
+  await mkdir(join(s.dir, 'depthchart'), { recursive: true });
+  await writeFile(
+    join(s.dir, 'depthchart', 'prices.json'),
+    JSON.stringify({
+      'openai:gpt-own': { inputPerMTok: 1, outputPerMTok: 4, asOf: '2026-12-01' },
+      'anthropic:claude-haiku-5-5': { inputPerMTok: 0.01, outputPerMTok: 0.05, asOf: '2026-12-02' },
+    }),
+  );
+  const after = (await get('/api/models')).models;
+  expect(after).toContainEqual({ provider: 'openai', model: 'gpt-own', inputPerMTok: 1, outputPerMTok: 4, source: 'override', asOf: '2026-12-01', priceCheck: 'unchecked' });
+  // the project's price stands in for the bundled one, as the estimate takes it, and says it is lower
+  expect(after.filter((m: any) => m.model === 'claude-haiku-5-5')).toEqual([
+    { provider: 'anthropic', model: 'claude-haiku-5-5', inputPerMTok: 0.01, outputPerMTok: 0.05, source: 'override', asOf: '2026-12-02', priceCheck: 'lower' },
+  ]);
+});
+
 it('merge and move regroup calls', async () => {
   await call('fake-small', 'q1', LONG);
   await call('fake-small', 'q2', LONG2);

@@ -56,11 +56,12 @@ const ok = (targetId: string, over: Partial<RowResult> = {}): RowResult => ({
 function view(over: Partial<RunView> = {}): RunView {
   return {
     run: runFile(),
-    baseline: { model: 'fake-model', calls: 2, ok: 2, costUsd: 0.001, costPer1000: 0.5, medianMs: 1200, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
+    baseline: { model: 'fake-model', provider: 'openai', calls: 2, ok: 2, costUsd: 0.001, costPer1000: 0.5, medianMs: 1200, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
     targets: [
-      { target: TERSE, ok: 2, same: 1, differs: 0, flagged: 1, notMeasured: 0, failed: 0, cannotReplay: 0, costUsd: 0.0002, costPer1000: 0.1, medianMs: 800, p95Ms: 900, estimated: false, price: { source: 'override', asOf: '2026-12-01' } },
-      { target: WORDY, ok: 1, same: 0, differs: 1, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: null, medianMs: 2400, p95Ms: 6000, estimated: false, price: null },
+      { target: TERSE, ok: 2, same: 1, differs: 0, flagged: 1, notMeasured: 0, failed: 0, cannotReplay: 0, costUsd: 0.0002, costPer1000: 0.1, medianMs: 800, p95Ms: 900, estimated: false, price: { source: 'override', asOf: '2026-12-01' }, medianChange: null, changeRange: null },
+      { target: WORDY, ok: 1, same: 0, differs: 1, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: null, medianMs: 2400, p95Ms: 6000, estimated: false, price: null, medianChange: 0.2, changeRange: { low: 0.2, high: 0.2 } },
     ],
+    compare: { chosen: null, mode: 'whole', choices: [] },
     rows: [
       {
         callId: 'c2',
@@ -225,7 +226,7 @@ it('says when recordings were deleted after the run, or when none is left', () =
   expect(deletedNote(v)).toBe('1 of 2 recordings was deleted after this run, so its recorded answer is not shown.');
   v.run.callIds = ['c1', 'c2', 'c3'];
   expect(deletedNote(v)).toBe('2 of 3 recordings were deleted after this run, so their recorded answers are not shown.');
-  v.baseline = { model: null, calls: 0, ok: 0, costUsd: null, costPer1000: null, medianMs: null, p95Ms: null, estimated: false, price: null, fastMode: 0 };
+  v.baseline = { model: null, provider: null, calls: 0, ok: 0, costUsd: null, costPer1000: null, medianMs: null, p95Ms: null, estimated: false, price: null, fastMode: 0 };
   expect(deletedNote(v)).toBe('The recordings were deleted after this run, so the recorded answers are not shown.');
   expect(columnsOf(v)[0]).toMatchObject({ model: 'Recorded model', lead: ['no price'], p95: null });
 });

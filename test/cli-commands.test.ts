@@ -752,7 +752,7 @@ it('replay --json prints the run view on stdout and everything else on stderr, w
   );
   expect(code).toBe(0);
   const view = JSON.parse(t.text());
-  expect(Object.keys(view).sort()).toEqual(['baseline', 'rows', 'run', 'targets']);
+  expect(Object.keys(view).sort()).toEqual(['baseline', 'compare', 'rows', 'run', 'targets']);
   expect(view.targets.map((target: any) => [target.target.model, target.ok, target.failed])).toEqual([
     ['fake-other', 2, 0],
     ['fake-leak-key', 0, 2],

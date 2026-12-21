@@ -895,6 +895,20 @@ describe('estimate', () => {
     await bad(w.groupId, w.ids, [target('openai', 'fake-small'), { id: 'other', provider: 'openai', model: 'fake-small' }]);
   });
 
+  it('takes a fourth model only when it is the recorded model again, the baseline that uses none of the three places', async () => {
+    const w = await world(chats(2));
+    const three = [target('openai', 'a'), target('openai', 'b'), target('openai', 'c')];
+    // the calls were recorded on gpt-recorded, on OpenAI
+    const again = await w.engine.estimate(w.groupId, w.ids, [...three, target('openai', 'gpt-recorded')]);
+    expect(again.perTarget.map((t) => t.target.model)).toEqual(['a', 'b', 'c', 'gpt-recorded']);
+    expect(again.requests).toBe(8);
+    // the same id on another provider is another model, and a fifth is never taken
+    await expect(w.engine.estimate(w.groupId, w.ids, [...three, target('anthropic', 'gpt-recorded')])).rejects.toThrow(/choose one to 3 models/);
+    await expect(w.engine.estimate(w.groupId, w.ids, [...three, target('openai', 'gpt-recorded'), target('openai', 'e')])).rejects.toBeInstanceOf(
+      InvalidRunRequestError,
+    );
+  });
+
   it('takes target ids from the provider and model, never from the caller', async () => {
     const w = await world(chats(1));
     const estimate = await w.engine.estimate(w.groupId, w.ids, [{ id: '../../../escape', provider: 'openai', model: 'fake-small' }]);

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isCompareMode, type CompareMode } from '../replay/change.js';
 import type { CallSummary, GroupSummary, Recording } from '../shared/types.js';
 import type { GroupParts, GroupsFile, Store, StoredCall } from '../store/store.js';
 import {
@@ -56,6 +57,8 @@ export interface Grouper {
   heldBy(groupId: string): string | undefined;
   call(id: string): CallSummary | undefined;
   rename(groupId: string, name: string): Promise<void>;
+  /** What the prompt that holds `groupId`'s calls is compared on; null for the usual rule. */
+  setCompare(groupId: string, mode: CompareMode | null): Promise<void>;
   merge(fromId: string, intoId: string): Promise<void>;
   move(ids: string[], toGroupId: string): Promise<void>;
   markKept(id: string): void;
@@ -102,6 +105,13 @@ const isGroup = (x: any): x is Group =>
   typeof x.id === 'string' &&
   typeof x.name === 'string' &&
   ((x.type === 'auto' && isParts(x.exemplar)) || x.type === 'named' || (x.type === 'catch-all' && typeof x.catchAllKey === 'string'));
+
+/** A group as saved, without a compare choice this version does not know: the prompt stays, compared by the usual rule. */
+function withKnownCompare(group: Group): Group {
+  if (group.compare === undefined || isCompareMode(group.compare)) return group;
+  const { compare: _unknown, ...rest } = group;
+  return rest;
+}
 
 /** The first six words of a text, at most 48 characters. */
 const shortName = (text: string) => text.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 48).trimEnd();
@@ -679,7 +689,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const file = await store.readGroupsFile();
       registry = {
         version: 1,
-        groups: file.groups.filter(isGroup),
+        groups: file.groups.filter(isGroup).map(withKnownCompare),
         moved: { ...file.moved },
         merged: { ...file.merged },
       };
@@ -733,6 +743,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
           kept: list.filter((entry) => entry.summary.kept).length,
           lastSeen: newest.summary.recordedAt,
           models: [...new Set(list.map((entry) => entry.summary.model).filter((m): m is string => !!m))].sort(),
+          ...(group.compare !== undefined && { compare: group.compare }),
         });
       }
       return out.sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0));
@@ -765,6 +776,14 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       group.name = clean;
       names.set(clean, group);
       await renameKeptCases(group.id, clean);
+      await persist();
+    },
+
+    async setCompare(groupId, mode) {
+      const group = existing(groupId);
+      if (mode !== null && !isCompareMode(mode)) throw new Error('"compare" must be whole, first-line, json, tools or null');
+      if (mode === null) delete group.compare;
+      else group.compare = mode;
       await persist();
     },
 

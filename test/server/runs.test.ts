@@ -103,7 +103,7 @@ it('replays a group on other models: key, estimate, start, done, then the summar
   expect(list.body.map((r: any) => [r.id, r.status])).toEqual([[started.body.id, 'done']]);
 
   const view = (await api('GET', `/api/runs/${started.body.id}`)).body;
-  expect(Object.keys(view).sort()).toEqual(['baseline', 'rows', 'run', 'targets']);
+  expect(Object.keys(view).sort()).toEqual(['baseline', 'compare', 'rows', 'run', 'targets']);
   expect(view.run).toMatchObject({ id: started.body.id, status: 'done', counts: { total: 6, ok: 6, error: 0, cannotReplay: 0, cancelled: 0 } });
   expect(view.baseline).toMatchObject({ model: 'fake-small', calls: 3, estimated: false });
   expect(view.baseline.costUsd).toBeGreaterThan(0);

@@ -152,11 +152,20 @@ const str = (model: string, same: number, flagged: number, failed: number): Boar
   costPer1k: null,
   costEstimated: false,
   medianMs: null,
+  again: false,
+  medianChange: null,
+  changeRange: null,
 });
 
 it('orders the strings closest first: most same, then fewest flagged and failed, then model id', () => {
   const strings = [str('m-c', 3, 2, 0), str('m-a', 5, 0, 0), str('m-d', 3, 0, 1), str('m-b', 3, 1, 0)];
   expect([...strings].sort(byClosest).map((s) => s.target.model)).toEqual(['m-a', 'm-b', 'm-d', 'm-c']);
+});
+
+it('breaks a tie on the share of words changed, the smaller first, before the model id', () => {
+  const differing = (model: string, medianChange: number | null) => ({ ...str(model, 1, 0, 0), differs: 3, total: 4, medianChange });
+  const strings = [differing('m-a', 0.36), differing('m-b', 0.17), differing('m-c', null), differing('m-d', 0.35)];
+  expect([...strings].sort(byClosest).map((s) => s.target.model)).toEqual(['m-c', 'm-b', 'm-d', 'm-a']);
 });
 
 it('holds up to 5,000 runs, giving up first those the current request has not used', () => {
@@ -227,8 +236,8 @@ function results(run: RunFile, score = 0): ReplayResult[] {
 }
 
 /** One group, g1. `merged` maps groups merged away to the group they were merged into, as the grouper follows them. */
-function standIn(runs: RunFile[], scores: Record<string, number> = {}, merged: Record<string, string> = {}) {
-  const group: GroupSummary = { id: 'g1', name: 'support', kind: 'anthropic.messages', calls: 2, kept: 0, lastSeen: '2026-12-01T12:00:02.000Z', models: ['claude-sonnet-5-5'] };
+function standIn(runs: RunFile[], scores: Record<string, number> = {}, merged: Record<string, string> = {}, over: Partial<GroupSummary> = {}) {
+  const group: GroupSummary = { id: 'g1', name: 'support', kind: 'anthropic.messages', calls: 2, kept: 0, lastSeen: '2026-12-01T12:00:02.000Z', models: ['claude-sonnet-5-5'], ...over };
   return {
     grouper: {
       groups: () => [group],
@@ -409,6 +418,99 @@ describe('the board', () => {
     ]);
     expect(row.strings).toHaveLength(2);
     expectSameFigures(row, view);
+  });
+
+  // ---- 0.3: the starter again, the share of words changed, and what the prompt compares
+
+  const SELF = makeTarget('anthropic', 'claude-sonnet-5-5');
+
+  it('marks the starter replayed on itself as again, and puts it first, outside the ranking', async () => {
+    const run = runFile('20261216T120000000Z-00000002', [A, SELF]);
+    const deps = standIn([run]);
+    // the starter's own replay differs on both calls, fake-a on neither: closer, yet ranked after it
+    deps.runs.readResults.mockImplementation(async () =>
+      run.callIds.flatMap((c) => [answer(run, c, A), answer(run, c, SELF, { change: { score: 0.17, flags: [] } })]),
+    );
+    const [row] = await createBoard({ dir: await tmpDir(), ...deps }).rows();
+    expect(row.strings.map((s) => [s.target.model, s.again, s.same, s.medianChange])).toEqual([
+      ['claude-sonnet-5-5', true, 0, 0.17],
+      ['fake-a', false, 2, null],
+    ]);
+    expect(row.strings[0].changeRange).toEqual({ low: 0.17, high: 0.17 });
+  });
+
+  it('is not again for the starter’s model id on another provider', async () => {
+    const twin = makeTarget('openai', 'claude-sonnet-5-5');
+    const [row] = await createBoard({ dir: await tmpDir(), ...standIn([runFile('20261216T120000000Z-00000002', [twin])]) }).rows();
+    expect(row.strings[0].again).toBe(false);
+  });
+
+  /** A recorded call whose answer reads `text`. */
+  const answering = (callId: string, text: string): Recording => ({
+    ...recording(callId, 1),
+    response: { status: 200, streamed: false, body: { choices: [{ message: { role: 'assistant', content: text }, finish_reason: 'stop' }] } },
+  });
+  const labelled = (run: RunFile, callId: string, target: Target, text: string, score: number) =>
+    answer(run, callId, target, { answer: { text, toolCalls: [], finish: 'stop' }, change: { score, flags: [] } });
+
+  it('counts again from the stored answers when the prompt compares on its first line, and reads recordings only then', async () => {
+    const run = runFile('20261216T120000000Z-00000002', [A]);
+    const deps = standIn([run], {}, {}, { compare: 'first-line' });
+    deps.runs.readResults.mockImplementation(async () => [
+      labelled(run, ID(1), A, 'refund\nThe customer would like a refund.', 0.5),
+      labelled(run, ID(2), A, 'shipping\nWhere is it?', 0.6),
+    ]);
+    const readCall = vi.fn(async (id: string) => answering(id, `refund\nThe customer wants money back (${id}).`));
+    const [row] = await createBoard({ dir: await tmpDir(), ...deps, readCall }).rows();
+    expect(row.strings[0]).toMatchObject({ same: 1, differs: 1, medianChange: 1 });
+    expect(readCall).toHaveBeenCalledTimes(2);
+
+    // the usual rule keeps the stored changes, and reads nothing
+    const usual = standIn([run]);
+    usual.runs.readResults.mockImplementation(deps.runs.readResults.getMockImplementation()!);
+    const unread = vi.fn(async (id: string) => answering(id, 'refund'));
+    const [plain] = await createBoard({ dir: await tmpDir(), ...usual, readCall: unread }).rows();
+    expect(plain.strings[0]).toMatchObject({ same: 0, differs: 2, medianChange: 0.55 });
+    expect(unread).not.toHaveBeenCalled();
+  });
+
+  it('says what each comparison would give, over each model’s latest run, from stored answers alone', async () => {
+    const older = runFile('20261216T110000000Z-00000001', [A, B], { finishedAt: '2026-12-16T11:01:00.000Z' });
+    const newer = runFile('20261216T120000000Z-00000002', [A], { finishedAt: '2026-12-16T12:01:00.000Z' });
+    const deps = standIn([newer, older]);
+    deps.runs.readResults.mockImplementation(async (id: string) =>
+      id === newer.id
+        ? [labelled(newer, ID(1), A, 'refund\nReworded.', 0.5), labelled(newer, ID(2), A, 'refund\nAlso reworded.', 0.5)]
+        : [...older.callIds.flatMap((c) => [labelled(older, c, A, 'x', 1), labelled(older, c, B, 'shipping\nNo.', 1)])],
+    );
+    const readCall = vi.fn(async (id: string) => answering(id, 'refund\nThe customer wants money back.'));
+    const info = await createBoard({ dir: await tmpDir(), ...deps, readCall }).compare('g1');
+    expect(info).toEqual({
+      chosen: null,
+      mode: 'whole',
+      choices: [
+        { mode: 'whole', available: true, same: 0, total: 4 },
+        // fake-a's latest run on its first line: the same twice; fake-b's (the older run): never
+        { mode: 'first-line', available: true, same: 2, total: 4 },
+        { mode: 'json', available: false, same: 0, total: 4 },
+        { mode: 'tools', available: false, same: 4, total: 4 },
+      ],
+    });
+  });
+
+  it('says what a prompt with no replay yet compares', async () => {
+    const readCall = vi.fn(async (id: string) => answering(id, '{"intent":"refund"}'));
+    const info = await createBoard({ dir: await tmpDir(), ...standIn([]), readCall }).compare('g1');
+    expect(info).toEqual({
+      chosen: null,
+      mode: 'json',
+      choices: [
+        { mode: 'whole', available: true, same: 0, total: 0 },
+        { mode: 'first-line', available: true, same: 0, total: 0 },
+        { mode: 'json', available: true, same: 0, total: 0 },
+        { mode: 'tools', available: false, same: 0, total: 0 },
+      ],
+    });
   });
 });
 

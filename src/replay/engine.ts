@@ -4,7 +4,7 @@ import { APICallError } from 'ai';
 import type { Grouper } from '../group/grouper.js';
 import { estimateUsage, extractUsage } from '../record/usage.js';
 import type { EventHub } from '../server/events.js';
-import type { Recording, Usage } from '../shared/types.js';
+import type { CallSummary, Recording, Usage } from '../shared/types.js';
 import { newRecordingId } from '../store/paths.js';
 import type { StoredCall } from '../store/store.js';
 import { answerOf } from './answer.js';
@@ -195,10 +195,34 @@ function providerMessage(text: string): string {
   return text;
 }
 
-function checkedTargets(targets: unknown): Target[] {
-  if (!Array.isArray(targets) || targets.length === 0 || targets.length > MAX_TARGETS) {
+/**
+ * The model a prompt's calls were recorded on: the one most of them named, the most recent on a
+ * tie, as the board's starter is chosen. Null when none names one.
+ */
+function recordedModelOf(members: CallSummary[]): { provider: TargetProvider; model: string } | null {
+  const byModel = new Map<string, { count: number; last: string; kind: CallSummary['kind'] }>();
+  for (const call of members) {
+    if (call.model === null) continue;
+    const entry = byModel.get(call.model) ?? { count: 0, last: '', kind: call.kind };
+    entry.count += 1;
+    if (call.recordedAt > entry.last) entry.last = call.recordedAt;
+    byModel.set(call.model, entry);
+  }
+  let best: [string, { count: number; last: string; kind: CallSummary['kind'] }] | null = null;
+  for (const entry of byModel) if (!best || entry[1].count > best[1].count || (entry[1].count === best[1].count && entry[1].last > best[1].last)) best = entry;
+  return best && { provider: best[1].kind === 'anthropic.messages' ? 'anthropic' : 'openai', model: best[0] };
+}
+
+/**
+ * The models to replay on: one to MAX_TARGETS, and one more when it is the `recorded` model
+ * itself (the starter "again", a baseline of the model's own variation).
+ */
+function checkedTargets(targets: unknown, recorded: { provider: TargetProvider; model: string } | null = null): Target[] {
+  if (!Array.isArray(targets) || targets.length === 0 || targets.length > MAX_TARGETS + 1) {
     throw new InvalidRunRequestError(`choose one to ${MAX_TARGETS} models to replay on`);
   }
+  const again = recorded !== null && targets.some((t) => isObject(t) && t.provider === recorded.provider && t.model === recorded.model);
+  if (targets.length > MAX_TARGETS + (again ? 1 : 0)) throw new InvalidRunRequestError(`choose one to ${MAX_TARGETS} models to replay on`);
   const checked = targets.map((t) => {
     if (!isObject(t) || !PROVIDERS.includes(t.provider as TargetProvider)) throw new InvalidRunRequestError('a target names a provider Depth Chart cannot replay on');
     const model = t.model;
@@ -773,8 +797,8 @@ export function createEngine(deps: EngineDeps): Engine {
 
   return {
     async estimate(groupId, callIds, targets, cap) {
-      const chosenTargets = checkedTargets(targets);
       const members = typeof groupId === 'string' ? deps.grouper.callsIn(groupId) : [];
+      const chosenTargets = checkedTargets(targets, recordedModelOf(members));
       if (members.length === 0) throw new InvalidRunRequestError('no such group, or it has no calls');
       if (!Array.isArray(callIds) || callIds.length === 0) throw new InvalidRunRequestError('choose at least one call');
       const inGroup = new Set(members.map((m) => m.id));

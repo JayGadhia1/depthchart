@@ -327,7 +327,8 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
     const stored = await folder.store.readCall(id);
     if (stored) calls.push(stored.recording);
   }
-  const view = buildRunView(file, await runs.readResults(run.id), calls, await loadPriceOverrides(opts.dir));
+  // compared as the prompt's own choice says, as the app compares it
+  const view = buildRunView(file, await runs.readResults(run.id), calls, await loadPriceOverrides(opts.dir), group.compare ?? null);
 
   const { counts } = file;
   if (file.status === 'cancelled') say(`The run was cancelled: ${counts.total - counts.cancelled} of ${plural(counts.total, 'answer')} were finished.`);

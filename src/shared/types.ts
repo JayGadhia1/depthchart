@@ -55,6 +55,41 @@ export interface CallSummary {
   askedFor?: { speed?: string; inference_geo?: string };
 }
 
+/**
+ * What a prompt's answers are compared on, as the person chose for it: the whole answer, its
+ * first non-empty line, the values of its JSON fields, or its tool calls. With no choice the
+ * usual rule applies (tool calls where there are any, JSON fields for JSON, the whole text otherwise).
+ */
+export type CompareMode = 'whole' | 'first-line' | 'json' | 'tools';
+
+/** GET /api/groups/<id>/compare, and a run view's own: what is compared, and what each choice would give. Worked out from stored answers: nothing is sent. */
+export interface CompareInfo {
+  /** The choice saved for the prompt; null for the usual rule. */
+  chosen: CompareMode | null;
+  /** What is compared now: the choice, or what the usual rule compares for these answers. */
+  mode: CompareMode;
+  /**
+   * Every choice, in the menu's order: whether it applies to these answers (JSON fields to
+   * JSON, tool calls where some were made), and of the answers sent (`total`), how many it
+   * calls the same.
+   */
+  choices: Array<{ mode: CompareMode; available: boolean; same: number; total: number }>;
+}
+
+/** GET /api/models: each model with a price, from Depth Chart's table or the project's depthchart/prices.json. */
+export interface PricedModel {
+  provider: TargetProvider;
+  model: string;
+  /** Dollars per million tokens. */
+  inputPerMTok: number;
+  outputPerMTok: number;
+  source: 'bundled' | 'override';
+  /** The day the price was checked, YYYY-MM-DD. */
+  asOf: string;
+  /** For a price from depthchart/prices.json, how it stands against Depth Chart's own (see Estimate's priceCheck); null otherwise. */
+  priceCheck: 'unchecked' | 'lower' | 'not-lower' | null;
+}
+
 export interface GroupSummary {
   id: string;
   name: string;
@@ -63,6 +98,8 @@ export interface GroupSummary {
   kept: number;
   lastSeen: string;
   models: string[];
+  /** What its answers are compared on, when the person chose; absent for the usual rule. */
+  compare?: CompareMode;
   /**
    * Only from GET /api/groups/<id>, when <id> was merged into another prompt: that
    * prompt's id, which the rest of the summary describes. A link to <id> should open it.
@@ -233,6 +270,8 @@ export interface RunView {
    */
   baseline: {
     model: string | null;
+    /** The recorded model's provider, so a replay on that same model ("again") can be told from another model; null with no model. */
+    provider: Provider | null;
     calls: number;
     ok: number;
     costUsd: number | null;
@@ -262,7 +301,13 @@ export interface RunView {
     /** The cost rests on token counts that were estimated, where the provider reported none. */
     estimated: boolean;
     price: { source: 'bundled' | 'override'; asOf: string } | null;
+    /** Of the answers that differ (not flagged), the median change score, 0 to 1: the share of words (or fields) changed. Null when none differs. */
+    medianChange: number | null;
+    /** The lowest and highest change score of those answers; null when none differs. */
+    changeRange: { low: number; high: number } | null;
   }>;
+  /** What the answers are compared on (the prompt's choice), and what each choice would give. */
+  compare: CompareInfo;
   rows: Array<{
     callId: string;
     preview: string;
@@ -333,6 +378,12 @@ export interface BoardString {
   costPer1k: number | null;
   costEstimated: boolean;
   medianMs: number | null;
+  /** The starter's own model replayed: the same provider and model id. It is the line the others are read against, and is not ranked. */
+  again: boolean;
+  /** Of the answers that differ (not flagged), the median change score, 0 to 1; null when none differs. */
+  medianChange: number | null;
+  /** The lowest and highest change score of those answers; null when none differs. */
+  changeRange: { low: number; high: number } | null;
 }
 
 export type ServerEvent =

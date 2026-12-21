@@ -3,7 +3,8 @@ import type { Grouper } from '../group/grouper.js';
 import type { Recorder } from '../record/recorder.js';
 import { InvalidRunRequestError, RunRefusedError, type Engine } from '../replay/engine.js';
 import type { Keys } from '../replay/keys.js';
-import { loadPriceOverrides } from '../replay/prices.js';
+import { isCompareMode } from '../replay/change.js';
+import { loadPriceOverrides, pricedModels } from '../replay/prices.js';
 import { failRun, stillGoing, type RunStore } from '../replay/runs.js';
 import type { RunFile, Target, TargetProvider } from '../replay/types.js';
 import { buildRunView } from '../replay/view.js';
@@ -256,6 +257,27 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
       if (!summary) throw notFound();
       return sendJson(res, 200, summary);
     }
+    // what the prompt's answers are compared on: worked out again from stored answers, nothing sent
+    if (is('GET', 'groups', b, 'compare')) {
+      const holder = grouper.heldBy(b);
+      const info = holder === undefined ? undefined : await ctx.board.compare(holder);
+      if (!info) throw notFound();
+      return sendJson(res, 200, info);
+    }
+    if (is('PUT', 'groups', b, 'compare')) {
+      const body = await readJson(req);
+      const mode = isObject(body) ? body.mode : undefined;
+      if (mode !== null && !isCompareMode(mode)) throw new HttpError(400, '"mode" must be whole, first-line, json, tools or null');
+      const holder = grouper.heldBy(b);
+      if (holder === undefined) throw notFound();
+      await grouper.setCompare(holder, mode).catch((err) => {
+        throw fromGrouper(err);
+      });
+      events.emit({ type: 'groups' });
+      const info = await ctx.board.compare(holder);
+      if (!info) throw notFound();
+      return sendJson(res, 200, info);
+    }
     if (is('POST', 'groups', b, 'merge')) {
       const body = await readJson(req);
       if (typeof body?.into !== 'string') throw new HttpError(400, '"into" must be a group id');
@@ -316,6 +338,8 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
 
   if (is('GET', 'status')) return sendJson(res, 200, await ctx.status.report());
   if (is('GET', 'board')) return sendJson(res, 200, { rows: await ctx.board.rows() });
+  // the model picker's list: read from the price tables, nothing is asked of a provider
+  if (is('GET', 'models')) return sendJson(res, 200, { models: pricedModels(await loadPriceOverrides(ctx.dir)) });
   if (is('GET', 'keys')) return sendJson(res, 200, keys.status());
   if (is('POST', 'keys')) {
     const { provider, key } = checkedKey(await readJson(req));
@@ -370,7 +394,10 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
           const stored = await store.readCall(id);
           if (stored) calls.push(stored.recording);
         }
-        return sendJson(res, 200, buildRunView(run, results, calls, overrides));
+        // compared as the prompt that holds the run's calls now says
+        const holder = grouper.heldBy(run.groupId);
+        const mode = (holder === undefined ? undefined : groupSummary(holder)?.compare) ?? null;
+        return sendJson(res, 200, buildRunView(run, results, calls, overrides, mode));
       }
       if (is('POST', 'runs', b, 'cancel')) {
         // cancelled first: a run of this process that ends meanwhile then reads as finished

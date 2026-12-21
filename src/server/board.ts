@@ -1,15 +1,28 @@
 import { createHash } from 'node:crypto';
 import type { Grouper } from '../group/grouper.js';
+import { answerOf } from '../replay/answer.js';
+import { COMPARE_MODES, modesFor, usualMode, type CompareMode } from '../replay/change.js';
 import { askedOf, loadPriceOverrides, priceFor, type Price } from '../replay/prices.js';
 import type { RunStore } from '../replay/runs.js';
 import type { RunFile } from '../replay/types.js';
 import { buildRunView, cost, per1000, times, total, type RunView } from '../replay/view.js';
-import type { BoardRow, BoardStarter, BoardString, CallSummary, EndpointKind, Provider } from '../shared/types.js';
+import type { Answer, BoardRow, BoardStarter, BoardString, CallSummary, CompareInfo, EndpointKind, GroupSummary, Provider, Recording } from '../shared/types.js';
 
 /** Runs whose figures are held at once. An entry is a few numbers per model, so this is far from a memory concern. */
 export const MAX_CACHED_RUNS = 5000;
 /** Prompts worked out between two turns of the event loop. */
 const YIELD_EVERY = 500;
+/** The newest recorded answers of a prompt that name what its usual rule compares. */
+const USUAL_FROM = 50;
+
+/** A recorded body that cannot be read names nothing. */
+function attempt<T>(fn: () => T): T | null {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
+}
 
 type Figures = RunView['targets'];
 
@@ -119,17 +132,26 @@ export function starterOf(calls: CallSummary[], overrides: Record<string, Price>
   };
 }
 
-/** Closest first: the most answers the same, then the fewest flagged or failed, then by model id. */
+/**
+ * Closest first: the most answers the same, then the fewest flagged or failed, then the
+ * smallest share of words changed in the answers that differ (none differing is the smallest),
+ * then by model id.
+ */
 export const byClosest = (a: BoardString, b: BoardString): number =>
   b.same - a.same ||
   a.flagged + a.failed - (b.flagged + b.failed) ||
+  (a.medianChange ?? 0) - (b.medianChange ?? 0) ||
   compare(a.target.model, b.target.model) ||
   compare(a.target.provider, b.target.provider);
 
 /** A run on the board: finished, with an end time that reads as a date. */
 type Finished = RunFile & { finishedAt: string };
 
-function stringOf(run: Finished, t: Figures[number]): BoardString {
+/** The starter's own model, replayed: the same provider and model id. */
+const isAgain = (target: { provider: string; model: string }, starter: BoardStarter | null) =>
+  starter !== null && target.provider === starter.provider && target.model === starter.model;
+
+function stringOf(run: Finished, t: Figures[number], starter: BoardStarter | null): BoardString {
   return {
     target: { provider: t.target.provider, model: t.target.model },
     runId: run.id,
@@ -143,8 +165,14 @@ function stringOf(run: Finished, t: Figures[number]): BoardString {
     costPer1k: t.costPer1000,
     costEstimated: t.estimated,
     medianMs: t.medianMs,
+    again: isAgain(t.target, starter),
+    medianChange: t.medianChange,
+    changeRange: t.changeRange,
   };
 }
+
+/** The starter's own replay first, as the line the others are read against; then the others, closest first. */
+const boardOrder = (a: BoardString, b: BoardString) => Number(b.again) - Number(a.again) || byClosest(a, b);
 
 /** Latest end first; runs ending at the same moment, the later id first. */
 const latestFirst = (a: Finished, b: Finished) => timeOf(b.finishedAt) - timeOf(a.finishedAt) || compare(b.id, a.id);
@@ -152,6 +180,11 @@ const latestFirst = (a: Finished, b: Finished) => timeOf(b.finishedAt) - timeOf(
 export interface Board {
   /** One row per prompt, in the order of the groups list. */
   rows(): Promise<BoardRow[]>;
+  /**
+   * What a prompt compares, and what each choice would give over each model's latest run on it,
+   * worked out from the stored answers: nothing is sent. Undefined for a prompt with no calls.
+   */
+  compare(groupId: string): Promise<CompareInfo | undefined>;
   /** Drops what is held about a prompt's runs: its calls were deleted, merged or moved. */
   forgetGroup(groupId: string): void;
   /** Drops what is held about a run: calls were taken out of it, or it was removed. */
@@ -163,21 +196,84 @@ export function createBoard(deps: {
   dir: string;
   grouper: Pick<Grouper, 'groups' | 'callsIn'>;
   runs: Pick<RunStore, 'listRuns' | 'readResults'>;
+  /** A stored call, for a prompt compared on a choice of its own: its answers are compared again with the recorded one. */
+  readCall?: (id: string) => Promise<Recording | null>;
   maxRuns?: number;
 }): Board {
   const held = new RunSummaries(deps.maxRuns);
 
-  /** A run's per-model figures, as the run view works them out. */
-  async function figures(run: Finished, groups: string[], prices: string, overrides: Record<string, Price>): Promise<Figures> {
+  /** The run's recorded calls that are still stored, one at a time: a run can name thousands. */
+  async function recordingsOf(run: RunFile): Promise<Recording[]> {
+    const out: Recording[] = [];
+    if (!deps.readCall) return out;
+    for (const id of run.callIds) {
+      const rec = await deps.readCall(id).catch(() => null);
+      if (rec) out.push(rec);
+    }
+    return out;
+  }
+
+  /**
+   * A run's per-model figures, as the run view works them out. On the usual rule they come from
+   * the run's own files and the prices alone, and no recording is read. On a prompt's own choice
+   * (`mode`), each answer is compared again with its recorded answer, so the recordings are read.
+   */
+  async function figures(run: Finished, groups: string[], prices: string, overrides: Record<string, Price>, mode: CompareMode | null): Promise<Figures> {
     // the run file as listed, not only its id: a hand edit to a finished run.json changes the figures
-    const key = createHash('sha256').update(JSON.stringify(run)).update('\n').update(prices).digest('hex');
+    const key = createHash('sha256').update(JSON.stringify(run)).update('\n').update(prices).update('\n').update(mode ?? '').digest('hex');
     const kept = held.get(run.id, key);
     if (kept) return kept;
-    // The per-model figures come from the run's own files and the prices alone, never from
-    // the recordings, so none is read: the run view's baseline and rows are not used here.
-    const { targets } = buildRunView(run, await deps.runs.readResults(run.id), [], overrides);
+    const calls = mode === null ? [] : await recordingsOf(run);
+    const { targets } = buildRunView(run, await deps.runs.readResults(run.id), calls, overrides, mode);
     held.set(run.id, { key, groups, targets });
     return targets;
+  }
+
+  /** The finished runs on the board, under the group that holds each one's prompt now. */
+  async function finishedRuns(): Promise<Map<string, Finished[]>> {
+    // A run is filed under the group that holds its prompt now, so runs made on a group
+    // since merged into another show on the surviving row. callsIn follows merges.
+    const holder = new Map<string, string | undefined>();
+    const holderOf = (groupId: string) => {
+      if (!holder.has(groupId)) holder.set(groupId, deps.grouper.callsIn(groupId)[0]?.groupId);
+      return holder.get(groupId);
+    };
+    // running, cancelled and failed runs are not on the board, nor is a run whose end is not a date
+    const finished = new Map<string, Finished[]>();
+    for (const run of await deps.runs.listRuns()) {
+      if (run.status !== 'done' || Number.isNaN(timeOf(run.finishedAt))) continue;
+      const groupId = holderOf(run.groupId);
+      if (groupId === undefined) continue;
+      const list = finished.get(groupId);
+      if (list) list.push(run as Finished);
+      else finished.set(groupId, [run as Finished]);
+    }
+    return finished;
+  }
+
+  /** Each model tried on a prompt, with its latest run that sent it something: a string of nothing says nothing. */
+  async function latestOf(group: GroupSummary, runs: Finished[], prices: string, overrides: Record<string, Price>) {
+    // each model's runs on this prompt, latest first
+    const byModel = new Map<string, Finished[]>();
+    for (const run of runs) {
+      for (const target of run.targets) {
+        const list = byModel.get(target.id);
+        if (list) list.push(run);
+        else byModel.set(target.id, [run]);
+      }
+    }
+    const mode = group.compare ?? null;
+    const latest: Array<{ targetId: string; run: Finished; figure: Figures[number] }> = [];
+    for (const [targetId, list] of byModel) {
+      for (const run of list.sort(latestFirst)) {
+        const figure = (await figures(run, [run.groupId, group.id], prices, overrides, mode)).find((t) => t.target.id === targetId);
+        if (figure && figure.same + figure.differs + figure.flagged + figure.failed + figure.notMeasured > 0) {
+          latest.push({ targetId, run, figure });
+          break;
+        }
+      }
+    }
+    return latest;
   }
 
   return {
@@ -185,62 +281,59 @@ export function createBoard(deps: {
       held.begin();
       const overrides = await loadPriceOverrides(deps.dir);
       const prices = JSON.stringify(overrides);
-
-      // A run is filed under the group that holds its prompt now, so runs made on a group
-      // since merged into another show on the surviving row. callsIn follows merges.
-      const holder = new Map<string, string | undefined>();
-      const holderOf = (groupId: string) => {
-        if (!holder.has(groupId)) holder.set(groupId, deps.grouper.callsIn(groupId)[0]?.groupId);
-        return holder.get(groupId);
-      };
-      // running, cancelled and failed runs are not on the board, nor is a run whose end is not a date
-      const finished = new Map<string, Finished[]>();
-      for (const run of await deps.runs.listRuns()) {
-        if (run.status !== 'done' || Number.isNaN(timeOf(run.finishedAt))) continue;
-        const groupId = holderOf(run.groupId);
-        if (groupId === undefined) continue;
-        const list = finished.get(groupId);
-        if (list) list.push(run as Finished);
-        else finished.set(groupId, [run as Finished]);
-      }
+      const finished = await finishedRuns();
 
       const rows: BoardRow[] = [];
       for (const [i, group] of deps.grouper.groups().entries()) {
         // the board is worked out on the proxy's thread: let the app's calls through now and then
         if (i > 0 && i % YIELD_EVERY === 0) await new Promise((resolve) => setImmediate(resolve));
         if (group.calls === 0) continue;
-        // each model's runs on this prompt, latest first
-        const byModel = new Map<string, Finished[]>();
-        for (const run of finished.get(group.id) ?? []) {
-          for (const target of run.targets) {
-            const list = byModel.get(target.id);
-            if (list) list.push(run);
-            else byModel.set(target.id, [run]);
-          }
-        }
-        const strings: BoardString[] = [];
-        for (const [targetId, runs] of byModel) {
-          // the latest run that sent this model something: a string of nothing says nothing
-          for (const run of runs.sort(latestFirst)) {
-            const figure = (await figures(run, [run.groupId, group.id], prices, overrides)).find((t) => t.target.id === targetId);
-            const string = figure && stringOf(run, figure);
-            if (string && string.total > 0) {
-              strings.push(string);
-              break;
-            }
-          }
-        }
+        const starter = starterOf(deps.grouper.callsIn(group.id), overrides);
+        const latest = await latestOf(group, finished.get(group.id) ?? [], prices, overrides);
         rows.push({
           groupId: group.id,
           name: group.name,
           calls: group.calls,
           kept: group.kept,
           lastSeen: group.lastSeen,
-          starter: starterOf(deps.grouper.callsIn(group.id), overrides),
-          strings: strings.sort(byClosest),
+          starter,
+          strings: latest.map(({ run, figure }) => stringOf(run, figure, starter)).sort(boardOrder),
         });
       }
       return rows;
+    },
+
+    async compare(groupId) {
+      held.begin();
+      const group = deps.grouper.groups().find((g) => g.id === groupId);
+      if (!group || group.calls === 0) return undefined;
+      const overrides = await loadPriceOverrides(deps.dir);
+      const prices = JSON.stringify(overrides);
+      const chosen = group.compare ?? null;
+      const latest = await latestOf(group, (await finishedRuns()).get(group.id) ?? [], prices, overrides);
+
+      // what the usual rule compares, named after the newest recorded answers
+      const recorded: Answer[] = [];
+      for (const call of deps.grouper.callsIn(group.id).slice(0, USUAL_FROM)) {
+        const rec = deps.readCall ? await deps.readCall(call.id).catch(() => null) : null;
+        const answer = rec && attempt(() => answerOf(rec.kind, rec.response.body));
+        if (answer) recorded.push(answer);
+      }
+      const available = modesFor(recorded);
+      const choices = COMPARE_MODES.map((mode) => ({ mode, available: available[mode], same: 0, total: 0 }));
+      // each model's own answers from its latest run: the run view, for that model alone, counts each choice
+      const calls = new Map<string, Recording[]>();
+      for (const { targetId, run } of latest) {
+        if (!calls.has(run.id)) calls.set(run.id, await recordingsOf(run));
+        const alone = { ...run, targets: run.targets.filter((t) => t.id === targetId) };
+        const view = buildRunView(alone, await deps.runs.readResults(run.id), calls.get(run.id)!, overrides, chosen);
+        view.compare.choices.forEach((choice, i) => {
+          choices[i].same += choice.same;
+          choices[i].total += choice.total;
+          choices[i].available ||= choice.available;
+        });
+      }
+      return { chosen, mode: chosen ?? usualMode(recorded), choices };
     },
 
     forgetGroup(groupId) {

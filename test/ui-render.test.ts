@@ -41,6 +41,9 @@ const string = (over: Partial<BoardRow['strings'][number]> = {}): BoardRow['stri
   costPer1k: 0.31,
   costEstimated: false,
   medianMs: 820,
+  again: false,
+  medianChange: null,
+  changeRange: null,
   ...over,
 });
 const boardRow = (over: Partial<BoardRow> = {}): BoardRow => ({
@@ -217,10 +220,11 @@ const runFile: RunFile = {
 };
 const runView = (over: Partial<RunView> = {}): RunView => ({
   run: runFile,
-  baseline: { model: 'fake-model', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
+  baseline: { model: 'fake-model', provider: 'openai', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
   targets: [
-    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null },
+    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null, medianChange: null, changeRange: null },
   ],
+  compare: { chosen: null, mode: 'whole', choices: [] },
   rows: [
     {
       callId: 'c1',
