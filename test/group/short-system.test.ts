@@ -84,7 +84,7 @@ it("test A's loop app: a short system prompt and 'Continue the story N', run twi
 it("a folder 0.2.4 grouped that way is one prompt after the upgrade, and the prompts it made go without a notice", async () => {
   const recs = loopRuns();
   for (const rec of recs) await store.saveRecording(rec);
-  // test A's groups.json, as 0.2.4 wrote it
+  // test A's groups.json, as 0.2.4 wrote it (marked 0.2.3: this branch still says 0.2.4, and any other version is an upgrade)
   const exemplar = (n: number) => ({ kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: STORY, firstUser: `Continue the story ${n}` });
   const older: GroupsFile = {
     version: 1,
@@ -96,7 +96,7 @@ it("a folder 0.2.4 grouped that way is one prompt after the upgrade, and the pro
     ],
     moved: {},
     merged: {},
-    writtenBy: '0.2.4',
+    writtenBy: '0.2.3',
   };
   await store.writeGroupsFile(older);
   const notices: string[] = [];
@@ -156,14 +156,18 @@ it('a system prompt under 10 words keeps the catch-all rules; numbers and dates 
   const nine = 'You are a helpful assistant. Always answer in English.';
   // 7 words and a date
   const dated = 'You are a helpful assistant. Today is 2026-12-10.';
-  for (const system of [nine, dated]) {
+  // 9 words and a time ("20T10" and "00Z" are not words)
+  const timed = 'You are a helpful assistant. Current time: 2026-12-20T10:31:00Z. Be brief.';
+  for (const system of [nine, dated, timed]) {
     for (const user of ['Hi', 'Hi', 'What is the weather like?']) await add(chatRec(system, user));
   }
-  expect(sizes(g)).toEqual([2, 2, 1, 1]);
+  expect(sizes(g)).toEqual([2, 2, 2, 1, 1, 1]);
+  g = createGrouper(store);
+  await g.load([]);
   // 10 words: one prompt
   const ten = 'You are a helpful assistant. Always answer in plain English.';
   for (const user of ['Hi', 'Hi', 'What is the weather like?']) await add(chatRec(ten, user));
-  expect(sizes(g)).toEqual([3, 2, 2, 1, 1]);
+  expect(sizes(g)).toEqual([3]);
 });
 
 it('on a clone, a kept case from such a prompt rebuilds it under its name, and new calls join it', async () => {

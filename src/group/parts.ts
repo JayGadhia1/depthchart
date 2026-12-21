@@ -13,12 +13,13 @@ export const WEAK_SYSTEM_WORDS = 20;
  * it with every task, so the first user message tells its prompts apart.
  */
 export const SPECIFIC_SYSTEM_WORDS = 10;
-const LETTER = /\p{L}/u;
+/** A word, not a number, a date, a time ("20t10") or an id. */
+const WORD = /^[^\p{N}]*\p{L}[^\p{N}]*$/u;
 
 /** Does this system prompt say what the prompt is, short as it may be? Dates, times and ids are not counted. */
 export function isSpecificSystem(system: string): boolean {
   let count = 0;
-  for (const word of words(system)) if (LETTER.test(word) && ++count >= SPECIFIC_SYSTEM_WORDS) return true;
+  for (const word of words(system)) if (WORD.test(word) && ++count >= SPECIFIC_SYSTEM_WORDS) return true;
   return false;
 }
 
