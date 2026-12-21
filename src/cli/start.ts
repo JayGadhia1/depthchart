@@ -35,6 +35,13 @@ export function uiDir(): { path: string; built: boolean } {
 
 export const alreadyRunning = (url: string) => new AlreadyRunningError(url).message;
 
+/**
+ * Said once Depth Chart has stopped: an app still pointed at it, by the variables the banner gave,
+ * fails with its library's own connection error, which does not say why.
+ */
+export const stoppedLine = (url: string) =>
+  `Depth Chart has stopped. Apps still pointed at it (OPENAI_BASE_URL=${url}/openai/v1, ANTHROPIC_BASE_URL=${url}/anthropic) will fail until you unset those variables or start Depth Chart again.`;
+
 const SAVING = 'Saving recordings before stopping… (press Ctrl+C again to stop now)';
 /** A close quicker than this says nothing. */
 const SAY_SAVING_AFTER_MS = 300;
@@ -127,6 +134,7 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
   const stoppedNow = await Promise.race([closing.then(() => false), again.arrived.then(() => true)]);
   clearTimeout(saying);
   again.stop();
+  io.err(stoppedLine(server.url));
   // stopped before the recordings were saved: not a clean stop
   return stoppedNow ? 1 : 0;
 }

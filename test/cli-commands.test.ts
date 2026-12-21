@@ -10,7 +10,7 @@ import { main, type CliIo } from '../src/cli.js';
 import { fastModeLine, replayCommand } from '../src/cli/replay.js';
 import { broadFolderWarning, startupProblem } from '../src/cli/folder.js';
 import { helpFor } from '../src/cli/help.js';
-import { startCommand } from '../src/cli/start.js';
+import { startCommand, stoppedLine } from '../src/cli/start.js';
 import type { Recording } from '../src/shared/types.js';
 import { newRecordingId } from '../src/store/paths.js';
 import { createStore } from '../src/store/store.js';
@@ -575,13 +575,13 @@ itPosix('run passes SIGINT, SIGTERM and SIGHUP on to the command, closes its ser
     const report = join(scratch, 'report');
     const ready = join(scratch, 'ready');
     const t = terminal({ env: { REPORT: report, READY: ready } });
-    const running = main(
-      ['run', '--dir', dir, '--port', String(await closedPort()), ...(await nowhere()), '--', process.execPath, '-e', WAIT_FOR_SIGNAL],
-      t.io,
-    );
+    const port = await closedPort();
+    const running = main(['run', '--dir', dir, '--port', String(port), ...(await nowhere()), '--', process.execPath, '-e', WAIT_FOR_SIGNAL], t.io);
     await waitFor(() => existsSync(ready), 5000);
     t.signals.emit(signal);
     expect(await running, signal).toBe(42);
+    // stopped: what still points at it will fail, with the addresses it gave
+    expect(t.err, signal).toContain(stoppedLine(`http://127.0.0.1:${port}`));
     expect(await readFile(report, 'utf8')).toBe(signal);
     expect(t.signals.listenerCount(signal)).toBe(0);
     expect(existsSync(join(dir, '.depthchart', 'server.json'))).toBe(false);
@@ -1473,10 +1473,16 @@ it('start stops on SIGHUP as on SIGTERM: the server closes and server.json goes'
   for (const signal of ['SIGTERM', 'SIGHUP']) {
     const dir = await tmpDir();
     const t = terminal();
-    const started = startCommand(['--dir', dir, '--port', String(await closedPort()), '--no-open', ...(await nowhere())], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
+    const port = await closedPort();
+    const started = startCommand(['--dir', dir, '--port', String(port), '--no-open', ...(await nowhere())], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
     await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')), 5000);
     t.signals.emit(signal);
     expect(await started, signal).toBe(0);
+    // one line: apps still pointed at it, by the variables its banner gave, fail until they are unset
+    expect(t.err.at(-1), signal).toBe(stoppedLine(`http://127.0.0.1:${port}`));
+    expect(stoppedLine('http://127.0.0.1:4664')).toBe(
+      'Depth Chart has stopped. Apps still pointed at it (OPENAI_BASE_URL=http://127.0.0.1:4664/openai/v1, ANTHROPIC_BASE_URL=http://127.0.0.1:4664/anthropic) will fail until you unset those variables or start Depth Chart again.',
+    );
     expect(existsSync(join(dir, '.depthchart', 'server.json')), signal).toBe(false);
     expect(t.signals.listenerCount(signal)).toBe(0);
   }

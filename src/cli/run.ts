@@ -20,7 +20,7 @@ import {
 } from './args.js';
 import { helpFor } from './help.js';
 import { CliUsageError, plural, shown, type CliIo, type Signal } from './io.js';
-import { uiDir } from './start.js';
+import { stoppedLine, uiDir } from './start.js';
 import { windowsLaunch, type Launch } from './windows.js';
 
 type Ending = { code: number | null; signal: NodeJS.Signals | null } | { error: Error };
@@ -385,9 +385,15 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
     child.kill();
     io.err('The command was still running at a second Ctrl+C or Ctrl+Break, so Depth Chart ended it.');
   };
+  // stopped by a signal (Ctrl+C, the terminal closing): then what still points at its own server is said
+  let signalled = false;
+  const noting = (listener: () => void) => () => {
+    signalled = true;
+    listener();
+  };
   const listeners = CAUGHT.map((signal) => {
     const when = passing(signal, process.platform, io.foreground === true);
-    return [signal, when === 'now' ? passNow(signal) : when === 'later' ? passLater : when === 'again' ? again : keep] as const;
+    return [signal, noting(when === 'now' ? passNow(signal) : when === 'later' ? passLater : when === 'again' ? again : keep)] as const;
   });
   for (const [signal, listener] of listeners) signals.on(signal, listener);
   const startedAt = new Date();
@@ -400,7 +406,10 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
     clearTimeout(later);
     // Closing waits for the recordings still being written. Signals stay caught until it
     // is done, so a second Ctrl+C, or the terminal closing, cannot cut it short.
-    if (own) await own.close();
+    if (own) {
+      await own.close();
+      if (signalled) io.err(stoppedLine(own.url));
+    }
   } finally {
     clearTimeout(later);
     for (const [signal, listener] of listeners) signals.off(signal, listener);
