@@ -29,7 +29,7 @@ async function loggingProxy(): Promise<{ url: string; seen: string[] }> {
   });
   servers.at(-1)!.on('connect', (req, socket) => {
     seen.push(`CONNECT ${req.url}`);
-    socket.destroy();
+    socket.end('HTTP/1.1 599 Proxy\r\nvia: test-proxy\r\n\r\n');
   });
   return { url: `http://127.0.0.1:${port}`, seen };
 }
@@ -45,14 +45,18 @@ it('sends to 127.0.0.1 straight, never through the proxy Node’s env proxy name
   let err = '';
   child.stdout.on('data', (chunk) => (out += chunk));
   child.stderr.on('data', (chunk) => (err += chunk));
+  const killer = setTimeout(() => child.kill(), 20_000);
   expect(await new Promise((resolve) => child.once('exit', resolve)), err).toBe(0);
+  clearTimeout(killer);
   const lines = out.trim().split('\n');
   expect(lines.slice(1)).toEqual(['direct 200 -', 'wire 200 -']);
-  // plain fetch shows whether this Node has the env proxy: where it does, the proxy had that one request alone
-  if (lines[0] === 'plain 599 test-proxy') expect(proxy.seen).toEqual([`GET http://127.0.0.1:${target}/plain`]);
+  // plain fetch shows whether this Node has the env proxy: where it does, the proxy was handed that
+  // one request alone (forwarded, or as a tunnel, as this Node's undici does it), and nothing else
+  if (lines[0] === 'plain 200 -') expect(proxy.seen).toEqual([]);
   else {
-    expect(lines[0]).toBe('plain 200 -');
-    expect(proxy.seen).toEqual([]);
+    expect(lines[0]).toMatch(/^plain (599 test-proxy|failed)$/);
+    expect(proxy.seen).toHaveLength(1);
+    expect(proxy.seen[0]).toMatch(new RegExp(`^(GET http://127\\.0\\.0\\.1:${target}/plain|CONNECT 127\\.0\\.0\\.1:${target})$`));
   }
 }, 30_000);
 
