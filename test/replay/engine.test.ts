@@ -1908,6 +1908,44 @@ describe('a target that refuses the key (0.3, test D)', () => {
     expect(results.filter((r) => r.target.id === other.id).every((r) => r.status === 'ok')).toBe(true);
   });
 
+  it('sends no retry to a model that refused the key while the retry waited (round 2, L3)', async () => {
+    // the first request is refused, slowly; the others are rate limited and told to come back in a second
+    let refused = false;
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      req.resume().on('end', async () => {
+        hits += 1;
+        if (hits === 1 || refused) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          refused = true;
+          return void res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Incorrect API key provided', code: 'invalid_api_key' } }));
+        }
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ error: { message: 'slow down' } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const at = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
+    try {
+      const w = await world(chats(8), { deps: { upstreams: { openai: at, anthropic: at }, sleep: (ms, signal) => new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener('abort', () => (clearTimeout(timer), reject(signal.reason)), { once: true });
+      }) } });
+      const { file, results } = await replay(w, [target('openai', 'gpt-x')]);
+      // four went out at once; none of the three rate-limited ones was tried again after the 401
+      expect(hits).toBe(4);
+      expect(file.counts).toMatchObject({ error: 8, sent: 4 });
+      const limited = results.filter((r) => r.httpStatus === 429);
+      expect(limited).toHaveLength(3);
+      for (const result of limited) {
+        expect(result.attempts).toBe(1);
+        expect(result.reason).toMatch(/not tried again: this model answered 401 to another request in this run$/);
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   it('does not stop for other failures: each call is still sent', async () => {
     const w = await world(chats(6));
     const before = sentFor(fake, 'fail-500').length;

@@ -552,7 +552,12 @@ export function createEngine(deps: EngineDeps): Engine {
    * is cancelled. `attempt` calls `onSend` as each request leaves, so that every request is
    * counted, and known to be waiting for its answer, whatever then happens to it.
    */
-  async function withRetries<T extends { kind: string }>(attempt: Attempt<T>, signal: AbortSignal, run: ActiveRun, track: Track) {
+  async function withRetries<T extends { kind: string }>(attempt: Attempt<T>, signal: AbortSignal, run: ActiveRun, track: Track, target: Target) {
+    /** A model that refused this run's key, meanwhile, would refuse a retry too. */
+    const stoppedSince = (failure: Failure) => {
+      const stop = run.stopped.get(target.id);
+      return stop ? { ...failure, retry: false, reason: `${failure.reason}; not tried again: this model answered ${stop.httpStatus} to another request in this run` } : null;
+    };
     for (let n = 1; ; n += 1) {
       signal.throwIfAborted();
       const started = performance.now();
@@ -571,9 +576,14 @@ export function createEngine(deps: EngineDeps): Engine {
         const failure = outcome as Failure;
         return { outcome: { ...failure, retry: false, reason: `${failure.reason}; not tried again: a retry would pass the run's cap of ${run.cap} requests` }, totalMs };
       }
+      const before = stoppedSince(outcome as Failure);
+      if (before) return { outcome: before, totalMs };
       run.spare -= 1;
       await sleep(retryDelay(n, (outcome as Failure).retryAfter, now().getTime()), signal);
       signal.throwIfAborted();
+      // the answer that stops the model may have come while this one waited to try again
+      const waited = stoppedSince(outcome as Failure);
+      if (waited) return { outcome: waited, totalMs };
     }
   }
 
@@ -678,7 +688,7 @@ export function createEngine(deps: EngineDeps): Engine {
     // sameFormatRequest guarantees this too; checked again because the key depends on it
     if (req.url.origin !== upstream.origin) return { status: 'cannot-replay', reason: 'the request would not go to the configured upstream' };
     const notCarriedOver = req.adjusted ?? [];
-    const { outcome, totalMs } = await withRetries((onSend, wire) => fetchOnce(req, signal, onSend, wire), signal, run, track);
+    const { outcome, totalMs } = await withRetries((onSend, wire) => fetchOnce(req, signal, onSend, wire), signal, run, track, target);
     if (outcome.kind === 'failure') return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
     const { body, httpStatus } = outcome;
     let answer: Answer | null = null;
@@ -735,7 +745,7 @@ export function createEngine(deps: EngineDeps): Engine {
       } finally {
         attempt.done();
       }
-    }, signal, run, track);
+    }, signal, run, track, target);
     if (outcome.kind === 'failure') {
       return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
     }
