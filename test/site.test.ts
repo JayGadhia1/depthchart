@@ -199,6 +199,12 @@ describe('site/index.html', () => {
     expect(readmeInstall()).toBe('npm i -g depthchart-cli');
   });
 
+  it('names the demo command on the line under the hero’s install command', () => {
+    const hero = withoutComments(html).split('<section class="hero">')[1].split('</section>')[0];
+    const afterInstall = hero.split('</div>')[0].length;
+    expect(hero.slice(afterInstall)).toMatch(/^<\/div>\s*<p class="under">Then try it without a key or an app: <span class="mono">depthchart demo<\/span><\/p>/);
+  });
+
   it('links out only to the repository: GitHub, the docs, the changelog, the licence, the issue forms and the add-on discussion', () => {
     const out = outbound(html);
     expect(out).toHaveLength(10);

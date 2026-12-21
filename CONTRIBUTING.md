@@ -13,7 +13,7 @@ pnpm typecheck
 pnpm test:build    # builds, then checks the built UI and server
 ```
 
-To see it work, run the demo, which needs no key either: `pnpm build`, then `pnpm demo:fake` in one terminal, and `pnpm demo:calls` and `pnpm demo:replay` in another (the README's demo section says more).
+To see it work, run the demo, which needs no key either: `pnpm build`, then `pnpm depthchart demo`. To see its parts, run `pnpm demo:fake` in one terminal, and `pnpm demo:calls` and `pnpm demo:replay` in another (the [guide's demo section](docs/guide.md#try-the-demo) says more).
 
 ## The rules
 

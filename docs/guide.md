@@ -4,39 +4,20 @@ How Depth Chart records, groups, replays and compares, what it trusts, what it s
 
 ## Try the demo
 
-No API key, no real model, nothing billed. In a copy of [this repository](https://github.com/JayGadhia1/depthchart), with Node 22 or later and [pnpm](https://pnpm.io):
+No API key, no app, no real model, nothing billed. With Node 22 or later:
 
 ```sh
-git clone https://github.com/JayGadhia1/depthchart.git
-cd depthchart
-pnpm install
-pnpm build
-pnpm demo:fake        # terminal 1: a fake model provider, and Depth Chart pointed at it
+npm i -g depthchart-cli
+depthchart demo
 ```
 
-Then, in a second terminal:
+`depthchart demo` starts a fake model provider on this machine and Depth Chart pointed at it, sends a sample app's calls through it, and opens the app on them. The sample app is six made-up prompts for an outdoor gear shop, 19 calls in all; it is in `examples/support-bot`, and the demo sends the same requests its OpenAI and Anthropic SDKs send. The recordings go in a new folder under your temporary folder, which the terminal names; `--dir <folder>` puts them in one of your choosing. Then try a replay: open a prompt, press Replay, pick up to three models, press Estimate, read the estimate, and press Run. Ctrl+C stops the demo and says where its recordings are; `depthchart demo --dir <that folder>` opens them again.
 
-```sh
-pnpm demo:calls       # a sample app sends 19 calls through Depth Chart
-pnpm demo:replay      # replays one of its prompts on two fake models
-```
+Every page says "Demo: fake models, made-up prices", so no screenshot of it passes for real results. The model picker offers only the fake models below, and a replay on any other model is refused. The prices are the demo's own, made up so that its estimates and tables show costs, and not the price of any real model: the estimate says so, in sight.
 
-`pnpm demo:calls` runs the sample app in `examples/support-bot`: six made-up prompts for an outdoor gear shop, 19 calls in all, made with the official OpenAI and Anthropic SDKs. They appear in the browser as they happen, grouped into six prompts.
+The demo reaches only its own fake provider, on `127.0.0.1` at a port the system chooses, which keeps nothing it is sent. It takes every variable a provider's key or address is read from out of its environment, gives its server none of the environment, and uses a made-up key for OpenAI, Anthropic and Google alike; it takes no upstream flag. A folder that holds recordings the demo did not make is refused. [cli.md](cli.md#the-demo) lists the variables and the options.
 
-`pnpm demo:replay` takes the prompt that extracts invoice fields as JSON and replays its three calls on `fake-terse` and `fake-json-broken`. It first prints the estimate and where the requests will go, and asks before it sends anything. Answer `y`, and it ends with the depth chart:
-
-```
-MODEL                    COST / 1K CALLS  MEDIAN TIME  SAME  DIFFERS  FLAGGED  FAILED
-fake-small (recorded)              $0.20       403 ms     -        -        -       -
-openai:fake-terse                  $0.10       258 ms     3        0        0       0
-openai:fake-json-broken            $0.05       353 ms     0        0        3       0
-```
-
-`fake-terse` cuts each answer to its first six words; these JSON answers are short enough to come through whole, so all three are the same. `fake-json-broken` drops the last character of every answer that was asked to be JSON, so all three are flagged as invalid JSON.
-
-The demo uses made-up prices for its fake models (`examples/support-bot/depthchart/prices.json`), so its estimates and tables show costs. They are not the price of any real model, and since Depth Chart has no price of its own to check them against, the estimate says "not checked" beside each. `pnpm demo:fake` also prints the same replay as a command for the built CLI, ready to copy.
-
-The fake provider answers like OpenAI, Anthropic and Google, and changes its answer by the model's name; a name can carry several, as in `fake-terse-slow`. In the demo each model also takes a fixed time to answer, so their speeds compare as real models' would.
+The fake provider answers like OpenAI, Anthropic and Google, and changes its answer by the model's name. In the demo each model also takes a fixed time to answer, so their speeds compare as real models' would.
 
 | Model | What it does | Time to answer in the demo |
 |---|---|---|
@@ -48,9 +29,43 @@ The fake provider answers like OpenAI, Anthropic and Google, and changes its ans
 | `fake-slow` | Waits 300 ms longer before answering | 300 ms more |
 | `fake-flaky` | Answers every third request to it with a 500 error. A replay tries a failed request again, so these come back as answers, not failures | 400 ms |
 
+On the prompt that extracts invoice fields as JSON, for example, `fake-terse` cuts each answer to its first six words; these JSON answers are short enough to come through whole, so all three are the same. `fake-json-broken` drops the last character of every answer that was asked to be JSON, so all three are flagged as invalid JSON.
+
+### From a copy of the repository
+
+For contributors, the same demo runs in pieces from a copy of [this repository](https://github.com/JayGadhia1/depthchart), with Node 22 or later and [pnpm](https://pnpm.io). `pnpm build`, then `pnpm depthchart demo` runs the command from the source; or, to see each part:
+
+```sh
+git clone https://github.com/JayGadhia1/depthchart.git
+cd depthchart
+pnpm install
+pnpm build
+pnpm demo:fake        # terminal 1: a fake model provider, and Depth Chart pointed at it, in demo mode
+```
+
+Then, in a second terminal:
+
+```sh
+pnpm demo:calls       # the sample app sends its 19 calls through Depth Chart, with the official SDKs
+pnpm demo:replay      # replays one of its prompts on two fake models
+```
+
+`pnpm demo:calls` runs the sample app in `examples/support-bot`. Its calls appear in the browser as they happen, grouped into six prompts.
+
+`pnpm demo:replay` takes the prompt that extracts invoice fields as JSON and replays its three calls on `fake-terse` and `fake-json-broken`. It first prints the estimate and where the requests will go, and asks before it sends anything. Answer `y`, and it ends with the depth chart:
+
+```
+MODEL                    COST / 1K CALLS  MEDIAN TIME  SAME  DIFFERS  FLAGGED  FAILED
+fake-small (recorded)              $0.20       403 ms     -        -        -       -
+openai:fake-terse                  $0.10       258 ms     3        0        0       0
+openai:fake-json-broken            $0.05       353 ms     0        0        3       0
+```
+
+`pnpm demo:replay` reads the demo's made-up prices from `examples/support-bot/depthchart/prices.json`, as it would a project's own: since Depth Chart has no price of its own to check them against, its estimate says "not checked" beside each. `pnpm demo:fake` also prints the same replay as a command for the built CLI, ready to copy. A fake model's name can carry several of the behaviours above, as in `fake-terse-slow`, which `pnpm demo:replay` takes and the app in demo mode does not.
+
 Try others with `pnpm demo:replay "<prompt name>" --on <provider:model> --on …`, for example `pnpm demo:replay "You help customers of Acme Outdoor Gear with questions…" --on anthropic:fake-other-tool`. The prompt names are in the browser and in `node dist/cli.js groups --dir examples/support-bot`.
 
-The demo reaches only the fake provider, on `127.0.0.1:4663`. `pnpm demo:fake` gives Depth Chart a made-up key for OpenAI, Anthropic and Google and points all three at the fake; `pnpm demo:replay` does the same. Neither reads a key or an address from your shell, and neither accepts a flag that could point it elsewhere. If port 4663 is taken, set `DEPTHCHART_FAKE_PORT` to another port for both. The sample app uses a real key only when `DEPTHCHART_DEMO_OPENAI_MODEL` or `DEPTHCHART_DEMO_ANTHROPIC_MODEL` names a model; real mode makes real calls, billed to your key, and needs Depth Chart started with `pnpm demo:real`, which forwards to the real providers. Through `pnpm demo:fake` your key would reach only the fake provider, so the sample app checks first and refuses.
+These scripts reach only the fake provider, on `127.0.0.1:4663`. `pnpm demo:fake` gives Depth Chart a made-up key for OpenAI, Anthropic and Google and points all three at the fake; `pnpm demo:replay` does the same. Neither reads a key or an address from your shell, and neither accepts a flag that could point it elsewhere. If port 4663 is taken, set `DEPTHCHART_FAKE_PORT` to another port for both. The sample app uses a real key only when `DEPTHCHART_DEMO_OPENAI_MODEL` or `DEPTHCHART_DEMO_ANTHROPIC_MODEL` names a model; real mode makes real calls, billed to your key, and needs Depth Chart started with `pnpm demo:real`, which forwards to the real providers. Through `pnpm demo:fake` your key would reach only the fake provider, so the sample app checks first and refuses.
 
 ## Recording
 

@@ -57,6 +57,15 @@ describe('the README', () => {
     }
   });
 
+  it('starts the quick start with the demo, installed globally, never through npx', () => {
+    const [first] = section('Quick start').trim().split('\n');
+    expect(first).toBe('Try it first, without a key or an app: `npm i -g depthchart-cli && depthchart demo`. See [Try the demo](#try-the-demo).');
+    expect(section('Try the demo')).toContain('```sh\nnpm i -g depthchart-cli\ndepthchart demo\n```');
+    for (const doc of ['README.md', 'docs/guide.md', 'docs/cli.md', 'site/index.html', 'CONTRIBUTING.md']) {
+      expect(read(doc).match(/npx[^\n`]*\bdemo\b/g), doc).toBeNull();
+    }
+  });
+
   it('stays short for a newcomer, and links the full reference in docs/, which is there', () => {
     expect(readme.split(/\s+/).filter(Boolean).length).toBeLessThan(2600);
     for (const doc of ['docs/guide.md', 'docs/cli.md', 'docs/windows.md', 'docs/limits.md']) {
