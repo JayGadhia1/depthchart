@@ -89,6 +89,12 @@ function printSpendNotes(say: Say, estimate: Estimate, cap: number): void {
     const verb = estimate.fromCases === 1 ? 'comes' : 'come';
     say(`${plural(estimate.fromCases, 'call')} ${verb} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`);
   }
+  if (estimate.rebuilt > 0) {
+    const [verb, them] = estimate.rebuilt === 1 ? ['continues', 'it'] : ['continue', 'them'];
+    say(
+      `${plural(estimate.rebuilt, 'call')} ${verb} a conversation kept at the provider: Depth Chart wrote ${them} out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.`,
+    );
+  }
   if (estimate.undercounted > 0) {
     const [its, holds] = estimate.undercounted === 1 ? ['its', 'holds'] : ['their', 'hold'];
     say(`${plural(estimate.undercounted, 'call')} recorded fewer input tokens than ${its} request ${holds}; the estimate counts the request instead (marked ~).`);

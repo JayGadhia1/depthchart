@@ -1276,6 +1276,42 @@ it('the estimate\'s "~" footnote is printed only when a count carries a "~", and
   expect(undercounted.out).toContain(footnote);
 });
 
+it('replay says when calls continue a conversation kept at the provider, written out from the folder, and replays them (0.3, test B I2)', async () => {
+  const fake = await fakeProvider();
+  const dir = await tmpDir();
+  const store = createStore(dir);
+  await store.init();
+  const turn = (n: number, body: Record<string, unknown>): Recording => {
+    const at = new Date(Date.UTC(2026, 11, 1) + n * 1000);
+    const full = { model: 'gpt-recorded', instructions: SYSTEM, ...body };
+    return {
+      version: 1,
+      id: newRecordingId(at),
+      recordedAt: at.toISOString(),
+      provider: 'openai',
+      kind: 'openai.responses',
+      upstream: 'https://api.openai.com/v1',
+      path: '/responses',
+      model: 'gpt-recorded',
+      promptName: 'support',
+      request: { headers: { 'content-type': 'application/json' }, body: full },
+      response: { status: 200, streamed: false, body: { ...(fakeNonStreamBody(full, 'openai.responses') as object), id: `resp_${n}` } },
+      timing: { firstByteMs: 5, totalMs: 10 },
+      usage: { inputTokens: 20, outputTokens: 10, estimated: false },
+    };
+  };
+  await store.saveRecording(turn(1, { input: 'Let us talk about gardening.' }));
+  await store.saveRecording(turn(2, { input: 'Tell me more.', previous_response_id: 'resp_1' }));
+  const t = terminal({ env: { OPENAI_API_KEY: KEY } });
+  const upstreams = ['--openai-upstream', fake.openaiBase, '--anthropic-upstream', fake.anthropicBase];
+  expect(await main(['replay', 'support', '--dir', dir, '--on', 'openai:fake-other', '--yes', ...upstreams], t.io)).toBe(0);
+  expect(t.out).toContain(
+    '1 call continues a conversation kept at the provider: Depth Chart wrote it out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.',
+  );
+  expect(t.text()).not.toContain('cannot be replayed');
+  expect(fake.seen).toHaveLength(2);
+});
+
 it('the depth chart names the recorded model\'s provider when a model replayed on has the same id', async () => {
   const s = await stack();
   await record(s, 1);

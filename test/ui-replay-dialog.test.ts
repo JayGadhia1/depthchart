@@ -51,6 +51,7 @@ function estimate(perTarget: Array<Partial<Estimate['perTarget'][number]> & { mo
     cannotReplay: [],
     fromCases: 0,
     undercounted: 0,
+    rebuilt: 0,
     perTarget: perTarget.map(({ model, ...rest }) => ({
       target: target('anthropic', model),
       inputTokens: 100,

@@ -1698,6 +1698,132 @@ describe('retryDelay', () => {
   });
 });
 
+describe('Responses conversations kept at the provider (0.3, test B I1, I2)', () => {
+  /** A Responses call whose answer has its own ids, as a real provider's has. */
+  function turn(input: unknown, responseId: string, answer: string, extra: Record<string, unknown> = {}, output: unknown[] = []) {
+    const rec = recording('openai.responses', 'unused', {}, { input, ...extra });
+    const body = rec.response.body as Record<string, unknown>;
+    body.id = responseId;
+    body.output = [
+      ...output,
+      { type: 'message', id: `msg_${responseId}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answer, annotations: [] }] },
+    ];
+    return rec;
+  }
+  const said = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
+  const bodiesFor = (model: string) => sentFor(fake, model).map((s) => JSON.parse(s.body.toString('utf8')));
+
+  it('writes out a conversation that follows previous_response_id from the folder’s recordings, and replays it on each model', async () => {
+    const r1 = turn('Let us talk about gardening.', 'resp_g1', 'Gardening is fun.');
+    const r2 = turn([{ role: 'user', content: 'Tell me more.' }], 'resp_g2', 'Plant in spring.', { previous_response_id: 'resp_g1' });
+    const r3 = turn('And then?', 'resp_g3', 'Water often.', { previous_response_id: 'resp_g2' });
+    const w = await world([r1, r2, r3]);
+    const same = target('openai', 'fake-conv-same');
+    const converted = target('anthropic', 'fake-conv-conv');
+    const { estimate, results } = await replay(w, [same, converted]);
+    expect(estimate.cannotReplay).toEqual([]);
+    expect(estimate.requests).toBe(6);
+    expect(estimate.rebuilt).toBe(2);
+
+    const third = bodiesFor(same.model).find((body) => JSON.stringify(body.input).includes('And then?'))!;
+    expect(third.previous_response_id).toBeUndefined();
+    // the earlier turns' instructions are not carried over by the API, so only this call's
+    expect(third.instructions).toBe(SYSTEM);
+    expect(third.input).toEqual([
+      { role: 'user', content: 'Let us talk about gardening.' },
+      said('Gardening is fun.'),
+      { role: 'user', content: 'Tell me more.' },
+      said('Plant in spring.'),
+      { role: 'user', content: 'And then?' },
+    ]);
+    const thirdOnClaude = bodiesFor(converted.model).find((body) => JSON.stringify(body.messages).includes('And then?'))!;
+    expect(thirdOnClaude.messages.map((m: any) => [m.role, m.content.map((c: any) => c.text).join('')])).toEqual([
+      ['user', 'Let us talk about gardening.'],
+      ['assistant', 'Gardening is fun.'],
+      ['user', 'Tell me more.'],
+      ['assistant', 'Plant in spring.'],
+      ['user', 'And then?'],
+    ]);
+    for (const t of [same, converted]) {
+      expect(resultFor(results, r1.id, t).notCarriedOver.join(' ')).not.toContain('previous_response_id');
+      expect(resultFor(results, r3.id, t)).toMatchObject({ status: 'ok' });
+      expect(resultFor(results, r3.id, t).notCarriedOver).toContain(
+        'previous_response_id: the conversation was written out from 2 earlier calls recorded in this folder, so the request is not the one recorded, byte for byte',
+      );
+    }
+  });
+
+  it('fills in item_reference items from the answers recorded here, and leaves out reasoning kept at the provider', async () => {
+    const r1 = turn('Chat turn one', 'resp_i1', 'Answer one', {}, [{ type: 'reasoning', id: 'rs_i1', summary: [] }]);
+    const r2 = turn(
+      [
+        { role: 'user', content: 'Chat turn one' },
+        { type: 'item_reference', id: 'rs_i1' },
+        { type: 'item_reference', id: 'msg_resp_i1' },
+        { role: 'user', content: 'Chat turn two: and then?' },
+      ],
+      'resp_i2',
+      'Answer two',
+    );
+    const w = await world([r1, r2]);
+    const same = target('openai', 'fake-ref-same');
+    const { estimate, results } = await replay(w, [same]);
+    expect(estimate.cannotReplay).toEqual([]);
+    const second = bodiesFor(same.model).find((body) => JSON.stringify(body.input).includes('turn two'))!;
+    expect(second.input).toEqual([{ role: 'user', content: 'Chat turn one' }, said('Answer one'), { role: 'user', content: 'Chat turn two: and then?' }]);
+    expect(resultFor(results, r2.id, same).notCarriedOver).toEqual([
+      'item_reference: 2 items were filled in from earlier calls recorded in this folder, so the request is not the one recorded, byte for byte',
+      'reasoning from earlier turns: not sent, as it is kept at the provider for the model that wrote it',
+    ]);
+  });
+
+  it('still refuses a call whose earlier turn is not recorded in the folder, with the reason', async () => {
+    const lost = turn('Where were we?', 'resp_l2', 'No idea.', { previous_response_id: 'resp_elsewhere' });
+    const ref = turn([{ type: 'item_reference', id: 'msg_elsewhere' }, { role: 'user', content: 'Go on' }], 'resp_l3', 'Hm.');
+    const w = await world([lost, ref]);
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai')]);
+    expect(estimate.cannotReplay).toEqual([
+      { callId: lost.id, reason: 'it continues an earlier response (previous_response_id) that is not among this folder’s recordings' },
+      { callId: ref.id, reason: 'it refers to items stored at the provider (item_reference) that are not among this folder’s recordings' },
+    ]);
+    expect(estimate.rebuilt).toBe(0);
+  });
+
+  it('counts the conversation as written out, not the short request that was recorded', async () => {
+    const long = 'All about tomatoes. '.repeat(2000);
+    const r1 = turn(long, 'resp_c1', 'Noted.');
+    const r2 = turn('Summarise it', 'resp_c2', 'Tomatoes.', { previous_response_id: 'resp_c1' });
+    // a count that left the earlier turns out
+    const w = await world([r1, { ...r2, usage: { inputTokens: 20, outputTokens: 5, estimated: false } }]);
+    const [t] = (await w.engine.estimate(w.groupId, [r2.id], [target('openai')])).perTarget;
+    expect(t.inputTokens).toBeGreaterThan(long.length / 4);
+    expect(t.estimated).toBe(true);
+  });
+
+  it('sends nothing for a call whose earlier turn changed after the estimate', async () => {
+    const r1 = turn('Turn one', 'resp_x1', 'First answer.');
+    const r2 = turn('Turn two', 'resp_x2', 'Second answer.', { previous_response_id: 'resp_x1' });
+    const w = await world([r1, r2]);
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai', 'fake-edited-turn')]);
+    const edited = structuredClone(r1);
+    ((edited.response.body as any).output[0].content[0] as { text: string }).text = 'A different first answer.';
+    await createStore(w.dir).saveRecording(edited);
+    const run = await w.engine.start(estimate.confirm);
+    await finished(w, run.id);
+    const results = await readResults(w, run.id);
+    expect(resultFor(results, r2.id, target('openai', 'fake-edited-turn'))).toMatchObject({ status: 'cannot-replay', reason: expect.stringContaining('changed since the estimate') });
+    expect(bodiesFor('fake-edited-turn').some((body) => JSON.stringify(body).includes('A different first answer.'))).toBe(false);
+  });
+
+  it('costs a call as a kept case when an earlier turn it is written out from is one', async () => {
+    const r1 = turn('Turn one', 'resp_k1', 'First answer.');
+    const r2 = turn('Turn two', 'resp_k2', 'Second answer.', { previous_response_id: 'resp_k1' });
+    const w = await world([r2], { cases: [r1] });
+    const estimate = await w.engine.estimate(w.groupId, [r2.id], [target('openai')]);
+    expect(estimate).toMatchObject({ cannotReplay: [], fromCases: 1, rebuilt: 1 });
+  });
+});
+
 describe('progress while a run is going (0.3, test D)', () => {
   it('rewrites run.json with what was sent, answered and failed, so another process sees the run move', async () => {
     const recs = chats(3);

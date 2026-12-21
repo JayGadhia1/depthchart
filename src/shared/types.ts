@@ -183,8 +183,17 @@ export interface Estimate {
    */
   maxRequests: number;
   cannotReplay: Array<{ callId: string; reason: string }>;
-  /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
+  /**
+   * How many of the calls counted are kept cases from depthchart/cases (a repository), not this
+   * machine's own recordings, or are written out from a conversation one of them holds.
+   */
   fromCases: number;
+  /**
+   * How many of the calls counted continue a conversation kept at the provider
+   * (previous_response_id, item_reference) and were written out from this folder's recordings:
+   * the request sent is not the one recorded, byte for byte. The counts are of what is sent.
+   */
+  rebuilt: number;
   /** How many calls recorded fewer input tokens than their request holds; the larger count is used, marked estimated. */
   undercounted: number;
   perTarget: Array<{

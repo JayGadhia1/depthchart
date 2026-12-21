@@ -9,6 +9,7 @@ import { newRecordingId } from '../store/paths.js';
 import type { StoredCall } from '../store/store.js';
 import { answerOf } from './answer.js';
 import { changeBetween } from './change.js';
+import { continues, indexConversations, rebuildConversation, type ConversationIndex } from './conversation.js';
 import { convertedOutputLimit, countedRequest, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
 import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TOOLS_OVERHEAD_TOKENS, type RequestCount } from './count.js';
 import type { Keys } from './keys.js';
@@ -28,8 +29,17 @@ export interface Estimate {
    */
   maxRequests: number;
   cannotReplay: Array<{ callId: string; reason: string }>;
-  /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
+  /**
+   * How many of the calls counted are kept cases from depthchart/cases (a repository), not this
+   * machine's own recordings, or are written out from a conversation one of them holds.
+   */
   fromCases: number;
+  /**
+   * How many of the calls counted continue a conversation kept at the provider
+   * (previous_response_id, item_reference) and were written out from this folder's recordings:
+   * the request sent is not the one recorded, byte for byte. The counts are of what is sent.
+   */
+  rebuilt: number;
   /**
    * How many calls recorded fewer input tokens than the request that will be sent holds,
    * by Depth Chart's own count; for those the larger count is used, marked as estimated.
@@ -423,7 +433,21 @@ interface ActiveRun {
   inFlightAtStop?: number;
   /** Models that answered 401 or 403, by target id, with the first such answer: nothing more is sent to them. */
   stopped: Map<string, { httpStatus: number; reason: string }>;
+  /** This folder's Responses answers by id, read the first time a call of the run needs them. */
+  conversations: () => Promise<ConversationIndex>;
 }
+
+/** A call as a replay sends it, or why it cannot be. */
+type Prepared =
+  | {
+      rec: Recording;
+      /** It is a kept case, or a turn written into it is one. */
+      kept: boolean;
+      /** For the answer's notes: what was written out from earlier calls. */
+      notes: string[];
+      rebuilt: boolean;
+    }
+  | { reason: string };
 
 /** The answers that say the key is not good for this model: every request after one would be refused the same way. */
 const REFUSED_KEY = new Set([401, 403]);
@@ -491,6 +515,26 @@ export function createEngine(deps: EngineDeps): Engine {
   /** Redacted before it is cut short, so no part of a key survives the cut. */
   const reasonOf = (text: string) => redact(text).replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
   const runs = createRunStore(deps.dir, redact);
+
+  /** Reads this folder's Responses answers once, when first asked. */
+  const conversationsOnce = (): (() => Promise<ConversationIndex>) => {
+    let index: Promise<ConversationIndex> | undefined;
+    return () => (index ??= indexConversations(deps.grouper.groups().flatMap((group) => deps.grouper.callsIn(group.id)), deps.readCall));
+  };
+
+  /**
+   * A call as a replay sends it: as recorded, or, when it leaves its conversation at the provider
+   * (previous_response_id, item_reference), with the conversation written out from this folder's
+   * recordings. A call that failed is left as it is: the gate says why it is not replayed.
+   */
+  async function prepare(call: StoredCall | null, conversations: () => Promise<ConversationIndex>): Promise<Prepared> {
+    const rec = call?.recording;
+    if (!call || !rec) return { reason: 'the recorded call could not be read' };
+    if (!continues(rec) || rec.response.status >= 400) return { rec, kept: call.kept, notes: [], rebuilt: false };
+    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall);
+    if (!rebuilt.ok) return { reason: rebuilt.reason };
+    return { rec: rebuilt.rec, kept: call.kept || rebuilt.fromKept, notes: rebuilt.notes, rebuilt: true };
+  }
 
   const emit = (run: RunFile, done: number) =>
     deps.events.emit({ type: 'run', runId: run.id, done, total: run.counts.total, status: run.status });
@@ -709,10 +753,12 @@ export function createEngine(deps: EngineDeps): Engine {
   async function replayOne(callId: string, target: Target, runId: string, run: ActiveRun, overrides: Record<string, Price>): Promise<ReplayResult | null> {
     const { signal } = run.controller;
     const call = await deps.readCall(callId).catch(() => null);
-    const rec = call?.recording;
-    const kept = call?.kept === true;
+    const prepared = await prepare(call, run.conversations);
     if (signal.aborted) return null;
-    const head = { version: 1 as const, runId, callId, target, path: rec ? pathFor(rec, target) : ('converted' as const) };
+    const rec = 'rec' in prepared ? prepared.rec : undefined;
+    const kept = 'rec' in prepared && prepared.kept;
+    const notes = 'rec' in prepared ? prepared.notes : [];
+    const head = { version: 1 as const, runId, callId, target, path: call ? pathFor(call.recording, target) : ('converted' as const) };
     const notSent = (reason: string): ReplayResult => ({
       ...head,
       status: 'cannot-replay',
@@ -729,7 +775,8 @@ export function createEngine(deps: EngineDeps): Engine {
     if (confirmed === undefined) {
       return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (run.reasons.get(callId) ?? 'the estimate did not count this call'));
     }
-    if (!rec) return notSent('the recorded call could not be read');
+    // an earlier turn gone since the estimate, say
+    if (!rec) return notSent('reason' in prepared ? prepared.reason : 'the recorded call could not be read');
     if (fingerprintOf(rec) !== confirmed) return notSent(CHANGED);
     const gate = replayable(rec, { kept });
     if (!gate.ok) return notSent(gate.reason);
@@ -795,7 +842,7 @@ export function createEngine(deps: EngineDeps): Engine {
         ...(sent.httpStatus !== undefined && { httpStatus: sent.httpStatus }),
         attempts,
         answer: null,
-        notCarriedOver: sent.notCarriedOver,
+        notCarriedOver: [...notes, ...sent.notCarriedOver],
         timing: { totalMs: sent.totalMs },
         usage: null,
         costUsd: null,
@@ -810,7 +857,7 @@ export function createEngine(deps: EngineDeps): Engine {
       attempts,
       answer: sent.answer,
       ...(sent.raw !== undefined && { raw: sent.raw }),
-      notCarriedOver: sent.notCarriedOver,
+      notCarriedOver: [...notes, ...sent.notCarriedOver],
       libraryWarnings: sent.libraryWarnings,
       timing: { totalMs: sent.totalMs },
       usage: sent.usage,
@@ -920,17 +967,25 @@ export function createEngine(deps: EngineDeps): Engine {
       /** Each call that will be sent, with the token counts it recorded. */
       const counted: Array<{ rec: Recording; recorded: Usage; kept: boolean }> = [];
       let fromCases = 0;
+      let rebuilt = 0;
+      const conversations = conversationsOnce();
       for (const id of chosen) {
-        const call = await deps.readCall(id).catch(() => null);
-        const rec = call?.recording;
-        const gate = rec ? replayable(rec, { kept: call!.kept }) : ({ ok: false, reason: 'the recorded call could not be read' } as const);
-        const fingerprint = rec && gate.ok ? fingerprintOf(rec) : null;
+        // what is counted and confirmed is what will be sent: a conversation written out in full
+        const prepared = await prepare(await deps.readCall(id).catch(() => null), conversations);
+        if ('reason' in prepared) {
+          cannotReplay.push({ callId: id, reason: prepared.reason });
+          continue;
+        }
+        const { rec, kept } = prepared;
+        const gate = replayable(rec, { kept });
+        const fingerprint = gate.ok ? fingerprintOf(rec) : null;
         if (!gate.ok) cannotReplay.push({ callId: id, reason: gate.reason });
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);
-          if (call!.kept) fromCases += 1;
-          counted.push({ rec: rec!, recorded: rec!.usage ?? estimateUsage(rec!.kind, rec!.request.body, rec!.response.body), kept: call!.kept });
+          if (kept) fromCases += 1;
+          if (prepared.rebuilt) rebuilt += 1;
+          counted.push({ rec, recorded: rec.usage ?? estimateUsage(rec.kind, rec.request.body, rec.response.body), kept });
         }
       }
 
@@ -1083,6 +1138,7 @@ export function createEngine(deps: EngineDeps): Engine {
         maxRequests: Math.max(requests, Math.min(requests * MAX_ATTEMPTS, limit)),
         cannotReplay,
         fromCases,
+        rebuilt,
         undercounted,
         perTarget,
         overCap: requests > limit,
@@ -1130,6 +1186,7 @@ export function createEngine(deps: EngineDeps): Engine {
         cap: entry.cap,
         spare: entry.cap - entry.requests,
         stopped: new Map(),
+        conversations: conversationsOnce(),
       };
       // taken as the run stops, before the requests it abandons settle and leave the count
       run.controller.signal.addEventListener('abort', () => void (run.inFlightAtStop = run.inFlight), { once: true });
