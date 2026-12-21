@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { gitInside, gitSaysNoRepository, spelledOtherwise, TRACKED_BY_GIT, trackedRecordings, trustRefusal } from '../../src/store/tracked.js';
+import { gitInside, gitSaysNoRepository, LIST_WAIT_MS, spelledOtherwise, TRACKED_BY_GIT, trackedRecordings, trustRefusal } from '../../src/store/tracked.js';
 import { tmpDir } from '../helpers.js';
 
 const hasGit = await new Promise<boolean>((resolve) => {
@@ -118,9 +118,39 @@ it('takes only git’s own first words for "not a git repository", never text a 
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' })).toBe(true);
   // a path, which a repository or its folder can name, holding the words
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: "fatal: detected dubious ownership in repository at '/tmp/x/fatal: not a git repository'\n" })).toBe(false);
-  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: something\nfatal: not a git repository\n' })).toBe(false);
+  // git's own warnings may come first (round 3); anything else may not, nor may the words come anywhere but first on the last line
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: something\nfatal: not a git repository\n' })).toBe(true);
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: a\nwarning: b\nfatal: not a git repository (or any of the parent directories): .git\n' })).toBe(true);
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'error: something else\nfatal: not a git repository\n' })).toBe(false);
+  expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'fatal: not a git repository\nwarning: after\n' })).toBe(false);
   expect(gitSaysNoRepository({ code: 128, stdout: '/somewhere\n', stderr: 'fatal: not a git repository\n' })).toBe(false);
   expect(gitSaysNoRepository({ code: 0, stdout: '', stderr: 'fatal: not a git repository\n' })).toBe(false);
+});
+
+const caseOnDisk = process.platform === 'darwin';
+
+it.skipIf(!hasGit || !caseOnDisk)('takes a --dir in another case for the folder git names, where the file system ignores case (round 3)', async () => {
+  if (!(await caseBlind())) return;
+  const parent = await tmpDir();
+  const dir = join(parent, 'MixedCase');
+  await recordingIn(join(dir, '.depthchart', 'recordings'));
+  await git(dir, 'init', '-q');
+  await git(dir, 'add', '-f', '.depthchart');
+  // typed in another case: git names the folder as the disk spells it, and they are one folder
+  expect(await trustRefusal(join(parent, 'mixedcase'))).toBe(TRACKED_BY_GIT);
+});
+
+it.skipIf(!hasGit || process.platform === 'win32')('waits up to its limit for git to list the recordings, and says when it was the limit (round 3)', async () => {
+  const dir = await tmpDir();
+  await recordingIn(join(dir, '.depthchart', 'recordings'));
+  // a git that names the folder at once, and takes its time to list it
+  const bin = await tmpDir();
+  await writeFile(join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do if [ "$a" = "rev-parse" ]; then pwd; exit 0; fi; done\nsleep 2\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  expect(await trustRefusal(dir, env, { listMs: 300 })).toBe(
+    'Depth Chart could not tell whether git tracks the recordings in .depthchart/recordings (git did not list them within 0.3 s), so it will not seal them as this machine’s own. Fix what git reports, then trust them.',
+  );
+  expect(LIST_WAIT_MS).toBe(30_000);
 });
 
 // ---- the names on disk (round 3, N-1) -----------------------------------------------

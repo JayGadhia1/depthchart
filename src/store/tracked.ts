@@ -21,14 +21,18 @@ const couldNotTell = (why: string) =>
 export const gitInside = (where: string) =>
   `There is a git repository in ${where}, as a submodule or a planted repository has: Depth Chart will not seal the recordings there as this machine’s own.`;
 
+/** How long git may take to say which repository holds the folder. */
 const GIT_WAIT_MS = 5000;
+/** How long git may take to list the recordings: a large monorepo's index takes a while to read. */
+export const LIST_WAIT_MS = 30_000;
 const SHOWN_REASON_CHARS = 200;
 /** git's options for every run: nothing a repository's settings name is run, and no lock is taken. */
 const HARDENED = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=', '--no-optional-locks'];
 
 const real = (p: string) => {
   try {
-    return realpathSync(p);
+    // the native call: it gives the names as the disk spells them, as git does (their case, on macOS)
+    return realpathSync.native(p);
   } catch {
     return path.resolve(p);
   }
@@ -96,8 +100,8 @@ function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /** runGit, waiting for it: for the one question asked where nothing can wait (which key to use). */
-function runGitSync(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): GitRun {
-  const run = spawnSync(git, [...HARDENED, ...args], { cwd, env: cleanEnv(env), timeout: GIT_WAIT_MS, maxBuffer: 1024 * 1024, windowsHide: true, encoding: 'utf8' });
+function runGitSync(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, waitMs = GIT_WAIT_MS): GitRun {
+  const run = spawnSync(git, [...HARDENED, ...args], { cwd, env: cleanEnv(env), timeout: waitMs, maxBuffer: 1024 * 1024, windowsHide: true, encoding: 'utf8' });
   const out = { stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
   const failure = run.error as (NodeJS.ErrnoException & { code?: string }) | undefined;
   if (failure?.code === 'ENOENT') return { code: 'missing', ...out };
@@ -107,10 +111,10 @@ function runGitSync(git: string, args: string[], cwd: string, env: NodeJS.Proces
   return { code: run.status ?? 'no exit code', ...out };
 }
 
-function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<GitRun> {
+function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, waitMs = GIT_WAIT_MS): Promise<GitRun> {
   const clean = cleanEnv(env);
   return new Promise((resolve) => {
-    execFile(git, [...HARDENED, ...args], { cwd, env: clean, timeout: GIT_WAIT_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(git, [...HARDENED, ...args], { cwd, env: clean, timeout: waitMs, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       const out = { stdout: String(stdout), stderr: String(stderr) };
       if (!err) return resolve({ code: 0, ...out });
       const failed = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null; code?: unknown };
@@ -124,16 +128,19 @@ function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv
 
 /**
  * Whether git said only that the folder is in no repository: it failed, printed nothing, and its
- * message starts with git's own words. A message that holds them further on (a path in it can say
- * anything) is some other failure.
+ * last line starts with git's own words, after nothing but git's own warnings. A message that holds
+ * the words anywhere else (a path in it can say anything) is some other failure.
  */
 export function gitSaysNoRepository(run: { code: number | string; stdout: string; stderr: string }): boolean {
-  return typeof run.code === 'number' && run.code !== 0 && run.stdout === '' && /^fatal: not a git repository\b[^\n]*\n?$/.test(run.stderr);
+  if (typeof run.code !== 'number' || run.code === 0 || run.stdout !== '') return false;
+  const lines = run.stderr.replace(/\n$/, '').split('\n');
+  const last = lines.pop() ?? '';
+  return /^fatal: not a git repository\b/.test(last) && lines.every((line) => line.startsWith('warning: '));
 }
 
 /** git's first words on what went wrong, printable and short. */
-function reasonOf(run: GitRun): string {
-  if (run.code === 'timeout') return `git did not answer within ${GIT_WAIT_MS / 1000} s`;
+function reasonOf(run: GitRun, waitMs = GIT_WAIT_MS, doing = 'answer'): string {
+  if (run.code === 'timeout') return `git did not ${doing} within ${waitMs / 1000} s`;
   const first = run.stderr.split('\n').find((line) => line.trim() !== '') ?? `git exited with ${String(run.code)}`;
   return first.replace(/^(fatal|error): /i, '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, SHOWN_REASON_CHARS);
 }
@@ -166,7 +173,7 @@ export function fileTrackedSync(dir: string, file: string, env: NodeJS.ProcessEn
  * .depthchart, and must hold that folder; the recordings are then listed from its top, in any
  * case of their names and in submodules. Not in a repository, or no git: false.
  */
-export async function trackedRecordings(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean | { unknown: string }> {
+export async function trackedRecordings(dir: string, env: NodeJS.ProcessEnv = process.env, opts: TrustOptions = {}): Promise<boolean | { unknown: string }> {
   const git = findGit(dir, env);
   if (!git) return false;
   const top = await runGit(git, ['rev-parse', '--show-toplevel'], dir, env);
@@ -179,10 +186,11 @@ export async function trackedRecordings(dir: string, env: NodeJS.ProcessEnv = pr
   const project = real(dir);
   if (!within(project, root)) return { unknown: 'git named a top folder that does not hold this folder' };
   const recordings = path.relative(root, path.join(project, RECORDINGS_DIR)).split(path.sep).join('/');
-  const listed = await runGit(git, ['ls-files', '-z', '--recurse-submodules', '--', `:(icase)${recordings}`], root, env);
+  const listMs = opts.listMs ?? LIST_WAIT_MS;
+  const listed = await runGit(git, ['ls-files', '-z', '--recurse-submodules', '--', `:(icase)${recordings}`], root, env, listMs);
   // a list too long to read whole still lists some
   if (listed.code === 'too much output') return true;
-  if (listed.code !== 0) return { unknown: reasonOf(listed) };
+  if (listed.code !== 0) return { unknown: reasonOf(listed, listMs, 'list them') };
   return listed.stdout.length > 0;
 }
 
@@ -245,12 +253,17 @@ function misspelled(dir: string): string | null {
  * or its recordings folder (a submodule, or one planted there to answer for them); git tracking
  * any of them; or git there and unable to say.
  */
-export async function trustRefusal(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+/** Tests only: how long git may take to list the recordings (LIST_WAIT_MS unless given). */
+export interface TrustOptions {
+  listMs?: number;
+}
+
+export async function trustRefusal(dir: string, env: NodeJS.ProcessEnv = process.env, opts: TrustOptions = {}): Promise<string | null> {
   const marked = gitMarks(path.join(dir, DEPTHCHART_DIR), '.depthchart') ?? gitMarks(path.join(dir, RECORDINGS_DIR), '.depthchart/recordings');
   if (marked) return gitInside(marked);
   const odd = misspelled(dir);
   if (odd) return spelledOtherwise(odd);
-  const tracked = await trackedRecordings(dir, env);
+  const tracked = await trackedRecordings(dir, env, opts);
   if (tracked === true) return TRACKED_BY_GIT;
   if (tracked === false) return null;
   return couldNotTell(tracked.unknown);
