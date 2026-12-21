@@ -80,6 +80,17 @@ function portOf(text: string): number {
   return port;
 }
 
+/**
+ * A number option given a negative number (`--port -1`), which parseArgs would read as another
+ * option and refuse in words of its own: said as any other bad value of it is.
+ */
+function negativeValues(argv: string[], checks: Record<string, (value: string) => unknown>): void {
+  for (let i = 0; i < argv.length - 1; i += 1) {
+    const check = Object.hasOwn(checks, argv[i]) ? checks[argv[i]] : undefined;
+    if (check && /^-\d/.test(argv[i + 1])) check(argv[i + 1]);
+  }
+}
+
 function wholeNumber(text: string, flag: string, max: number): number {
   const n = /^\d+$/.test(text) ? Number(text) : NaN;
   if (!Number.isSafeInteger(n) || n < 1 || n > max) {
@@ -122,6 +133,7 @@ export interface CliOptions {
 
 /** `depthchart [start] [options]`, without the command word. */
 export function parseCliArgs(argv: string[], cwd: string): CliOptions {
+  negativeValues(argv, { '--port': portOf });
   const { values, positionals } = read(() =>
     parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...GOOGLE_UPSTREAM, 'no-open': { type: 'boolean' }, ...HELP } }),
   );
@@ -179,6 +191,7 @@ export function parseRunArgs(argv: string[], cwd: string): RunOptions {
   const split = argv.indexOf('--');
   const own = split === -1 ? argv : argv.slice(0, split);
   const command = split === -1 ? [] : argv.slice(split + 1);
+  negativeValues(own, { '--port': portOf });
   const { values, positionals } = read(() =>
     parseArgs({ args: own, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...GOOGLE_UPSTREAM, ...HELP } }),
   );
@@ -220,10 +233,13 @@ export interface DemoOptions {
 export function parseDemoArgs(argv: string[], cwd: string): DemoOptions {
   const given = argv.map((arg) => arg.split('=')[0]).find((arg) => ['--openai-upstream', '--anthropic-upstream', '--google-upstream'].includes(arg));
   if (given) throw new CliUsageError(`The demo sends every call to its own fake provider, so it takes no ${given}.`);
+  negativeValues(argv, { '--port': portOf });
   const { values, positionals } = read(() =>
     parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, 'no-open': { type: 'boolean' }, ...HELP } }),
   );
   if (positionals.length > 0) throw new CliUsageError(`Unexpected argument: ${shown(positionals[0])}`);
+  // what --dir "$UNSET" gives: taken as the current folder, it would put the demo in a project
+  if (values.dir !== undefined && values.dir.trim() === '') throw new CliUsageError('--dir was given an empty name. Name a folder, or leave --dir out for a new one.');
   const port = values.port === undefined ? null : portOf(values.port);
   // an app set up for a real Depth Chart would send its calls, key and all, to the demo
   if (port === DEFAULT_PORT) throw new CliUsageError(`The demo will not use port ${DEFAULT_PORT}, where apps look for a real Depth Chart. Choose another with --port, or leave it out.`);
@@ -305,6 +321,7 @@ function targetOf(text: string): Target {
 }
 
 export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
+  negativeValues(argv, { '--limit': (value) => wholeNumber(value, '--limit', Number.MAX_SAFE_INTEGER), '--cap': (value) => wholeNumber(value, '--cap', MAX_CAP) });
   const { values, positionals } = read(() =>
     parseArgs({
       args: argv,

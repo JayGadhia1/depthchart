@@ -22,6 +22,8 @@ const SEAL_PREFIX = 'hmac-sha256:';
 const CONTEXT = 'depthchart recording seal v1\n';
 /** Mixed into the seal of each entry of .depthchart/kept.json, which is not a recording's either. */
 const KEPT_CONTEXT = 'depthchart kept ledger v1\n';
+/** Mixed into the seal of the demo's mark, .depthchart/demo.json. */
+const DEMO_CONTEXT = 'depthchart demo mark v1\n';
 const KEY_FILE_BYTES = 4096;
 
 export interface Sealer {
@@ -39,6 +41,13 @@ export interface Sealer {
    * a case kept now would be vouched for only until the restart, and nothing kept before is.
    */
   verifyKept(id: string, sha256: string, seal: unknown): boolean;
+  /**
+   * The seal of the demo's mark, .depthchart/demo.json: the demo made these recordings in the
+   * folder, all of its calls or not yet. The mark sits in .depthchart, which a repository can commit.
+   */
+  sealDemo(mark: { ids: string[]; complete: boolean }): string;
+  /** Whether `seal` is this machine's seal of that mark. Never with a key for this session only, as verifyKept. */
+  verifyDemo(mark: { ids: string[]; complete: boolean }, seal: unknown): boolean;
   /** Why the key could not be kept in the config folder, in a sentence; null when it is. */
   problem(): string | null;
   /** Something about the key the user should hear of, which does not stop it being used; null when nothing. */
@@ -186,11 +195,15 @@ function sameSeal(seal: unknown, wanted: Buffer): boolean {
 function sealerWith(key: () => Buffer, problem: () => string | null, notice: () => string | null): Sealer {
   const mac = (recording: object) => createHmac('sha256', key()).update(CONTEXT).update(JSON.stringify(recording)).digest();
   const keptMac = (id: string, sha256: string) => createHmac('sha256', key()).update(KEPT_CONTEXT).update(JSON.stringify([id, sha256])).digest();
+  const demoMac = (mark: { ids: string[]; complete: boolean }) =>
+    createHmac('sha256', key()).update(DEMO_CONTEXT).update(JSON.stringify([[...mark.ids].sort(), mark.complete === true])).digest();
   return {
     seal: (recording) => `${SEAL_PREFIX}${mac(recording).toString('hex')}`,
     verify: (recording, seal) => sameSeal(seal, mac(recording)),
     sealKept: (id, sha256) => `${SEAL_PREFIX}${keptMac(id, sha256).toString('hex')}`,
     verifyKept: (id, sha256, seal) => problem() === null && sameSeal(seal, keptMac(id, sha256)),
+    sealDemo: (mark) => `${SEAL_PREFIX}${demoMac(mark).toString('hex')}`,
+    verifyDemo: (mark, seal) => problem() === null && sameSeal(seal, demoMac(mark)),
     problem,
     notice,
   };

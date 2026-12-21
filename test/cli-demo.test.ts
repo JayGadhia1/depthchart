@@ -12,8 +12,10 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { main, type CliIo } from '../src/cli.js';
 import { parseDemoArgs } from '../src/cli/args.js';
-import { DEMO_MARK, DEMO_TIPS, demoCommand, type DemoSettings } from '../src/cli/demo.js';
+import { DEMO_MARK, DEMO_PORT, DEMO_TIPS, demoCommand, openAgainCommand, type DemoSettings } from '../src/cli/demo.js';
+import { recordedIds } from '../src/demo/mark.js';
 import { fullHelp, helpFor } from '../src/cli/help.js';
+import { DEMO_FOLDER_WARNING } from '../src/cli/replay.js';
 import { startFakeProvider, type FakeProvider, type FakeProviderOptions } from '../src/demo/fake.js';
 import { DEMO_FAKE_OPTIONS, DEMO_KEY, PROVIDER_VARIABLES } from '../src/demo/settings.js';
 import { recordedSince } from '../src/store/store.js';
@@ -255,7 +257,7 @@ it('makes a new folder under the system’s temporary folder when given none, sa
   expect(t.opened).toEqual([at.url]);
   t.signals.emit('SIGINT');
   expect(await at.run).toBe(0);
-  expect(t.err).toContain(`The demo has stopped. Its recordings are in ${folder}`);
+  expect(t.err[0]).toBe(`The demo has stopped. Its recordings are in ${folder}, a temporary folder you can delete.`);
 }, 30_000);
 
 it('opens a folder it made again without sending its calls twice', async () => {
@@ -266,7 +268,10 @@ it('opens a folder it made again without sending its calls twice', async () => {
   expect(await once.run).toBe(0);
   const mark = JSON.parse(await readFile(join(dir, DEMO_MARK), 'utf8'));
   expect(mark.note).toMatch(/^Made by depthchart demo/);
-  expect(mark.calls).toBe(19);
+  // the recordings it made, by id, sealed with this machine's key
+  expect(mark).toMatchObject({ complete: true, seal: expect.stringMatching(/^hmac-sha256:[0-9a-f]{64}$/) });
+  expect([...mark.ids].sort()).toEqual((await recordedIds(dir)).sort());
+  expect(mark.ids).toHaveLength(19);
 
   const again = terminal();
   const s = settings();
@@ -292,9 +297,9 @@ async function realCall(dir: string): Promise<void> {
   await app.close();
 }
 
-const notTheDemos = (dir: string) => `${dir} holds recordings that are not the demo's own. Name an empty folder with --dir, or leave --dir out for a new one.`;
+const notTheDemos = (dir: string) => `${dir} is not empty, and not a folder the demo made. Name an empty folder with --dir, or leave --dir out for a new one.`;
 
-it('refuses a folder that holds recordings the demo did not make, and starts nothing', async () => {
+it('refuses a folder that holds recordings the demo did not make, or anything at all, and starts nothing', async () => {
   const dir = await tmpDir();
   await realCall(dir);
   const t = terminal();
@@ -306,7 +311,23 @@ it('refuses a folder that holds recordings the demo did not make, and starts not
   const viaMain = terminal();
   expect(await main(['demo', '--no-open', '--dir', join(dir, 'sub', '..')], viaMain.io)).toBe(2);
   expect(viaMain.err[0]).toBe(notTheDemos(dir));
-});
+
+  // a project's folder with nothing recorded yet, and an empty name (what --dir "$UNSET" gives)
+  const project = await tmpDir();
+  await writeFile(join(project, 'package.json'), '{}');
+  await expect(demoCommand(['--no-open', '--dir', project], t.io, project, s.settings)).rejects.toThrow(notTheDemos(project));
+  const unset = terminal();
+  expect(await main(['demo', '--no-open', '--dir', ''], unset.io)).toBe(2);
+  expect(unset.err[0]).toBe('--dir was given an empty name. Name a folder, or leave --dir out for a new one.');
+  expect(s.asked).toEqual([]);
+  // what a system leaves in a folder by itself does not count
+  const finder = await tmpDir();
+  await writeFile(join(finder, '.DS_Store'), '');
+  const fresh = terminal();
+  const at = await started(fresh, demoCommand(['--no-open', '--dir', finder], fresh.io, finder, settings().settings));
+  fresh.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+}, 30_000);
 
 it('refuses a folder it made once more is recorded there, and an earlier version’s recordings', async () => {
   const dir = await tmpDir();
@@ -378,27 +399,42 @@ it('stops, saying why, when a sample call fails', async () => {
   expect(await demoCommand(['--no-open', '--dir', dir], t.io, dir, settingsGone)).toBe(1);
   // the server's own line on what went wrong, then the demo's
   expect(t.err[0]).toMatch(/^Depth Chart: could not reach http:\/\/127\.0\.0\.1:\d+; the app's call failed and was not recorded\.$/);
-  expect(t.err[1]).toBe('The demo stopped: The summarize-ticket call was answered with 502.');
-  // the folder does not hold the demo's calls, so nothing says to open it again
-  expect(t.err.at(-1)).toBe(`The demo has stopped. Its recordings are in ${await realpath(dir)}`);
+  expect(t.err[1]).toMatch(/^The demo stopped: The [a-z-]+ call was answered with 502\.$/);
+  // the folder does not hold all the demo's calls, so nothing says to open it again
+  expect(t.err.at(-1)).toBe(`The demo has stopped before its calls were all sent: ${await realpath(dir)} holds only some of them. To start again, delete its .depthchart folder.`);
   expect(t.out).not.toContain('Press Ctrl+C to stop.');
 });
 
-it('stops at Ctrl+C while its calls are still being sent, and never offers the half-made folder again', async () => {
+it('stops at Ctrl+C while its calls are still being sent, and says what the half-made folder is when it is named again', async () => {
   const dir = await tmpDir();
   const t = terminal();
   // the fake answers in the demo's own times: 19 calls take seconds
   const slow: DemoSettings = { uiDir: FIXTURE_UI_DIR, startFake: (options) => startFakeProvider({ ...options, remember: false }) };
   const run = demoCommand(['--no-open', '--dir', dir], t.io, dir, slow);
-  await waitFor(() => t.out.some((line) => line.startsWith('Sending')), 10_000);
+  // once some, not all, are recorded
+  await waitFor(async () => t.out.some((line) => line.startsWith('Sending')) && (await recordedIds(dir)).length > 0, 10_000);
   t.signals.emit('SIGINT');
   expect(await run).toBe(0);
   expect(t.out).not.toContain('Press Ctrl+C to stop.');
-  expect(t.err).toEqual([`The demo has stopped. Its recordings are in ${await realpath(dir)}`]);
-  // stopped part way: not all of the calls were sent, and the folder is not marked as the demo's
+  expect(t.err).toEqual([`The demo has stopped before its calls were all sent: ${await realpath(dir)} holds only some of them. To start again, delete its .depthchart folder.`]);
+  // stopped part way: not all of the calls were sent
   expect(await recordedSince(dir, new Date(0))).toBeLessThan(19);
-  await expect(readFile(join(dir, DEMO_MARK))).rejects.toThrow();
-}, 20_000);
+  const again = settings();
+  await expect(demoCommand(['--no-open', '--dir', dir], terminal().io, dir, again.settings)).rejects.toThrow(
+    `${dir} holds a demo that was stopped before its calls were all sent: delete its .depthchart folder or name another folder.`,
+  );
+  expect(again.asked).toEqual([]);
+
+  // in a folder of its own, stopped part way, the folder goes
+  const own = terminal();
+  const ownRun = demoCommand(['--no-open'], own.io, process.cwd(), slow);
+  await waitFor(() => own.out.some((line) => line.startsWith('Sending')), 10_000);
+  const folder = /^ {2}Folder: +(.+)$/.exec(own.out.find((line) => line.startsWith('  Folder:'))!)![1];
+  own.signals.emit('SIGINT');
+  expect(await ownRun).toBe(0);
+  expect(own.err).toEqual(['The demo has stopped before its calls were all sent, so its temporary folder is removed.']);
+  await expect(lstat(folder)).rejects.toThrow();
+}, 30_000);
 
 // a folder someone else prepared (a cloned repository) can hold links where the demo writes
 it.skipIf(process.platform === 'win32')('writes its mark over a link planted in its place, never through it', async () => {
@@ -414,7 +450,7 @@ it.skipIf(process.platform === 'win32')('writes its mark over a link planted in 
   expect(await readFile(outside, 'utf8')).toBe('the user’s own file\n');
   // the mark is a file of its own now, and the folder opens again
   expect((await lstat(join(dir, DEMO_MARK))).isFile()).toBe(true);
-  expect(JSON.parse(await readFile(join(dir, DEMO_MARK), 'utf8')).calls).toBe(19);
+  expect(JSON.parse(await readFile(join(dir, DEMO_MARK), 'utf8')).ids).toHaveLength(19);
 }, 30_000);
 
 it('refuses a .depthchart that is a link, writing nothing through it', async () => {
@@ -463,7 +499,7 @@ it('refuses port 4664, where apps look for a real Depth Chart', async () => {
 
 it('gives its server none of the environment, only the demo’s made-up key', async () => {
   const src = await readFile('src/cli/demo.ts', 'utf8');
-  const call = src.slice(src.indexOf('server = await startServer({'), src.indexOf('});', src.indexOf('server = await startServer({')));
+  const call = src.slice(src.indexOf('    startServer({'), src.indexOf('});', src.indexOf('    startServer({')));
   expect(call).toContain('env: {},');
   expect(call).toContain('openaiUpstream: fake.openaiBase,');
   expect(call).toContain('anthropicUpstream: fake.anthropicBase,');
@@ -476,7 +512,7 @@ it('has its help, and a line in the full help', async () => {
   expect(await main(['demo', '--help'], t.io)).toBe(0);
   expect(t.out).toEqual([helpFor('demo')]);
   expect(helpFor('demo')).toMatch(/^depthchart demo \[--dir <path>\] \[--port <n>\] \[--no-open\]\n/);
-  expect(fullHelp()).toContain('  depthchart demo [--dir <path>] [--no-open]   Try it with fake models: no key, nothing billed');
+  expect(fullHelp()).toContain('  depthchart demo [--dir <path>] [--port <n>] [--no-open]\n                                               Try it with fake models: no key, nothing billed');
 });
 
 it('quotes a folder with a space when it says how to open it again', async () => {
@@ -487,5 +523,103 @@ it('quotes a folder with a space when it says how to open it again', async () =>
   const at = await started(t, demoCommand(['--no-open', '--dir', dir], t.io, parent, settings().settings));
   t.signals.emit('SIGINT');
   expect(await at.run).toBe(0);
-  expect(t.err.at(-1)).toBe(`To open them again: depthchart demo --dir "${dir}"`);
+  expect(t.err.at(-1)).toBe(`To open them again: ${openAgainCommand(dir)}`);
+  expect(openAgainCommand(dir)).toBe(process.platform === 'win32' ? `depthchart demo --dir "${dir}"` : `depthchart demo --dir '${dir}'`);
+}, 30_000);
+
+it('quotes a folder so that pasting the line runs no part of its name, or offers no line at all', () => {
+  // POSIX shells: single quotes, each of its own closed, escaped and opened again
+  expect(openAgainCommand('/tmp/plain-folder_1.2', 'linux')).toBe('depthchart demo --dir /tmp/plain-folder_1.2');
+  expect(openAgainCommand('/tmp/my demo', 'darwin')).toBe("depthchart demo --dir '/tmp/my demo'");
+  expect(openAgainCommand('/tmp/$(touch pwned)', 'linux')).toBe("depthchart demo --dir '/tmp/$(touch pwned)'");
+  expect(openAgainCommand('/tmp/\`id\`', 'linux')).toBe("depthchart demo --dir '/tmp/\`id\`'");
+  expect(openAgainCommand("/tmp/it's \"here\"", 'linux')).toBe("depthchart demo --dir '/tmp/it'\\''s \"here\"'");
+  // Windows: double quotes, and no line at all for what cmd or PowerShell reads inside them
+  expect(openAgainCommand('C:\\Users\\me\\demo', 'win32')).toBe('depthchart demo --dir C:\\Users\\me\\demo');
+  expect(openAgainCommand('C:\\Users\\Jay G\\demo', 'win32')).toBe('depthchart demo --dir "C:\\Users\\Jay G\\demo"');
+  for (const dir of ['C:\\a"b', 'C:\\%TEMP%', 'C:\\$(x)', 'C:\\a\`b']) expect(openAgainCommand(dir, 'win32'), dir).toBeNull();
+});
+
+it('listens on 4665 when it is free, and on any free port when it is taken', async () => {
+  expect(DEMO_PORT).toBe(4665);
+  // 4665 held here (if nobody else holds it already): the demo takes another
+  const holder = http.createServer();
+  await new Promise<void>((resolve) => holder.once('error', () => resolve()).listen(DEMO_PORT, '127.0.0.1', resolve));
+  cleanup.push(() => new Promise((resolve) => holder.close(() => resolve(undefined))));
+  const dir = await tmpDir();
+  const t = terminal();
+  const at = await started(t, demoCommand(['--no-open', '--dir', dir], t.io, dir, settings().settings));
+  expect(new URL(at.url).port).not.toBe(String(DEMO_PORT));
+  t.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+  // a negative port is said as any other bad one is
+  const negative = terminal();
+  expect(await main(['demo', '--no-open', '--port', '-1'], negative.io)).toBe(2);
+  expect(negative.err[0]).toBe('--port must be a whole number from 1 to 65535, got: -1');
+  const start = terminal();
+  expect(await main(['start', '--no-open', '--port', '-1'], start.io)).toBe(2);
+  expect(start.err[0]).toBe('--port must be a whole number from 1 to 65535, got: -1');
+}, 30_000);
+
+it('counts the calls on one line in a terminal, then opens the app once they are all in', async () => {
+  const dir = await tmpDir();
+  const t = terminal();
+  const lines: Array<{ line: string; last: boolean }> = [];
+  const order: string[] = [];
+  t.io.progress = (line, last = false) => void (lines.push({ line, last }), order.push('progress'));
+  t.io.open = (url) => void (t.opened.push(url), order.push('open'));
+  const at = await started(t, demoCommand(['--dir', dir], t.io, dir, settings().settings));
+  const sending = 'Sending a sample app’s 19 calls through Depth Chart…';
+  expect(lines[0]).toEqual({ line: `${sending} 0 of 19`, last: false });
+  expect(lines.at(-1)).toEqual({ line: `${sending} 19 of 19`, last: true });
+  expect(lines).toHaveLength(20);
+  expect(t.out).not.toContain(sending);
+  expect(order.at(-1)).toBe('open');
+  expect(t.opened).toEqual([at.url]);
+  t.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+}, 30_000);
+
+it('has replay say, before its estimate, that a demo folder holds the demo’s sample calls', async () => {
+  const dir = await tmpDir();
+  const t = terminal();
+  const at = await started(t, demoCommand(['--no-open', '--dir', dir], t.io, dir, settings().settings));
+  t.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+  const fake = await startFakeProvider({});
+  cleanup.push(() => fake.close());
+  const replay = terminal({ OPENAI_API_KEY: 'fake-key-for-a-replay-test-only' });
+  replay.io.ask = async () => 'n';
+  const argv = ['replay', 'Extract the invoice fields from the text the user sends…', '--dir', dir, '--on', 'openai:fake-terse', '--openai-upstream', fake.openaiBase];
+  expect(await main(argv, replay.io)).toBe(0);
+  expect(replay.err).toContain(DEMO_FOLDER_WARNING);
+  expect(DEMO_FOLDER_WARNING).toBe('These are depthchart demo’s sample calls, recorded on its fake models. A replay here sends them to the providers you name, billed to your keys.');
+  expect(replay.out).toContain('Nothing was sent.');
+}, 30_000);
+
+it('opens a folder again only when this machine sealed its mark, and everything in it is what the mark lists', async () => {
+  const dir = await tmpDir();
+  const t = terminal();
+  const at = await started(t, demoCommand(['--no-open', '--dir', dir], t.io, dir, settings().settings));
+  t.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+  const mark = JSON.parse(await readFile(join(dir, DEMO_MARK), 'utf8'));
+  const refused = async () => {
+    const s = settings();
+    await expect(demoCommand(['--no-open', '--dir', dir], terminal().io, dir, s.settings)).rejects.toThrow(notTheDemos(dir));
+    expect(s.asked).toEqual([]);
+  };
+  // the ids changed, or the seal: a mark another machine wrote, or a repository planted
+  await writeFile(join(dir, DEMO_MARK), JSON.stringify({ ...mark, ids: mark.ids.slice(1) }));
+  await refused();
+  await writeFile(join(dir, DEMO_MARK), JSON.stringify({ ...mark, seal: `hmac-sha256:${'0'.repeat(64)}` }));
+  await refused();
+  await writeFile(join(dir, DEMO_MARK), JSON.stringify({ ids: mark.ids, complete: true }));
+  await refused();
+  // put back as it was, it opens
+  await writeFile(join(dir, DEMO_MARK), JSON.stringify(mark));
+  const again = terminal();
+  const twice = await started(again, demoCommand(['--no-open', '--dir', dir], again.io, dir, settings().settings));
+  again.signals.emit('SIGINT');
+  expect(await twice.run).toBe(0);
 }, 30_000);

@@ -1,3 +1,4 @@
+import { hasMark } from '../demo/mark.js';
 import { anthropicRoot } from '../proxy/upstream.js';
 import { bareUpstream, safeUpstream } from '../record/redact.js';
 import { createEngine, MAX_CAP, RunRefusedError, type Estimate } from '../replay/engine.js';
@@ -17,6 +18,10 @@ import { STOPPING } from './start.js';
 import { duration, plural, safeJson, shown, table, usd, type CliIo } from './io.js';
 
 const PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
+
+/** Said before the estimate in a folder `depthchart demo` made. */
+export const DEMO_FOLDER_WARNING =
+  'These are depthchart demo’s sample calls, recorded on its fake models. A replay here sends them to the providers you name, billed to your keys.';
 
 /** Calls listed by id when they cannot be replayed; the rest are counted. */
 const LISTED = 10;
@@ -267,6 +272,8 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
     return 2;
   }
   for (const warning of upstreamWarnings(opts)) io.err(warning);
+  // a folder `depthchart demo` made: its calls are a sample app's, recorded on fake models
+  if (await hasMark(opts.dir)) io.err(DEMO_FOLDER_WARNING);
   const googleAddress = opts.googleUpstream ?? settings.googleUpstream;
   const google = googleAddress === undefined ? null : bareUpstream(new URL(googleAddress));
 

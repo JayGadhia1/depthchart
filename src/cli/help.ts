@@ -30,11 +30,13 @@ const SECTIONS: Record<Command, string> = {
   Tries Depth Chart with no key and no app. Starts a fake model provider on this machine, sends a
   sample app's 19 calls through Depth Chart, and opens it in your browser to replay them. The
   models are fake and the prices made up: nothing leaves this machine, and nothing is billed.
-  Keys and provider addresses in your environment are never read.
+  Keys and provider addresses in your environment are never read. Like any first use of Depth
+  Chart, it uses this machine's recording key, and makes one if there is none.
 
-  --dir <path>                Folder for the demo's recordings (default: a new one in the temporary
-                              folder); a folder holding recordings the demo did not make is refused
-  --port <n>                  Port to listen on (default: any free port)
+  --dir <path>                Folder for the demo's recordings: an empty one, or one the demo made
+                              (default: a new one in the temporary folder)
+  --port <n>                  Port to listen on (default 4665, or any free port when it is taken;
+                              never 4664, where apps look for a real Depth Chart)
   --no-open                   Do not open the browser`,
 
   status: `depthchart status [--dir <path>] [--json]
@@ -120,7 +122,8 @@ export function fullHelp(): string {
 Usage:
   depthchart [start] [options]                 Record, and show the calls in your browser
   depthchart run [options] -- <command...>     Run a command and record its model calls
-  depthchart demo [--dir <path>] [--no-open]   Try it with fake models: no key, nothing billed
+  depthchart demo [--dir <path>] [--port <n>] [--no-open]
+                                               Try it with fake models: no key, nothing billed
   depthchart status [--dir <path>] [--json]    What is recorded, and whether Depth Chart is running
   depthchart groups [--dir <path>] [--json]    The prompts recorded
   depthchart calls <prompt> [options]          The calls of one prompt

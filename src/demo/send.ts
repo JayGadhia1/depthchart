@@ -44,33 +44,67 @@ function sampleRequest(prompt: Prompt, input: string, key: string): SampleReques
   return { path: '/openai/v1/chat/completions', headers, body };
 }
 
+/** How many of the sample app's prompts are sent at once; each prompt's calls go one after another. */
+export const SAMPLE_LANES = 3;
+
+/**
+ * Why a request got no answer, in a few words: fetch says only "fetch failed", and the reason is
+ * its cause's (ECONNREFUSED, a reset, a timeout).
+ */
+export function whyNotSent(err: unknown): string {
+  const cause = (err as { cause?: { code?: unknown; message?: unknown } } | null)?.cause;
+  if (cause && typeof cause.code === 'string') return cause.code;
+  if (cause && typeof cause.message === 'string' && cause.message !== '') return cause.message;
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * Makes every sample call through the Depth Chart at `url` (http://127.0.0.1:<port>), reading
- * each answer to its end so that it is recorded, and resolves with how many it made. Throws at
- * the first call that cannot be sent or is not answered with success, naming its prompt.
+ * each answer to its end so that it is recorded, and resolves with how many it made. A few prompts
+ * go at once (SAMPLE_LANES), each prompt's calls in order, so that every prompt is named after its
+ * first call as the sample app's are. `onSent` hears the count after each call. Throws at the first
+ * call that cannot be sent or is not answered with success, naming its prompt, and sends no more.
  */
-export async function sendSampleCalls(url: string, opts: { key: string; signal?: AbortSignal }): Promise<number> {
+export async function sendSampleCalls(url: string, opts: { key: string; signal?: AbortSignal; onSent?: (made: number) => void }): Promise<number> {
   let made = 0;
-  for (const prompt of PROMPTS) {
-    for (const input of prompt.inputs) {
-      const { path, headers, body } = sampleRequest(prompt, input, opts.key);
-      let res: Response;
-      try {
-        res = await directFetch(`${url}${path}`, {
-          method: 'POST',
-          headers: { ...headers, 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: opts.signal,
-        });
-      } catch (err) {
-        if (opts.signal?.aborted) throw err;
-        throw new Error(`The ${prompt.name} call could not be sent: ${err instanceof Error ? err.message : String(err)}`);
+  const queue = [...PROMPTS];
+  // the first failure stops the other lanes too, and is the one said
+  const failed = new AbortController();
+  const signal = opts.signal ? AbortSignal.any([opts.signal, failed.signal]) : failed.signal;
+  let firstError: { error: unknown } | null = null;
+  const lane = async () => {
+    try {
+      for (let prompt = queue.shift(); prompt && !signal.aborted; prompt = queue.shift()) {
+        for (const input of prompt.inputs) {
+          const { path, headers, body } = sampleRequest(prompt, input, opts.key);
+          let res: Response;
+          try {
+            res = await directFetch(`${url}${path}`, {
+              method: 'POST',
+              headers: { ...headers, 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+              signal,
+            });
+          } catch (err) {
+            if (signal.aborted) throw err;
+            throw new Error(`The ${prompt.name} call could not be sent: ${whyNotSent(err)}`);
+          }
+          // read to the end, a stream included: the call is recorded once its answer is whole
+          await res.arrayBuffer();
+          if (!res.ok) throw new Error(`The ${prompt.name} call was answered with ${res.status}.`);
+          made += 1;
+          opts.onSent?.(made);
+        }
       }
-      // read to the end, a stream included: the call is recorded once its answer is whole
-      await res.arrayBuffer();
-      if (!res.ok) throw new Error(`The ${prompt.name} call was answered with ${res.status}.`);
-      made += 1;
+    } catch (error) {
+      if (firstError === null && !opts.signal?.aborted) {
+        firstError = { error };
+        failed.abort();
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: SAMPLE_LANES }, lane));
+  if (opts.signal?.aborted) throw opts.signal.reason instanceof Error ? opts.signal.reason : new Error('stopped');
+  if (firstError !== null) throw (firstError as { error: unknown }).error;
   return made;
 }
