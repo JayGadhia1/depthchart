@@ -2,7 +2,7 @@
 // read from, by Depth Chart's own code and by the libraries it ships with.
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { DEMO_KEY, dropProviderVariables, PROVIDER_VARIABLES } from '../../src/demo/settings.js';
 import { ENV_NAMES } from '../../src/replay/keys.js';
@@ -40,8 +40,10 @@ it('takes out every key and address variable the libraries Depth Chart ships wit
   const require = createRequire(join(process.cwd(), 'package.json'));
   const found = new Set<string>();
   for (const name of Object.keys(pkg.dependencies)) {
-    // the folder that holds the package and, under pnpm, the packages it depends on
-    namesIn(dirname(dirname(realpathSync(require.resolve(`${name}/package.json`)))), new Set(), found);
+    // the node_modules folder that holds the package and, under pnpm, the packages it depends on
+    let dir = dirname(realpathSync(require.resolve(`${name}/package.json`)));
+    while (basename(dir) !== 'node_modules' && dirname(dir) !== dir) dir = dirname(dir);
+    namesIn(dir, new Set(), found);
   }
   expect([...found]).toEqual(expect.arrayContaining(['AI_GATEWAY_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY']));
   for (const name of found) expect(PROVIDER_VARIABLES, `${name}, read by a library`).toContain(name);
