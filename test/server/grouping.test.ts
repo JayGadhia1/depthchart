@@ -238,6 +238,9 @@ it('upgrading: a prompt the user renamed keeps its name, and its run stays filed
   // the run is not moved to the prompt of the calls that wait to be trusted
   expect(await createRunStore(dir).readRun(run.id)).toMatchObject({ groupId: parcels.id, groupName: 'Parcel lookup' });
   expect(s.events.filter((e) => e.type === 'notice' && /named|holds no calls/.test(e.message))).toEqual([]);
+  // the prompt of the calls waiting to be trusted says it was replayed, not "not replayed yet"
+  const { body: waiting } = await api<{ rows: Array<{ groupId: string; strings: unknown[]; replayedBeforeTrust?: true }> }>('GET', '/api/board');
+  expect(waiting.rows).toMatchObject([{ groupId: before[0].id, strings: [], replayedBeforeTrust: true }]);
 
   const { body: trust } = await api<{ recordings: number; refused: string | null }>('GET', '/api/trust');
   expect(trust).toEqual({ recordings: 2, refused: null });

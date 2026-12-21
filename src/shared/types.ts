@@ -401,6 +401,11 @@ export interface BoardRow {
   starter: BoardStarter | null;
   /** The models tried on this prompt, closest answers first. */
   strings: BoardString[];
+  /**
+   * Set only when true: a prompt of calls the folder came with, replayed in a run that waits, filed
+   * under this machine's prompt of the same calls, for them to be trusted (after an upgrade from 0.2).
+   */
+  replayedBeforeTrust?: true;
 }
 
 export interface BoardStarter {

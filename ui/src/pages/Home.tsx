@@ -94,7 +94,7 @@ export function PromptsTable({
                   </span>
                 </td>
               ) : (
-                <td className="t3">not replayed yet</td>
+                <td className="t3">{row.replayedBeforeTrust ? 'replayed, recordings not trusted yet' : 'not replayed yet'}</td>
               )}
               <td className="r num">{formatCount(row.calls)}</td>
               <td className="r num t2">{formatCount(row.kept)}</td>

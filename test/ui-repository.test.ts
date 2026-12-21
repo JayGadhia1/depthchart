@@ -86,6 +86,15 @@ it('marks such a prompt in the list of prompts with a quiet word after its name'
   expect(html).not.toContain('(not recorded here)');
 });
 
+it('says a prompt of the folder’s calls was replayed when a run holds its calls, until they are trusted', async () => {
+  const { PromptsTable } = await import('../ui/src/pages/Home.tsx' as string);
+  const rows = [boardRow({ groupId: 'r-1', name: theirs.name, replayedBeforeTrust: true }), boardRow({})];
+  const html = draw(PromptsTable, { rows, error: '', now, prompts: [mine, theirs] });
+  expect(html).toContain('<td class="t3">replayed, recordings not trusted yet</td>');
+  // a prompt nothing replayed says so, as before
+  expect(html).toContain('<td class="t3">not replayed yet</td>');
+});
+
 it('marks such a prompt in "Go to prompt or run", and finds it by its name', () => {
   const [found] = goToResults([mine, theirs], [], 'summarise', now);
   expect(found).toEqual({ kind: 'prompt', id: 'r-1', name: 'Summarise the documents…', href: '#/group/r-1', meta: '2 calls', notHere: true });

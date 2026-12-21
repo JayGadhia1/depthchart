@@ -196,7 +196,7 @@ export interface Board {
 export function createBoard(deps: {
   /** The project folder, for depthchart/prices.json. */
   dir: string;
-  grouper: Pick<Grouper, 'groups' | 'callsIn'>;
+  grouper: Pick<Grouper, 'groups' | 'callsIn'> & Partial<Pick<Grouper, 'awaitingTrust'>>;
   runs: Pick<RunStore, 'listRuns' | 'readResults'>;
   /** A stored call, for a prompt compared on a choice of its own: its answers are compared again with the recorded one. */
   readCall?: (id: string) => Promise<Recording | null>;
@@ -237,8 +237,12 @@ export function createBoard(deps: {
     return targets;
   }
 
-  /** The finished runs on the board, under the group that holds each one's prompt now. */
-  async function finishedRuns(): Promise<Map<string, Finished[]>> {
+  /**
+   * The finished runs on the board, under the group that holds each one's prompt now, and the
+   * calls of those whose prompt holds no calls now: after an upgrade, one that waits for its calls,
+   * which came with the folder as far as this version can tell, to be trusted.
+   */
+  async function finishedRuns(): Promise<{ finished: Map<string, Finished[]>; waiting: Set<string> }> {
     // A run is filed under the group that holds its prompt now, so runs made on a group
     // since merged into another show on the surviving row. callsIn follows merges.
     const holder = new Map<string, string | undefined>();
@@ -248,15 +252,19 @@ export function createBoard(deps: {
     };
     // running, cancelled and failed runs are not on the board, nor is a run whose end is not a date
     const finished = new Map<string, Finished[]>();
+    const waiting = new Set<string>();
     for (const run of await deps.runs.listRuns()) {
       if (run.status !== 'done' || Number.isNaN(timeOf(run.finishedAt))) continue;
       const groupId = holderOf(run.groupId);
-      if (groupId === undefined) continue;
+      if (groupId === undefined) {
+        if (deps.grouper.awaitingTrust?.(run.groupId)) for (const id of run.callIds) waiting.add(id);
+        continue;
+      }
       const list = finished.get(groupId);
       if (list) list.push(run as Finished);
       else finished.set(groupId, [run as Finished]);
     }
-    return finished;
+    return { finished, waiting };
   }
 
   /** Each model tried on a prompt, with its latest run that sent it something: a string of nothing says nothing. */
@@ -289,7 +297,7 @@ export function createBoard(deps: {
       held.begin();
       const overrides = await loadPriceOverrides(deps.dir);
       const prices = JSON.stringify(overrides);
-      const finished = await finishedRuns();
+      const { finished, waiting } = await finishedRuns();
 
       const rows: BoardRow[] = [];
       for (const [i, group] of deps.grouper.groups().entries()) {
@@ -298,6 +306,8 @@ export function createBoard(deps: {
         if (group.calls === 0) continue;
         const starter = starterOf(deps.grouper.callsIn(group.id), overrides);
         const latest = await latestOf(group, finished.get(group.id) ?? [], prices, overrides);
+        // its calls were replayed, in a run that comes back to this machine's prompt once they are trusted
+        const replayedBeforeTrust = latest.length === 0 && group.fromRepository === true && deps.grouper.callsIn(group.id).some((call) => waiting.has(call.id));
         rows.push({
           groupId: group.id,
           name: group.name,
@@ -306,6 +316,7 @@ export function createBoard(deps: {
           lastSeen: group.lastSeen,
           starter,
           strings: latest.map(({ run, figure }) => stringOf(run, figure, starter)).sort(boardOrder),
+          ...(replayedBeforeTrust && { replayedBeforeTrust: true as const }),
         });
       }
       return rows;
@@ -318,7 +329,7 @@ export function createBoard(deps: {
       const overrides = await loadPriceOverrides(deps.dir);
       const prices = JSON.stringify(overrides);
       const chosen = group.compare ?? null;
-      const latest = await latestOf(group, (await finishedRuns()).get(group.id) ?? [], prices, overrides);
+      const latest = await latestOf(group, (await finishedRuns()).finished.get(group.id) ?? [], prices, overrides);
       const newest = deps.grouper.callsIn(group.id).slice(0, USUAL_FROM);
       const key = createHash('sha256')
         .update(JSON.stringify([chosen, prices, latest.map(({ targetId, run }) => [targetId, run]), newest.map((call) => call.id)]))
