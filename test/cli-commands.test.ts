@@ -494,7 +494,7 @@ it('run adds this machine to NO_PROXY and no_proxy for its command, keeping what
     // one variable whatever its case: the last one set wins
     expect(seen.NO_PROXY).toMatch(/127\.0\.0\.1,localhost,::1$/);
   } else {
-    expect(seen).toEqual({ NO_PROXY: 'corp.example,.internal,127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1' });
+    expect(seen).toEqual({ NO_PROXY: 'corp.example,.internal,127.0.0.1,localhost,::1', no_proxy: 'corp.example,.internal,127.0.0.1,localhost,::1' });
   }
 });
 

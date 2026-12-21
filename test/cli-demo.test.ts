@@ -538,6 +538,9 @@ it('quotes a folder so that pasting the line runs no part of its name, or offers
   expect(openAgainCommand('C:\\Users\\me\\demo', 'win32')).toBe('depthchart demo --dir C:\\Users\\me\\demo');
   expect(openAgainCommand('C:\\Users\\Jay G\\demo', 'win32')).toBe('depthchart demo --dir "C:\\Users\\Jay G\\demo"');
   for (const dir of ['C:\\a"b', 'C:\\%TEMP%', 'C:\\$(x)', 'C:\\a\`b']) expect(openAgainCommand(dir, 'win32'), dir).toBeNull();
+  // fish reads \' inside single quotes as a quote; PowerShell takes curly double quotes as quotes
+  expect(openAgainCommand("/tmp/x\\' ; touch PWNED ; #", 'linux')).toBeNull();
+  for (const dir of ['C:\\Users\\o\u201d; calc; \u201dx', 'C:\\Users\\o\u201c', 'C:\\caf\u00e9']) expect(openAgainCommand(dir, 'win32'), dir).toBeNull();
 });
 
 it('listens on 4665 when it is free, and on any free port when it is taken', async () => {

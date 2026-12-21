@@ -88,5 +88,8 @@ export function noProxyForLoopback(env: NodeJS.ProcessEnv, platform: NodeJS.Plat
     env.NO_PROXY = added(had);
     return;
   }
-  for (const name of NO_PROXY_VARIABLES) env[name] = added(entries(env[name]));
+  // both spellings get the same list, everything either held: programs read one or the other first
+  // (Node, curl and Python the lowercase one, Go the uppercase), so a list in only one must not be lost
+  const list = added([...new Set(NO_PROXY_VARIABLES.flatMap((name) => entries(env[name])))]);
+  for (const name of NO_PROXY_VARIABLES) env[name] = list;
 }

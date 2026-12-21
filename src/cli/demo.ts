@@ -42,17 +42,21 @@ export interface DemoSettings {
 
 /**
  * The command that opens `dir` again, ready to run, or null when no quoting makes it safe to paste.
- * POSIX shells: the path in single quotes, each single quote of its own written as '\''. Windows:
- * in double quotes, which cmd and PowerShell both take, unless the path holds what either reads
- * inside them: a double quote, % (cmd), $ or a backtick (PowerShell).
+ * POSIX shells: the path in single quotes, each single quote of its own written as '\'', unless it
+ * holds a backslash (fish reads \' inside single quotes as a quote). Windows: in double quotes,
+ * which cmd and PowerShell both take, unless the path holds what either reads inside them: a double
+ * quote, % (cmd), $ or a backtick (PowerShell), or anything not ASCII (PowerShell takes the curly
+ * double quotes as quotes).
  */
 export function openAgainCommand(dir: string, platform: NodeJS.Platform = process.platform): string | null {
   const plain = /^[\w@+=:,./-]+$/;
   if (platform === 'win32') {
-    if (/["%$`]/.test(dir)) return null;
+    if (/["%$`]|[^\x20-\x7e]/.test(dir)) return null;
     return `depthchart demo --dir ${/^[\w@+=:,.\\/-]+$/.test(dir) ? dir : `"${dir}"`}`;
   }
-  return `depthchart demo --dir ${plain.test(dir) ? dir : `'${dir.replaceAll("'", "'\\''")}'`}`;
+  if (plain.test(dir)) return `depthchart demo --dir ${dir}`;
+  if (dir.includes('\\')) return null;
+  return `depthchart demo --dir '${dir.replaceAll("'", "'\\''")}'`;
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));

@@ -63,11 +63,15 @@ it('sends to 127.0.0.1 straight, never through the proxy Node’s env proxy name
 it('adds this machine to NO_PROXY and no_proxy, keeping what they held, as one variable on Windows', () => {
   const posix: NodeJS.ProcessEnv = { NO_PROXY: 'corp.example, localhost', PATH: '/bin' };
   noProxyForLoopback(posix, 'linux');
-  expect(posix).toEqual({ NO_PROXY: 'corp.example,localhost,127.0.0.1,::1', no_proxy: '127.0.0.1,localhost,::1', PATH: '/bin' });
+  expect(posix).toEqual({ NO_PROXY: 'corp.example,localhost,127.0.0.1,::1', no_proxy: 'corp.example,localhost,127.0.0.1,::1', PATH: '/bin' });
+  // a list in either spelling reaches both, since programs read one or the other first
+  const lower: NodeJS.ProcessEnv = { no_proxy: 'internal.test', NO_PROXY: 'corp.example' };
+  noProxyForLoopback(lower, 'linux');
+  expect(lower).toEqual({ no_proxy: 'corp.example,internal.test,127.0.0.1,localhost,::1', NO_PROXY: 'corp.example,internal.test,127.0.0.1,localhost,::1' });
   // everything already passes the proxy by
   const all: NodeJS.ProcessEnv = { NO_PROXY: '*' };
   noProxyForLoopback(all, 'linux');
-  expect(all).toEqual({ NO_PROXY: '*', no_proxy: '127.0.0.1,localhost,::1' });
+  expect(all).toEqual({ NO_PROXY: '*', no_proxy: '*' });
   const windows: NodeJS.ProcessEnv = { No_Proxy: 'corp.example', no_proxy: '.internal' };
   noProxyForLoopback(windows, 'win32');
   expect(windows).toEqual({ NO_PROXY: 'corp.example,.internal,127.0.0.1,localhost,::1' });
