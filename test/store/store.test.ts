@@ -293,6 +293,19 @@ it.skipIf(process.platform === 'win32')('will not write through a .depthchart th
   expect(await readFile(join(outside, '.gitignore'), 'utf8')).toBe('node_modules\n');
 });
 
+it.skipIf(process.platform === 'win32')('will not save a recording through a .depthchart or a recordings folder made a link after the start (review L-5)', async () => {
+  for (const link of ['.depthchart', '.depthchart/recordings']) {
+    const project = await tmpDir();
+    const s = createStore(project);
+    await s.init();
+    const outside = await tmpDir();
+    await rm(join(project, link), { recursive: true, force: true });
+    await symlink(outside, join(project, link));
+    await expect(s.saveRecording(rec()), link).rejects.toThrow(/is a symbolic link/);
+    expect(await readdir(outside), link).toEqual([]);
+  }
+});
+
 it.skipIf(process.platform === 'win32')('will not keep into, or load from, a cases folder that is a symbolic link', async () => {
   const outside = await tmpDir();
   const r = rec();

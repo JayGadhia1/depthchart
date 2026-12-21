@@ -1,7 +1,7 @@
 // What the terminal hears while Depth Chart runs (test D #6), and .depthchart deleted under a
 // running server (test D bug 1).
 import { existsSync } from 'node:fs';
-import { chmod, readFile, rm } from 'node:fs/promises';
+import { chmod, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { main, type CliIo } from '../../src/cli.js';
@@ -174,4 +174,30 @@ it('puts server.json back when only it was removed', async () => {
   await rm(join(dir, '.depthchart', 'server.json'));
   await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')));
   expect((await runningServer(dir))?.url).toBe(app.url);
+});
+
+it('says when another Depth Chart took the folder, even just after saying it was made again (review L-6)', async () => {
+  const { app, dir, lines } = await serve({ folderCheckMs: 3_600_000 });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  expect((await chat(app)).status).toBe(200);
+  await waitFor(() => lines.find((line) => line.includes('was deleted while Depth Chart was running')));
+  // deleted again, and in the gap another server takes the folder
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  const other = await serve({ dir });
+  expect((await chat(app)).status).toBe(200);
+  const taken = await waitFor(() => lines.find((line) => line.includes('another Depth Chart took')));
+  expect(taken).toBe(`Depth Chart: another Depth Chart took ${join(dir, '.depthchart')} while it was missing. Stop one of the two: both now write to this folder.`);
+  expect(other.lines).toEqual([]);
+});
+
+itPosixUser('says any failure to put the folder back, not only a full or read-only disk (review L-5)', async () => {
+  const { app, dir, lines } = await serve({ folderCheckMs: 3_600_000 });
+  await rm(join(dir, '.depthchart'), { recursive: true, force: true });
+  // a link where .depthchart was: never written through
+  const elsewhere = await tmpDir();
+  await symlink(elsewhere, join(dir, '.depthchart'));
+  expect((await chat(app)).status).toBe(200);
+  const said = await waitFor(() => lines.find((line) => line.includes('could not put')));
+  expect(said).toBe(`Depth Chart: could not put ${join(dir, '.depthchart')} back: .depthchart is a symbolic link; Depth Chart will not read or write through it.`);
+  expect(await readdir(elsewhere)).toEqual([]);
 });

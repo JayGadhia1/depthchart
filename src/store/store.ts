@@ -440,6 +440,9 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
 
     async saveRecording(rec) {
       const file = recordingPath(projectDir, rec.id);
+      // checked again on every write, as at the start: either can be swapped for a link meanwhile
+      await refuseSymlink(depthchartDir, '.depthchart');
+      await refuseSymlink(recordingsDir, '.depthchart/recordings');
       await refuseSymlink(dirname(file), 'a recordings folder');
       const text = sealedText(rec);
       // a file this large would be refused when read back, so it is not written

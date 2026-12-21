@@ -2,8 +2,11 @@
 // one quiet line per kind of problem, so that someone who never opens the page still hears of
 // it, and a stream of failing calls does not bury the app's own output.
 
-/** The kinds of problem the terminal hears of. Each is said at most once a minute. */
-export type ProblemKind = 'upstream' | 'stream' | 'disk' | 'path' | 'folder';
+/**
+ * The kinds of problem the terminal hears of. Each is said at most once a minute. `folder`: the
+ * folder was deleted and made again, or could not be; `taken`: another server took it meanwhile.
+ */
+export type ProblemKind = 'upstream' | 'stream' | 'disk' | 'path' | 'folder' | 'taken';
 
 /** How long after a line of one kind another of that kind waits. */
 export const PROBLEM_EVERY_MS = 60_000;

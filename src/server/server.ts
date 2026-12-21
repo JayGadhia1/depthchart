@@ -543,7 +543,7 @@ async function serveFolder(
       try {
         const held = await lock.check();
         if (held === 'lost') {
-          problems.say('folder', `another Depth Chart took ${join(opts.dir, '.depthchart')} while it was missing. Stop one of the two: both now write to this folder.`);
+          problems.say('taken', `another Depth Chart took ${join(opts.dir, '.depthchart')} while it was missing. Stop one of the two: both now write to this folder.`);
           return;
         }
         if (held === 'restored') {
@@ -566,7 +566,10 @@ async function serveFolder(
         }
       } catch (err) {
         const why = writeProblem(err);
-        if (why) problems.say('disk', `could not make ${join(opts.dir, '.depthchart')} again: ${why === 'full' ? 'the disk is full' : 'the folder cannot be written'} (${(err as NodeJS.ErrnoException).code}).`);
+        const said = why
+          ? `${why === 'full' ? 'the disk is full' : 'the folder cannot be written'} (${(err as NodeJS.ErrnoException).code})`
+          : (err instanceof Error ? err.message : String(err)).replace(/[.\s]+$/, '');
+        problems.say(why ? 'disk' : 'folder', `could not put ${join(opts.dir, '.depthchart')} back: ${said}.`);
       }
     })().finally(() => {
       checking = null;
