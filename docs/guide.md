@@ -11,11 +11,11 @@ npm i -g depthchart-cli
 depthchart demo
 ```
 
-`depthchart demo` starts a fake model provider on this machine and Depth Chart pointed at it, sends a sample app's calls through it, and opens the app on them. The sample app is six made-up prompts for an outdoor gear shop, 19 calls in all; it is in `examples/support-bot`, and the demo sends the same requests its OpenAI and Anthropic SDKs send. The recordings go in a new folder under your temporary folder, which the terminal names; `--dir <folder>` puts them in one of your choosing. Then try a replay: open a prompt, press Replay, pick up to three models, press Estimate, read the estimate, and press Run. Ctrl+C stops the demo and says where its recordings are; `depthchart demo --dir <that folder>` opens them again.
+`depthchart demo` starts a fake model provider on this machine and Depth Chart pointed at it, sends a sample app's calls through it, and opens the app on them. The sample app is six made-up prompts for an outdoor gear shop, 19 calls in all; it is in `examples/support-bot`, and the demo sends the same requests its OpenAI and Anthropic SDKs send. The recordings go in a new folder under your temporary folder, which the terminal names; `--dir <folder>` puts them in an empty folder of your choosing. The app opens once all 19 calls are in, at http://127.0.0.1:4665 (another port when that one is taken). Then try a replay: open a prompt, press Replay, pick up to three models, press Estimate, read the estimate, and press Run. Ctrl+C stops the demo and says where its recordings are, and the command that opens them again. Like any first use of Depth Chart, the demo uses this machine's recording key, and makes one if there is none.
 
 Every page says "Demo: fake models, made-up prices", so no screenshot of it passes for real results. The model picker offers only the fake models below, and a replay on any other model is refused. The prices are the demo's own, made up so that its estimates and tables show costs, and not the price of any real model: the estimate says so, in sight.
 
-The demo reaches only its own fake provider, on `127.0.0.1` at a port the system chooses, which keeps nothing it is sent. It takes every variable a provider's key or address is read from out of its environment, gives its server none of the environment, and uses a made-up key for OpenAI, Anthropic and Google alike; it takes no upstream flag. A folder that holds recordings the demo did not make is refused. [cli.md](cli.md#the-demo) lists the variables and the options.
+The demo reaches only its own fake provider, on `127.0.0.1` at a port the system chooses, which keeps nothing it is sent. It takes every variable a provider's key or address is read from out of its environment, gives its server none of the environment, and uses a made-up key for OpenAI, Anthropic and Google alike; it takes no upstream flag. An app pointed at the demo by mistake gets an error saying it is the demo, and nothing it sends goes anywhere or is kept. [cli.md](cli.md#the-demo) lists the variables, the options and which folders the demo takes.
 
 The fake provider answers like OpenAI, Anthropic and Google, and changes its answer by the model's name. In the demo each model also takes a fixed time to answer, so their speeds compare as real models' would.
 
@@ -23,7 +23,7 @@ The fake provider answers like OpenAI, Anthropic and Google, and changes its ans
 |---|---|---|
 | `fake-small` | The normal answer, the one the sample app records | 400 ms |
 | `fake-terse` | Keeps the first six words of the answer | 250 ms |
-| `fake-wordy` | Gives the answer three times | 900 ms |
+| `fake-wordy` | Gives the answer three times: an answer asked to be JSON is then no longer valid JSON, so it is flagged | 900 ms |
 | `fake-json-broken` | Drops the last character of an answer that was asked to be JSON | 350 ms |
 | `fake-other-tool` | Calls a tool named `other_tool` instead of the one it was offered | 450 ms |
 | `fake-slow` | Waits 300 ms longer before answering | 300 ms more |
