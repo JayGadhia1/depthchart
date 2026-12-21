@@ -10,8 +10,10 @@ import { SAMPLE_CALLS, sendSampleCalls } from '../demo/send.js';
 import { DEMO_FAKE_OPTIONS, DEMO_KEY, dropProviderVariables, setDemoKeys } from '../demo/settings.js';
 import { AlreadyRunningError } from '../server/instance.js';
 import { PortInUseError, startServer, type RunningServer } from '../server/server.js';
-import { holdsData } from '../store/legacy.js';
+import { holdsData, upgradeNotice } from '../store/legacy.js';
 import { DEPTHCHART_DIR } from '../store/paths.js';
+import { safeRead, SMALL_FILE_BYTES } from '../store/safeRead.js';
+import { recordedSince } from '../store/store.js';
 import { parseDemoArgs, requireFolder } from './args.js';
 import { openBrowser } from './browser.js';
 import { serverAfterClose, startupProblem } from './folder.js';
@@ -38,11 +40,36 @@ export interface DemoSettings {
   startFake?: (options: FakeProviderOptions) => Promise<FakeProvider>;
 }
 
-const isFile = (path: string) =>
-  fs.lstat(path).then(
-    (info) => info.isFile(),
-    () => false,
-  );
+/** How many calls the demo made in `dir`, as its mark says; null with no mark, or one that cannot be read. */
+async function markedCalls(dir: string): Promise<number | null> {
+  try {
+    // a mark can come with a folder: read with the care any file of a folder's is
+    const mark = JSON.parse(await safeRead(join(dir, DEMO_MARK), SMALL_FILE_BYTES)) as { calls?: unknown };
+    return Number.isSafeInteger(mark.calls) && (mark.calls as number) >= 0 ? (mark.calls as number) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the demo may record in `dir`: it holds nothing recorded, or only the calls the demo made
+ * there (no more recordings than its mark says). An earlier version's recordings count too.
+ */
+async function isTheDemos(dir: string): Promise<boolean> {
+  if ((await upgradeNotice(dir)) !== null) return false;
+  if (!(await holdsData(dir))) return true;
+  const made = await markedCalls(dir);
+  return made !== null && (await recordedSince(dir, new Date(0))) <= made;
+}
+
+/** Says, in the folder, that the demo recorded its calls there, all of them: --dir then opens it again. */
+async function markTheDemos(dir: string): Promise<void> {
+  const mark = {
+    note: 'Made by depthchart demo: the recordings here are a sample app’s calls, answered by a fake provider. Open them again with depthchart demo --dir and this folder.',
+    calls: SAMPLE_CALLS,
+  };
+  await fs.writeFile(join(dir, DEMO_MARK), `${JSON.stringify(mark, null, 2)}\n`);
+}
 
 /** A folder as a command line takes it: in double quotes when it holds anything but plain characters. */
 const asArgument = (path: string) => (/^[\w@%+=:,./\\-]+$/.test(path) ? path : `"${path}"`);
@@ -84,20 +111,27 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
   dropProviderVariables(io.env ?? process.env);
 
   let dir: string;
+  /** Made here: taken away again when the demo cannot start in it. */
+  let made = false;
   let had = false;
   if (opts.dir === null) {
     dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'depthchart-demo-')));
+    made = true;
   } else {
     requireFolder(opts.dir);
     dir = opts.dir;
-    had = await holdsData(dir);
-    if (had && !(await isFile(join(dir, DEMO_MARK)))) {
-      throw new CliUsageError(`${shown(dir)} already holds recordings the demo did not make. Name an empty folder with --dir, or leave --dir out for a new one.`);
+    if (!(await isTheDemos(dir))) {
+      throw new CliUsageError(`${shown(dir)} holds recordings that are not the demo's own. Name an empty folder with --dir, or leave --dir out for a new one.`);
     }
+    had = await holdsData(dir);
   }
+  const giveUp = async () => {
+    if (made) await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  };
   const running = await serverAfterClose(dir, io);
   if (running) {
     io.err(alreadyRunning(running.url));
+    await giveUp();
     return 1;
   }
 
@@ -123,6 +157,7 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
     if (err instanceof PortInUseError) io.err(`Port ${err.port} is in use. Try: depthchart demo --port ${err.port + 1}`);
     else if (err instanceof AlreadyRunningError) io.err(err.message);
     else io.err(shown(startupProblem(err, dir) ?? `The demo could not start: ${message(err)}`));
+    await giveUp();
     return 1;
   }
 
@@ -132,12 +167,10 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
   const stopping = new AbortController();
   void stop.arrived.then(() => stopping.abort());
   let failed: string | null = null;
+  /** The folder holds all the demo's calls, and says so: it can be opened again. */
+  let whole = had;
   try {
     await setDemoKeys(server);
-    await fs.writeFile(
-      join(dir, DEMO_MARK),
-      `${JSON.stringify({ note: 'Made by depthchart demo: the recordings here are a sample app’s calls, answered by a fake provider. Open them again with depthchart demo --dir and this folder.' }, null, 2)}\n`,
-    );
     io.out('Depth Chart demo: fake models, made-up prices, no key needed, nothing billed.');
     io.out('');
     io.out(`  UI:      ${server.url}`);
@@ -151,6 +184,10 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
     }
     const { calls, prompts } = await recordedAtLeast(server, had ? 0 : SAMPLE_CALLS, stopping.signal);
     if (!stopping.signal.aborted) {
+      if (!had) {
+        await markTheDemos(dir);
+        whole = true;
+      }
       io.out(`${plural(calls, 'call')} recorded, in ${plural(prompts, 'prompt')}.`);
       io.out('');
       for (const tip of DEMO_TIPS) io.out(tip);
@@ -161,16 +198,18 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
     // stopped while the calls were being sent: that is no failure
     if (!stopping.signal.aborted) failed = `The demo stopped: ${shown(message(err))}`;
   }
-  if (failed) {
-    io.err(failed);
+  let stoppedNow = false;
+  try {
+    if (failed) io.err(failed);
+    else await stop.arrived;
     stop.stop();
-  } else {
-    await stop.arrived;
+    // as start stops: saying so when saving takes a moment, a second Ctrl+C stopping it at once
+    stoppedNow = await closeOnStop(server, io, signals);
+  } finally {
+    await fake.close().catch(() => undefined);
+    io.err(`The demo has stopped. Its recordings are in ${shown(dir)}`);
+    if (whole) io.err(`To open them again: depthchart demo --dir ${asArgument(shown(dir))}`);
   }
-  const stoppedNow = failed ? (await server.close(), false) : await closeOnStop(server, io, signals);
-  await fake.close();
-  io.err(`The demo has stopped. Its recordings are in ${shown(dir)}`);
-  io.err(`To open them again: depthchart demo --dir ${asArgument(shown(dir))}`);
   // stopped before the recordings were saved, or it could not run: not a clean stop
   return failed || stoppedNow ? 1 : 0;
 }

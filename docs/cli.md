@@ -63,7 +63,7 @@ The models are fake and the prices made up; nothing leaves this machine.
 Press Ctrl+C to stop.
 ```
 
-- **The folder.** A new one under the system's temporary folder, unless `--dir` names one. A folder that holds recordings the demo did not make is refused; one it made is opened again, without sending its calls twice. Ctrl+C stops it as it stops `start`, and says where the recordings are and how to open them again.
+- **The folder.** A new one under the system's temporary folder, unless `--dir` names one. A folder that holds recordings the demo did not make is refused, an earlier version's included; one where it recorded all its calls, and nothing since, is opened again without sending them twice (`.depthchart/demo.json` says how many it made). Ctrl+C stops it as it stops `start`, and says where the recordings are and, once all its calls are in, how to open them again. A folder it made for itself is taken away again when it cannot start.
 - **Nothing real.** It takes every variable a provider's key or address is read from out of its environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `AI_GATEWAY_API_KEY`, `VERCEL_OIDC_TOKEN`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_URL`), gives its server none of the environment, and uses a made-up key. It takes no upstream flag. The fake keeps nothing it is sent.
 - **Demo mode.** Every page of the app says "Demo: fake models, made-up prices". The model picker offers the fake models alone, a replay on any other model is refused, and the estimate's prices are the demo's own, made up, whatever `depthchart/prices.json` the folder holds.
 
