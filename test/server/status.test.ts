@@ -307,7 +307,12 @@ it('writes .depthchart/server.json after listening and removes it on close', asy
     startedAt: expect.any(String),
     temporary: false,
     // where it forwards, without credentials: run compares the addresses it is handed with these
-    upstreams: { openai: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/), anthropic: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/) },
+    // and where its replays on Google go: Google's own address when none was given
+    upstreams: {
+      openai: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/),
+      anthropic: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/),
+      google: 'https://generativelanguage.googleapis.com/v1beta',
+    },
   });
   expect(await readInstance(dir)).toEqual(file);
   expect(await isLive(file, dir)).toBe(true);

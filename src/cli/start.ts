@@ -95,6 +95,7 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
       port: opts.port,
       openaiUpstream: opts.openaiUpstream,
       anthropicUpstream: opts.anthropicUpstream,
+      ...(opts.googleUpstream !== null && { googleUpstream: opts.googleUpstream }),
       uiDir: ui.path,
       env: io.env,
       // what goes wrong while it serves, one quiet line per kind

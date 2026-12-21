@@ -29,8 +29,11 @@ export interface InstanceFile {
   startedAt: string;
   /** Started by `run` for as long as its command runs, rather than by `start`. */
   temporary: boolean;
-  /** Where it forwards each provider's calls: origin and path, never a credential. Missing from files older builds wrote. */
-  upstreams?: { openai: string; anthropic: string };
+  /**
+   * Where it forwards each provider's calls, and where its replays on Google go: origin and path,
+   * never a credential. Missing from files older builds wrote; `google`, from those before 0.3.0.
+   */
+  upstreams?: { openai: string; anthropic: string; google?: string };
 }
 
 export const INSTANCE_FILE = join(DEPTHCHART_DIR, 'server.json');
@@ -71,7 +74,13 @@ export async function readInstance(dir: string): Promise<InstanceFile | null> {
     version,
     startedAt,
     temporary: temporary === true,
-    ...(known && { upstreams: { openai: upstreams.openai as string, anthropic: upstreams.anthropic as string } }),
+    ...(known && {
+      upstreams: {
+        openai: upstreams.openai as string,
+        anthropic: upstreams.anthropic as string,
+        ...(typeof upstreams.google === 'string' && { google: upstreams.google }),
+      },
+    }),
   };
 }
 

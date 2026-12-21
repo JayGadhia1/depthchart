@@ -60,10 +60,7 @@ export interface ServerOptions {
   port: number;
   openaiUpstream: string;
   anthropicUpstream: string;
-  /**
-   * Where replays on Google go, ending in /v1beta; Google's own address when left out.
-   * Not a command-line flag: only the no-cost demo and tests set it, to the fake provider.
-   */
+  /** Where replays on Google go, ending in /v1beta; Google's own address when left out (--google-upstream). */
   googleUpstream?: string;
   /** Folder holding the built UI. */
   uiDir: string;
@@ -535,8 +532,12 @@ async function serveFolder(
     version: VERSION,
     startedAt: startedAt.toISOString(),
     temporary: opts.temporary === true,
-    // so that `run` can tell an address it is handed from the one this server forwards to
-    upstreams: { openai: safeUpstream(openaiUpstream), anthropic: safeUpstream(anthropicUpstream) },
+    // so that `run` can tell an address it is handed from the one this server forwards (or replays on Google) to
+    upstreams: {
+      openai: safeUpstream(openaiUpstream),
+      anthropic: safeUpstream(anthropicUpstream),
+      google: googleUpstream ? safeUpstream(googleUpstream) : GOOGLE_UPSTREAM,
+    },
   };
   // the caller closes the socket and lets the lock go if this fails
   await writeInstance(opts.dir, instance);

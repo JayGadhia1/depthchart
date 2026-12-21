@@ -22,6 +22,10 @@ const PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
 const PORT = { port: { type: 'string' } } as const;
 const DIR = { dir: { type: 'string' } } as const;
 const UPSTREAMS = { 'openai-upstream': { type: 'string' }, 'anthropic-upstream': { type: 'string' } } as const;
+/** Where replays on Google go: start's and run's server replays from the app, and replay itself. */
+const GOOGLE_UPSTREAM = { 'google-upstream': { type: 'string' } } as const;
+const googleUpstreamOf = (values: { 'google-upstream'?: string }) =>
+  values['google-upstream'] === undefined ? null : upstream(values['google-upstream'], '--google-upstream');
 const JSON_OUT = { json: { type: 'boolean' } } as const;
 const HELP = { help: { type: 'boolean' } } as const;
 
@@ -108,6 +112,8 @@ export interface CliOptions {
   dir: string;
   openaiUpstream: string;
   anthropicUpstream: string;
+  /** Null when not given: Google's own address. Where the app's replays on Google go. */
+  googleUpstream: string | null;
   open: boolean;
   help: boolean;
 }
@@ -115,7 +121,7 @@ export interface CliOptions {
 /** `depthchart [start] [options]`, without the command word. */
 export function parseCliArgs(argv: string[], cwd: string): CliOptions {
   const { values, positionals } = read(() =>
-    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, 'no-open': { type: 'boolean' }, ...HELP } }),
+    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...GOOGLE_UPSTREAM, 'no-open': { type: 'boolean' }, ...HELP } }),
   );
   if (positionals.length > 0) {
     const [word] = positionals;
@@ -127,6 +133,7 @@ export function parseCliArgs(argv: string[], cwd: string): CliOptions {
     port: values.port === undefined ? DEFAULT_PORT : portOf(values.port),
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
+    googleUpstream: googleUpstreamOf(values),
     open: values['no-open'] !== true,
     help: values.help === true,
   };
@@ -159,6 +166,8 @@ export interface RunOptions {
   /** Null when not given: then the command's own address, or the provider's (see `chooseUpstreams`). */
   openaiUpstream: string | null;
   anthropicUpstream: string | null;
+  /** Null when not given: Google's own address. Where replays on Google from the app go. */
+  googleUpstream: string | null;
   /** Everything after `--`, untouched. */
   command: string[];
   help: boolean;
@@ -169,7 +178,7 @@ export function parseRunArgs(argv: string[], cwd: string): RunOptions {
   const own = split === -1 ? argv : argv.slice(0, split);
   const command = split === -1 ? [] : argv.slice(split + 1);
   const { values, positionals } = read(() =>
-    parseArgs({ args: own, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...HELP } }),
+    parseArgs({ args: own, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...GOOGLE_UPSTREAM, ...HELP } }),
   );
   if (positionals.length > 0) {
     throw new CliUsageError(`Put the command to run after --, as in: depthchart run -- ${positionals.map(shown).join(' ')}`);
@@ -185,6 +194,7 @@ export function parseRunArgs(argv: string[], cwd: string): RunOptions {
     dir: dirOf(values.dir, cwd),
     openaiUpstream: given('openai-upstream'),
     anthropicUpstream: given('anthropic-upstream'),
+    googleUpstream: googleUpstreamOf(values),
     command,
     help,
   };
@@ -271,7 +281,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
         cap: { type: 'string' },
         yes: { type: 'boolean' },
         'include-repository': { type: 'boolean' },
-        'google-upstream': { type: 'string' },
+        ...GOOGLE_UPSTREAM,
         ...JSON_OUT,
         ...DIR,
         ...UPSTREAMS,
@@ -298,7 +308,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
     includeRepository: values['include-repository'] === true,
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
-    googleUpstream: values['google-upstream'] === undefined ? null : upstream(values['google-upstream'], '--google-upstream'),
+    googleUpstream: googleUpstreamOf(values),
     help,
   };
 }

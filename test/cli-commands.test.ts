@@ -1357,6 +1357,40 @@ it('replay of an unknown group lists the names there are and sends nothing', asy
 
 // ---- start ---------------------------------------------------------------------
 
+it('start and run take --google-upstream for the app’s replays on Google, warn as replay does, and run refuses one a running server does not use (0.3)', async () => {
+  const gemini = 'http://gemini.example/v1beta';
+  const warning = 'Warning: the Google upstream (http://gemini.example) is plain http. Your API key will cross the network unencrypted.';
+  const dir = await tmpDir();
+  const port = await closedPort();
+  const t = terminal();
+  const started = startCommand(['--dir', dir, '--port', String(port), '--no-open', ...(await nowhere()), '--google-upstream', gemini], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
+  await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')), 5000);
+  expect(t.err).toContain(warning);
+  // what the server replays on Google with, as server.json says it (origin and path)
+  expect(JSON.parse(await readFile(join(dir, '.depthchart', 'server.json'), 'utf8')).upstreams.google).toBe(gemini);
+
+  // a run leaning on that server: the address it uses is no conflict, another is refused
+  const command = ['--', process.execPath, '-e', ''];
+  const same = terminal();
+  expect(await main(['run', '--dir', dir, '--google-upstream', gemini, ...command], same.io)).toBe(0);
+  const other = terminal();
+  expect(await main(['run', '--dir', dir, '--google-upstream', 'http://127.0.0.1:4963/v1beta', ...command], other.io)).toBe(2);
+  expect(other.err[0]).toBe(
+    `Depth Chart is already running for this folder at http://127.0.0.1:${port} with its own settings, so it cannot take --google-upstream. Stop it first, or drop --google-upstream.`,
+  );
+  t.signals.emit('SIGTERM');
+  expect(await started).toBe(0);
+
+  // run's own server takes it too
+  const runDir = await tmpDir();
+  const marker = join(await tmpDir(), 'google');
+  const read = `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(marker)}, JSON.parse(fs.readFileSync(${JSON.stringify(join(runDir, '.depthchart', 'server.json'))}, 'utf8')).upstreams.google)`;
+  const own = terminal();
+  expect(await main(['run', '--dir', runDir, '--port', String(await closedPort()), ...(await nowhere()), '--google-upstream', gemini, '--', process.execPath, '-e', read], own.io)).toBe(0);
+  expect(await readFile(marker, 'utf8')).toBe(gemini);
+  expect(own.err).toContain(warning);
+});
+
 it('start says where the server already running for the folder is', async () => {
   const s = await stack();
   const t = terminal();

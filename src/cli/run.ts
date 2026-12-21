@@ -4,7 +4,7 @@ import { anthropicRoot } from '../proxy/upstream.js';
 import { safeUpstream } from '../record/redact.js';
 import { AlreadyRunningError, runningServer, type InstanceFile } from '../server/instance.js';
 import { broadFolderWarning, serverAfterClose, startupProblem } from './folder.js';
-import { PortInUseError, startServer, type RunningServer } from '../server/server.js';
+import { GOOGLE_UPSTREAM, PortInUseError, startServer, type RunningServer } from '../server/server.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { recordedSince } from '../store/store.js';
 import {
@@ -185,7 +185,7 @@ export function chooseUpstreams(opts: RunOptions, env: NodeJS.ProcessEnv, port: 
  * `value` names exactly the address the running server forwards to (as server.json says it,
  * origin and path). One carrying user info or a query is not the same: the server would drop them.
  */
-function isTheirs(value: string, theirs: string | undefined, provider: ProviderEntry['key']): boolean {
+function isTheirs(value: string, theirs: string | undefined, provider: ProviderEntry['key'] | 'google'): boolean {
   if (theirs === undefined) return false;
   try {
     const url = new URL(value);
@@ -215,6 +215,11 @@ function refuseWhatItCannotTake(opts: RunOptions, env: NodeJS.ProcessEnv, server
       if (named !== null && !isTheirs(named, theirs, provider.key)) names.push(variable);
     }
   }
+  // where its replays on Google go: Google's own address for a server.json that does not say
+  if (opts.googleUpstream !== null) {
+    const theirs = server.upstreams === undefined ? undefined : (server.upstreams.google ?? GOOGLE_UPSTREAM);
+    if (!isTheirs(opts.googleUpstream, theirs, 'google')) names.push('--google-upstream');
+  }
   if (names.length === 0) return;
   const fixes = names.map((name) => (name.startsWith('--') ? `drop ${name}` : `unset ${name}`));
   throw new CliUsageError(
@@ -234,6 +239,7 @@ async function startOwn(
     dir: opts.dir,
     openaiUpstream: upstreams.openai.url,
     anthropicUpstream: upstreams.anthropic.url,
+    ...(opts.googleUpstream !== null && { googleUpstream: opts.googleUpstream }),
     // the command is what matters here: an unbuilt UI only means the page says so
     uiDir: uiDir().path,
     env,
@@ -321,7 +327,9 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
       io.err(`Depth Chart is recording this command's model calls. UI: ${own.url}`);
       const broad = broadFolderWarning(opts.dir);
       if (broad) io.err(shown(broad));
-      for (const warning of upstreamWarnings({ openaiUpstream: upstreams.openai.url, anthropicUpstream: upstreams.anthropic.url })) io.err(warning);
+      for (const warning of upstreamWarnings({ openaiUpstream: upstreams.openai.url, anthropicUpstream: upstreams.anthropic.url, googleUpstream: opts.googleUpstream })) {
+        io.err(warning);
+      }
       for (const note of own.notes) io.err(shown(note));
       // One line per provider, the default included: replays started from its UI go there too,
       // and an address the app loads from its own files is invisible to Depth Chart.

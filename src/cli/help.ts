@@ -8,6 +8,7 @@ const SECTIONS: Record<Command, string> = {
   --dir <path>                Project folder; recordings go in <path>/.depthchart (default: current folder)
   --openai-upstream <url>     Where OpenAI-format calls are forwarded (default https://api.openai.com/v1)
   --anthropic-upstream <url>  Where Anthropic-format calls are forwarded (default https://api.anthropic.com)
+  --google-upstream <url>     Where replays on Google go (default https://generativelanguage.googleapis.com/v1beta)
   --no-open                   Do not open the browser`,
 
   run: `depthchart run [options] -- <command...>
@@ -20,7 +21,8 @@ const SECTIONS: Record<Command, string> = {
   otherwise. A Depth Chart already running keeps its own settings: with one running, the flags
   and a different address in those variables are refused.
 
-  --port <n>, --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start`,
+  --port <n>, --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>,
+  --google-upstream <url>     As for start`,
 
   status: `depthchart status [--dir <path>] [--json]
   The version, whether Depth Chart is running for the folder and where, and what is stored there:

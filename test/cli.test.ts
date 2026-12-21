@@ -18,6 +18,7 @@ import {
   type CliIo,
 } from '../src/cli.js';
 import { isLoopback } from '../src/cli/args.js';
+import { helpFor } from '../src/cli/help.js';
 import { chooseUpstreams } from '../src/cli/run.js';
 import { makeTarget } from '../src/replay/types.js';
 import { VERSION } from '../src/version.js';
@@ -39,6 +40,7 @@ it('has the documented defaults', () => {
     dir: resolve('/work'),
     openaiUpstream: 'https://api.openai.com/v1',
     anthropicUpstream: 'https://api.anthropic.com',
+    googleUpstream: null,
     open: true,
     help: false,
   });
@@ -52,6 +54,7 @@ it('reads every flag', () => {
         '--dir', 'app',
         '--openai-upstream', 'https://openrouter.ai/api/v1',
         '--anthropic-upstream', 'http://127.0.0.1:4701',
+        '--google-upstream', 'http://127.0.0.1:4701/v1beta',
         '--no-open',
       ],
       '/work',
@@ -61,6 +64,7 @@ it('reads every flag', () => {
     dir: resolve('/work/app'),
     openaiUpstream: 'https://openrouter.ai/api/v1',
     anthropicUpstream: 'http://127.0.0.1:4701',
+    googleUpstream: 'http://127.0.0.1:4701/v1beta',
     open: false,
     help: false,
   });
@@ -205,6 +209,20 @@ it('a command after the options is pointed out', async () => {
   expect(t.err.join('\n')).toContain('depthchart status');
 });
 
+it('start and run take --google-upstream as replay does: where replays on Google go (0.3)', () => {
+  expect(parseCliArgs([], '/work').googleUpstream).toBeNull();
+  expect(parseCliArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
+  expect(parseRunArgs(['--', 'node'], '/work').googleUpstream).toBeNull();
+  expect(parseRunArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta', '--', 'node'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
+  for (const bad of ['file:///etc/passwd', 'not a url']) {
+    expect(() => parseCliArgs(['--google-upstream', bad], '/work'), bad).toThrow(CliUsageError);
+    expect(() => parseRunArgs(['--google-upstream', bad, '--', 'node'], '/work'), bad).toThrow(CliUsageError);
+  }
+  for (const section of ['start', 'run'] as const) {
+    expect(helpFor(section), section).toContain('--google-upstream <url>');
+  }
+});
+
 it('reads run: its options before --, the command after it untouched', () => {
   // null: not given, so run can tell a flag from a default
   expect(parseRunArgs(['--dir', 'app', '--', 'node', 'app.js', '--port', '9', '--', 'x'], '/work')).toEqual({
@@ -212,6 +230,7 @@ it('reads run: its options before --, the command after it untouched', () => {
     dir: resolve('/work/app'),
     openaiUpstream: null,
     anthropicUpstream: null,
+    googleUpstream: null,
     command: ['node', 'app.js', '--port', '9', '--', 'x'],
     help: false,
   });
@@ -222,6 +241,7 @@ it('reads run: its options before --, the command after it untouched', () => {
     dir: resolve('/work'),
     openaiUpstream: 'http://127.0.0.1:4701/v1',
     anthropicUpstream: 'http://127.0.0.1:4701',
+    googleUpstream: null,
     command: ['npm', 'test'],
     help: false,
   });
