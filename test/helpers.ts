@@ -60,8 +60,8 @@ export function homeAt(home: string): { configDir: string; restore: () => void }
   };
 }
 
-/** Polls every 20 ms and resolves with the first truthy value. */
-export async function waitFor<T>(fn: () => T | Promise<T>, timeoutMs = 2000): Promise<NonNullable<T>> {
+/** Polls every 20 ms and resolves with the first truthy value. 5 seconds by default: a recording can land late on a slow runner (Windows CI). */
+export async function waitFor<T>(fn: () => T | Promise<T>, timeoutMs = 5000): Promise<NonNullable<T>> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await fn();

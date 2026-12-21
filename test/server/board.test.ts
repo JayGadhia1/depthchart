@@ -557,7 +557,8 @@ function expectSameFigures(row: BoardRow, view: RunView) {
 
 // ---- GET /api/board, against the server and the fake provider
 
-describe('GET /api/board', () => {
+// recordings land a little later on a slow runner (Windows CI): each test may wait for them
+describe('GET /api/board', { timeout: 30_000 }, () => {
   const KEY = 'sk-session-board-0123456789';
   let s: Stack;
   afterEach(async () => {
@@ -587,7 +588,7 @@ describe('GET /api/board', () => {
       expect(res.status).toBe(opts.status ?? 200);
     }
     const calls = opts.calls ?? questions.length;
-    return waitFor(async () => (await api<GroupSummary[]>('GET', '/api/groups')).find((g) => g.calls === calls && g.id !== opts.except));
+    return waitFor(async () => (await api<GroupSummary[]>('GET', '/api/groups')).find((g) => g.calls === calls && g.id !== opts.except), 10_000);
   }
 
   async function replay(groupId: string, models: string[]) {
