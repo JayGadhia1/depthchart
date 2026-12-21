@@ -103,8 +103,18 @@ function shownAddress(value: string): string {
   }
 }
 
-/** The same address, whatever the trailing slashes. */
-const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+/**
+ * The same address as Depth Chart forwards to it: origin and path, the host in any case, a default
+ * port or none, whatever the trailing slashes. User info and a query are dropped from an upstream
+ * anyway, so two values that differ only there are one address (and would be shown alike).
+ */
+function sameAddress(a: string, b: string): boolean {
+  try {
+    return safeUpstream(new URL(a)) === safeUpstream(new URL(b));
+  } catch {
+    return a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '');
+  }
+}
 
 /**
  * Both of a provider's variables name an address, and not the same one: which one the app reads

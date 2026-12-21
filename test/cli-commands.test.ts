@@ -458,6 +458,16 @@ it('run refuses a provider’s two variables naming different addresses, names b
   const same = terminal({ env: { OPENAI_BASE_URL: fake.openaiBase, OPENAI_API_BASE: `${fake.openaiBase}/` } });
   expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), '--anthropic-upstream', fake.anthropicBase, ...command], same.io)).toBe(0);
   expect(same.err).toContain(`OpenAI calls are forwarded to ${fake.openaiBase} (from OPENAI_BASE_URL)`);
+  // nor a host in another case, a default port spelled out, or credentials the forwarding drops anyway (round 3, L-2)
+  for (const [a, b] of [
+    ['https://Gateway.Example/v1', 'https://gateway.example:443/v1'],
+    ['https://gateway.example/v1', 'https://user:SECRET@gateway.example/v1'],
+    ['http://GATEWAY.example:80/v1/', 'http://gateway.example/v1'],
+  ]) {
+    const t = terminal({ env: { OPENAI_BASE_URL: a, OPENAI_API_BASE: b } });
+    expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), '--anthropic-upstream', fake.anthropicBase, ...command], t.io), `${a} ${b}`).toBe(0);
+    expect(t.err.join('\n')).not.toContain('name different addresses');
+  }
 });
 
 it('run refuses settings the server already running for the folder cannot take, and runs nothing', async () => {
