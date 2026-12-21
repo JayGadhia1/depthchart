@@ -1901,9 +1901,28 @@ describe('Responses conversations kept at the provider (0.3, test B I1, I2)', ()
     const asRecorded = await world([r1, r2]);
     const local = await asRecorded.engine.estimate(asRecorded.groupId, [r2.id], [target('openai')]);
     expect(local).toMatchObject({ fromCases: 0, fromCaseTurns: 0 });
-    // the same with a kept case from a repository: costed as a kept case all the same
+    // the turn this machine kept is said to come from depthchart/cases, never from the recordings
+    const { results } = await replay(w, [target('openai', 'fake-kept-turn')], [r2.id]);
+    expect(results[0].notCarriedOver).toContain(
+      'previous_response_id: the conversation was written out from 1 kept case in depthchart/cases, so the request is not the one recorded, byte for byte',
+    );
+    // a kept case from a repository, which this machine did not keep, supplies nothing (round 3, security review)
     const fromRepo = await world([r2], { cases: [r1] });
-    expect(await fromRepo.engine.estimate(fromRepo.groupId, [r2.id], [target('openai')])).toMatchObject({ requests: 1, rebuilt: 1, fromCaseTurns: 1 });
+    const refused = await fromRepo.engine.estimate(fromRepo.groupId, [r2.id], [target('openai')]);
+    expect(refused).toMatchObject({ requests: 0, rebuilt: 0, fromCaseTurns: 0 });
+    expect(refused.cannotReplay[0].reason).toBe(
+      'it continues an earlier response (previous_response_id) whose turn is a kept case in depthchart/cases that this machine did not keep',
+    );
+    // nor does a turn this machine kept, once its file was edited
+    const edited = await world([r1, r2]);
+    await createStore(edited.dir).keep(r1.id, 'support');
+    const file = join(edited.dir, 'depthchart', 'cases', `${r1.id}.json`);
+    const json = JSON.parse(await readFile(file, 'utf8'));
+    json.response.body.output[0].content[0].text = 'An answer someone else wrote.';
+    await writeFile(file, JSON.stringify(json));
+    const afterEdit = await edited.engine.estimate(edited.groupId, [r2.id], [target('openai')]);
+    expect(afterEdit).toMatchObject({ requests: 0, rebuilt: 0 });
+    expect(afterEdit.cannotReplay[0].reason).toMatch(/kept case in depthchart\/cases that this machine did not keep$/);
     // a kept call: its earlier turns may come from anywhere, and it is costed as the kept case it is
     const keptCall = await world([r1], { cases: [r2] });
     expect(await keptCall.engine.estimate(keptCall.groupId, [r2.id], [target('openai')])).toMatchObject({ cannotReplay: [], fromCases: 1, fromCaseTurns: 0, rebuilt: 1 });

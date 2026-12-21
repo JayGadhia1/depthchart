@@ -28,6 +28,8 @@ interface Entry {
   recordedAt: string;
   /** A kept case, a file a repository can carry: used only where no recording gives the same id. */
   kept: boolean;
+  /** A kept case this machine kept, as .depthchart/kept.json says, unchanged since. */
+  keptHere: boolean;
 }
 
 /** This folder's recorded Responses calls, by the id of their answer and by the ids of its items. */
@@ -53,7 +55,7 @@ export async function indexConversations(calls: CallSummary[], readCall: (id: st
     const stored = await readCall(call.id).catch(() => null);
     const answer = stored?.recording.response.body;
     if (!isObject(answer)) continue;
-    const entry = { callId: call.id, recordedAt: stored!.recording.recordedAt, kept: stored!.kept };
+    const entry = { callId: call.id, recordedAt: stored!.recording.recordedAt, kept: stored!.kept, keptHere: stored!.keptHere === true };
     add(index.byResponse, answer.id, entry);
     for (const item of Array.isArray(answer.output) ? answer.output : []) if (isObject(item)) add(index.byItem, item.id, entry);
   }
@@ -62,20 +64,29 @@ export async function indexConversations(calls: CallSummary[], readCall: (id: st
 
 /**
  * The newest call that gave this id at or before `before`, other than `self`: a conversation's
- * turns come in order. A recording made here always wins, so a kept case a repository carries can
- * never hide one behind the same id. A kept case is taken only when no recording gives the id (as
- * when the user kept that turn: keeping moves it out of the recordings), and the call is then
- * costed as a kept case.
+ * turns come in order. A recording made here always wins, so a kept case can never hide one
+ * behind the same id. A kept case is taken only when no recording gives the id (as when the user
+ * kept that turn: keeping moves it out of the recordings), and then, for a call recorded here
+ * (`callKept` false), only one this machine kept: a repository's case supplies nothing.
+ * `unkept`: there was such a case, and nothing else.
  */
-function latestBefore(entries: Entry[] | undefined, before: string, self: string): Entry | undefined {
+function latestBefore(entries: Entry[] | undefined, before: string, self: string, callKept: boolean): { entry?: Entry; unkept: boolean } {
   let found: Entry | undefined;
+  let unkept = false;
   for (const entry of entries ?? []) {
     if (entry.callId === self || entry.recordedAt > before) continue;
+    if (entry.kept && !entry.keptHere && !callKept) {
+      unkept = true;
+      continue;
+    }
     const better = !found || (found.kept && !entry.kept) || (found.kept === entry.kept && entry.recordedAt > found.recordedAt);
     if (better) found = entry;
   }
-  return found;
+  return { entry: found, unkept: unkept && !found };
 }
+
+/** What a turn that is a kept case this machine did not keep is refused with. */
+const UNKEPT = 'whose turn is a kept case in depthchart/cases that this machine did not keep';
 
 export type Rebuilt =
   | {
@@ -122,8 +133,12 @@ export async function rebuildConversation(
   rec: Recording,
   index: ConversationIndex,
   readCall: (id: string) => Promise<StoredCall | null>,
+  /** The call is itself a kept case: its earlier turns may be any kept case, and it is costed as one anyway. */
+  callKept: boolean,
 ): Promise<Rebuilt> {
-  const turns = { count: 0, items: 0, reasoning: false, fromKept: false };
+  const turns = { count: 0, keptCount: 0, items: 0, keptItems: 0, reasoning: false, fromKept: false };
+  /** A kept case this machine did not keep, read for a call recorded here: refused, as when it was indexed. */
+  const unkept = (stored: StoredCall | null) => stored !== null && stored.kept && stored.keptHere !== true && !callKept;
   /** Each earlier call read once, however many times it is referred to. */
   const read = new Map<string, Promise<StoredCall | null>>();
   const readOnce = (id: string) => {
@@ -139,13 +154,16 @@ export async function rebuildConversation(
     if (previous != null) {
       const missing = 'it continues an earlier response (previous_response_id) that is not among this folder’s recordings';
       if (!isString(previous)) return missing;
-      const entry = latestBefore(index.byResponse.get(previous), call.recordedAt, call.id);
+      const { entry, unkept: onlyUnkept } = latestBefore(index.byResponse.get(previous), call.recordedAt, call.id, callKept);
+      if (onlyUnkept) return `it continues an earlier response (previous_response_id) ${UNKEPT}`;
       if (!entry) return missing;
       if (seen.has(entry.callId) || depth >= MAX_TURNS) return `the conversation it continues has more than ${MAX_TURNS} turns, or loops back on itself`;
       const earlier = await readOnce(entry.callId);
+      if (unkept(earlier)) return `it continues an earlier response (previous_response_id) ${UNKEPT}`;
       const turn = earlier?.recording;
       if (!turn || turn.kind !== 'openai.responses' || turn.response.status >= 400 || !isObject(turn.response.body)) return missing;
-      turns.count += 1;
+      if (earlier!.kept) turns.keptCount += 1;
+      else turns.count += 1;
       turns.fromKept ||= earlier!.kept;
       const before = await inputOf(turn, depth + 1, new Set([...seen, entry.callId]));
       if (isString(before)) return before;
@@ -166,12 +184,15 @@ export async function rebuildConversation(
       }
       const id = (item as Record<string, unknown>).id;
       const missing = 'it refers to items stored at the provider (item_reference) that are not among this folder’s recordings';
-      const entry = isString(id) ? latestBefore(index.byItem.get(id), call.recordedAt, call.id) : undefined;
+      const { entry, unkept: onlyUnkept } = isString(id) ? latestBefore(index.byItem.get(id), call.recordedAt, call.id, callKept) : { entry: undefined, unkept: false };
+      if (onlyUnkept) return `it refers to items stored at the provider (item_reference) ${UNKEPT}`;
       const earlier = entry ? await readOnce(entry.callId) : null;
+      if (unkept(earlier)) return `it refers to items stored at the provider (item_reference) ${UNKEPT}`;
       const answer = earlier?.recording.response.body;
       const found = isObject(answer) && Array.isArray(answer.output) ? answer.output.find((out) => isObject(out) && out.id === id) : undefined;
       if (!found) return missing;
-      turns.items += 1;
+      if (earlier!.kept) turns.keptItems += 1;
+      else turns.items += 1;
       turns.fromKept ||= earlier!.kept;
       const { input: resolved, reasoning, problem } = asInput(found);
       if (problem) return problem;
@@ -185,13 +206,16 @@ export async function rebuildConversation(
   if (isString(input)) return { ok: false, reason: input };
   const { previous_response_id: _previous, ...body } = rec.request.body as Record<string, unknown>;
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // where the earlier turns came from: a kept case is never said to be recorded in this folder
+  const turnsFrom = [
+    ...(turns.count > 0 ? [`${plural(turns.count, 'earlier call', 'earlier calls')} recorded in this folder`] : []),
+    ...(turns.keptCount > 0 ? [`${plural(turns.keptCount, 'kept case', 'kept cases')} in depthchart/cases`] : []),
+  ].join(' and ');
+  const itemsFrom = [...(turns.items > 0 ? ['earlier calls recorded in this folder'] : []), ...(turns.keptItems > 0 ? ['kept cases in depthchart/cases'] : [])].join(' and ');
+  const items = turns.items + turns.keptItems;
   const notes = [
-    ...(turns.count > 0
-      ? [`previous_response_id: the conversation was written out from ${plural(turns.count, 'earlier call', 'earlier calls')} recorded in this folder, so the request is not the one recorded, byte for byte`]
-      : []),
-    ...(turns.items > 0
-      ? [`item_reference: ${plural(turns.items, 'item was', 'items were')} filled in from earlier calls recorded in this folder, so the request is not the one recorded, byte for byte`]
-      : []),
+    ...(turnsFrom !== '' ? [`previous_response_id: the conversation was written out from ${turnsFrom}, so the request is not the one recorded, byte for byte`] : []),
+    ...(items > 0 ? [`item_reference: ${plural(items, 'item was', 'items were')} filled in from ${itemsFrom}, so the request is not the one recorded, byte for byte`] : []),
     ...(turns.reasoning ? ['reasoning from earlier turns: not sent, as it is kept at the provider for the model that wrote it'] : []),
   ];
   return { ok: true, rec: { ...rec, request: { ...rec.request, body: { ...body, input } } }, fromKept: turns.fromKept, notes };

@@ -368,6 +368,12 @@ export function estimateNotes(estimate: Estimate): string[] {
           `${plural(estimate.fromCases, 'call')} ${estimate.fromCases === 1 ? 'comes' : 'come'} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`,
         ]
       : []),
+    // as the command line says it
+    ...(estimate.fromCaseTurns > 0
+      ? [
+          `${plural(estimate.fromCaseTurns, 'call')} recorded here ${estimate.fromCaseTurns === 1 ? 'is' : 'are'} written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats ${estimate.fromCaseTurns === 1 ? 'it' : 'them'} as a kept case.`,
+        ]
+      : []),
   ];
 }
 

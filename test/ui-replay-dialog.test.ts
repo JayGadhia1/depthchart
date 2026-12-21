@@ -203,6 +203,7 @@ it('gives the reason for counts it assumed, once each, and says which calls came
       { model: 'b', costUsd: 0.4, price: bundled, estimated: true, assumedImages: 2, imageNote, documentPages: 1, documentNote },
     ]),
     fromCases: 3,
+    fromCaseTurns: 2,
     undercounted: 1,
   });
   expect(notes.filter((line) => line === imageNote)).toHaveLength(1);
@@ -210,6 +211,10 @@ it('gives the reason for counts it assumed, once each, and says which calls came
   expect(notes).toContain(ESTIMATE_TILDE_NOTE);
   expect(notes).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
   expect(notes).toContain('3 calls come from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.');
+  // as the CLI says it (round 3)
+  expect(notes).toContain(
+    '2 calls recorded here are written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats them as a kept case.',
+  );
   expect(ESTIMATE_TILDE_NOTE).toBe(
     '~ marks a cost built on token counts Depth Chart estimated: where the provider reported none, where the request holds more than was recorded, or where an image or a document is assumed.',
   );
