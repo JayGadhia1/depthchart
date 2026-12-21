@@ -549,3 +549,36 @@ it('keeps a prompt and a 5,000-line answer as they are when an app sends OpenRou
   expect(recording.response.body.choices[0].message.content).toBe(answerText);
   expect(recording.note).toBeUndefined();
 });
+
+it('keeps a prompt that says what Helicone’s session headers, an API version and an idempotency key say, word for word (integration re-check of N-2)', async () => {
+  const prompt = 'Customer Support Chat for /support/billing as of 2024-10-21. Handle retry-of-order-1234 carefully.';
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      // the answer says it back
+      res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: `Noted: ${prompt}` }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  echoes.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const dir = await tmpDir();
+  const upstream = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
+  echoes.push(() => app.close());
+  const body = { model: 'm', messages: [{ role: 'user', content: prompt }] };
+  const headers = {
+    authorization: `Bearer ${APP_KEY}`,
+    'Helicone-Session-Name': 'Customer Support Chat',
+    'Helicone-Session-Path': '/support/billing',
+    'X-Api-Version': '2024-10-21',
+    'Idempotency-Key': 'retry-of-order-1234',
+  };
+  expect((await post(`${app.url}/openai/v1/chat/completions`, body, headers)).status).toBe(200);
+  await waitFor(async () => (await everything(join(dir, '.depthchart', 'recordings'))).includes('Noted'), 5000);
+  const files = await readdir(join(dir, '.depthchart', 'recordings'), { recursive: true });
+  const file = files.find((name) => name.endsWith('.json'))!;
+  const recording = JSON.parse(await readFile(join(dir, '.depthchart', 'recordings', file), 'utf8'));
+  expect(recording.request.body).toEqual(body);
+  expect(recording.response.body.choices[0].message.content).toBe(`Noted: ${prompt}`);
+});

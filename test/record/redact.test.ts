@@ -465,7 +465,8 @@ it('takes a header’s value for a secret only when its name says so or the valu
       'helicone-auth': 'Bearer sk-helicone-abcdef123456',
       'cf-aig-authorization': 'Bearer cfaig-token-123456789',
       'x-portkey-api-key': 'pk-1234567890abcdef',
-      'x-session-id': 'sess-01HV5Z',
+      // a session's token: the name ends in a credential word (a bare "session" inside a name does not count, integration re-check)
+      'x-session-token': 'sess-01HV5Z',
       'x-request-trace': '8f3c2a1b9d7e6f5a4b3c',
       'x-app-name': 'my-long-app-name-without-digits',
     },
@@ -486,4 +487,44 @@ it('never looks for pieces of a secret that is no random key: a 5,000-line answe
   const { value, scrubbed } = scrubSecrets(answer, ['https://www.mysite.example/support', 'Customer Support Assistant team', 'production-environment']);
   expect(scrubbed).toBe(false);
   expect(value).toBe(answer);
+});
+
+// the integration re-check of N-2: a credential word must be a whole part of the name, at its end
+const REVIEWER_HEADERS = {
+  'helicone-session-name': 'Customer Support Chat',
+  'helicone-session-path': '/support/billing',
+  'x-api-version': '2024-10-21',
+  'idempotency-key': 'retry-of-order-1234',
+};
+const REVIEWER_PROMPT = 'Customer Support Chat for /support/billing as of 2024-10-21. Handle retry-of-order-1234 carefully.';
+
+it('takes a header for a credential by the last part of its name, so words such as session or api inside a name do not count (integration)', () => {
+  const found = credentialsIn(
+    {
+      ...REVIEWER_HEADERS,
+      'x-session-id': 'sess-01HV5Z',
+      'openai-organization': 'org-team-analytics',
+      // a name that ends in a credential word, as a gateway's does
+      'helicone-auth': 'Bearer sk-helicone-abcdef123456',
+      'cf-aig-authorization': 'Bearer cfaig-token-123456789',
+      'x-portkey-api-key': 'pk-1234567890abcdef',
+      'x-session-token': 'sess-01HV5Z',
+      'x-auth-token': 'short-tok-1',
+      my_client_secret: 'hunter-two-x',
+      'x-db-password': 'swordfish!',
+      'x-upstream-signature': 'sig-abcd-1',
+      'x-tenant-credential': 'cred-abc',
+      // any other header counts when its value looks like a key
+      'x-request-trace': '8f3c2a1b9d7e6f5a4b3c',
+    },
+    '/chat/completions',
+  );
+  for (const value of [...Object.values(REVIEWER_HEADERS), 'org-team-analytics']) expect(found, value).not.toContain(value);
+  expect(found).toEqual(
+    expect.arrayContaining(['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'sess-01HV5Z', 'short-tok-1', 'hunter-two-x', 'swordfish!', 'sig-abcd-1', 'cred-abc', '8f3c2a1b9d7e6f5a4b3c']),
+  );
+  // the reviewer's prompt, with the app's key known too, is left as it is
+  const secrets = credentialsIn({ ...REVIEWER_HEADERS, authorization: 'Bearer sk-proj-APPKEYfakeOPENAI0123456789abcdefgh' }, '/chat/completions');
+  const prompt = { messages: [{ role: 'user', content: REVIEWER_PROMPT }] };
+  expect(scrubSecrets(prompt, secrets)).toMatchObject({ value: prompt, scrubbed: false });
 });

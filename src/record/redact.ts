@@ -317,6 +317,8 @@ const NOT_SECRET_HEADERS = new Set([
   'content-type',
   'expect',
   'host',
+  // a request id the client picks so that a retry is not done twice (OpenAI's, Stripe's): it ends in "key", and is none
+  'idempotency-key',
   'keep-alive',
   'openai-beta',
   'pragma',
@@ -329,8 +331,15 @@ const NOT_SECRET_HEADERS = new Set([
 ]);
 /** The same, by prefix: the official SDKs' own `x-stainless-*` (package, runtime, OS, retries, timeout), and a browser's `sec-*`. */
 const NOT_SECRET_HEADER_PREFIXES = ['x-stainless-', 'sec-'];
-/** A header name that says its value is a credential. */
-const CREDENTIAL_HEADER_NAME = /auth|key|token|secret|signature|session|credential|password|passwd|bearer|api|cookie/;
+/**
+ * A header name that says its value is a credential: one of these exact names, or one whose last
+ * part (split on - and _) is a credential word, as gateways name theirs (helicone-auth,
+ * cf-aig-authorization, x-portkey-api-key, x-auth-token). Such a word inside a name says nothing:
+ * Helicone-Session-Name, x-api-version.
+ */
+const CREDENTIAL_HEADER_NAMES = new Set(['authorization', 'x-api-key', 'api-key', 'cookie']);
+const CREDENTIAL_NAME_ENDINGS = new Set(['auth', 'authorization', 'key', 'apikey', 'token', 'secret', 'password', 'passwd', 'credential', 'credentials', 'cookie', 'signature']);
+const credentialNamed = (lower: string) => CREDENTIAL_HEADER_NAMES.has(lower) || CREDENTIAL_NAME_ENDINGS.has(lower.split(/[-_]/).filter(Boolean).at(-1) ?? '');
 /** A value that looks like a key whatever its header is called: long, no spaces, letters and digits. */
 const looksLikeKey = (value: string) => value.length >= 16 && !/\s/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
 
@@ -373,7 +382,7 @@ export function credentialsIn(headers: IncomingHttpHeaders, path: string): strin
     // the credential headers above are read their own way: a scheme word alone is no secret
     const readAbove = AUTH_HEADERS.includes(lower) || KEY_HEADERS.includes(lower) || lower === 'cookie';
     if (value === undefined || readAbove || NOT_SECRET_HEADERS.has(lower) || NOT_SECRET_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) continue;
-    const named = CREDENTIAL_HEADER_NAME.test(lower);
+    const named = credentialNamed(lower);
     for (const one of Array.isArray(value) ? value : [value]) {
       const trimmed = one.trim();
       if (named) {
