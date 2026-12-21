@@ -328,3 +328,89 @@ it('a key quoted back in two pieces, neither with 12 characters of it, is not wr
   expect(cases).toContain('REDACTED');
   for (const half of HALVES) expect(cases).not.toContain(half);
 });
+
+// ---- a key quoted back in pieces the size of tokens (round 2, review L-1) -----------------
+
+/** The key cut into pieces of 3 and 4 characters, as a model streams it token by token. */
+const tokensOf = (key: string) => {
+  const out: string[] = [];
+  for (let i = 0; i < key.length; ) {
+    const n = 3 + (out.length % 2);
+    out.push(key.slice(i, i + n));
+    i += n;
+  }
+  return out;
+};
+
+/** The review's hostile upstream (p1rev/tools/evil.mjs): `echo-sse-tokens` with BROKEN, and `echo-blocks-n` with GRP:5. */
+async function tokensUpstream(): Promise<string> {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const key = String(req.headers['x-api-key'] ?? req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      const anthropic = req.url!.endsWith('/messages');
+      if (text.includes('MODE:echo-sse-tokens')) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        const delta = (content: string) => res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`);
+        delta('Your key is ');
+        for (const token of tokensOf(key)) delta(token);
+        // one event that is not JSON: the stream cannot be assembled, and is kept as raw text
+        res.write('data: {oops\n\n');
+        return void res.end('data: [DONE]\n\n');
+      }
+      const parts = key.match(/.{1,5}/g)!;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (anthropic) {
+        return void res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: parts.map((part) => ({ type: 'text', text: part })), stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }));
+      }
+      const choices = parts.map((content, index) => ({ index, message: { role: 'assistant', content }, finish_reason: 'stop' }));
+      res.end(JSON.stringify({ id: 'x', object: 'chat.completion', created: 1, model: 'm', choices, usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  echoes.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** Every string in a value, joined in order: what someone reading the file could put back together. */
+const joined = (value: unknown): string =>
+  typeof value === 'string' ? value : Array.isArray(value) ? value.map(joined).join('') : value && typeof value === 'object' ? Object.values(value).map(joined).join('') : '';
+
+it('a key quoted back token by token in a stream that cannot be assembled, or in 5-character blocks and choices, cannot be put back together from what is stored (review L-1)', async () => {
+  const dir = await tmpDir();
+  const upstream = await tokensUpstream();
+  const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
+  echoes.push(() => app.close());
+  const asked = (mode: string) => ({ model: 'm', max_tokens: 50, messages: [{ role: 'user', content: `MODE:${mode} hi` }] });
+  const openai = { authorization: `Bearer ${PIECES_OPENAI}` };
+  await (await post(`${app.url}/openai/v1/chat/completions`, { ...asked('echo-sse-tokens'), stream: true }, openai)).text();
+  await (await post(`${app.url}/openai/v1/chat/completions`, asked('echo-blocks-n'), openai)).text();
+  await (await post(`${app.url}/anthropic/v1/messages`, asked('echo-blocks-n'), { 'x-api-key': PIECES_ANTHROPIC, 'anthropic-version': '2023-06-01' })).text();
+
+  const api = (path: string) => fetch(app.url + path, { headers: { 'x-depthchart-token': app.token } });
+  const ids = await waitFor(async () => {
+    const groups: any[] = await readJson(await api('/api/groups'));
+    const calls = (await Promise.all(groups.map(async (g) => readJson(await api(`/api/groups/${g.id}/calls`))))).flat();
+    return calls.length === 3 ? calls.map((c: any) => c.id as string) : null;
+  }, 5000);
+  for (const id of ids) {
+    const { recording } = await readJson(await api(`/api/calls/${id}`));
+    const all = joined(recording.response);
+    for (const run of ['APPKEYfake01', '0123456789AB', '6789ABCDEFGH']) expect(all, id).not.toContain(run);
+    const onDisk = joined(JSON.parse(await readFile(recordingPath(dir, id), 'utf8')).response);
+    for (const run of ['APPKEYfake01', '0123456789AB', '6789ABCDEFGH']) expect(onDisk, id).not.toContain(run);
+    if (recording.response.streamed) {
+      // the raw text is not kept, and the note says why
+      expect(recording.response.text).toBeUndefined();
+      expect(recording.note).toContain('joined up, its events held a key or credential');
+    }
+  }
+});

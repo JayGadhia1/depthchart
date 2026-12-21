@@ -11,7 +11,7 @@ import { TooLargeToStoreError, type Store } from '../store/store.js';
 import { assembleStream, isStreamComplete } from './assemble.js';
 import { decodeBody } from './decode.js';
 import { detectKind } from './detect.js';
-import { createSecrets, credentialsIn, redactBody, redactPath, safeUpstream, scrubbed, type Secrets } from './redact.js';
+import { createSecrets, credentialsIn, redactBody, redactPath, safeUpstream, scrubbed, streamJoinHoldsSecret, type Secrets } from './redact.js';
 import { SseParser } from './sse.js';
 import { estimateUsage, extractUsage } from './usage.js';
 
@@ -156,6 +156,8 @@ export function createRecorder(deps: {
     const streamed = (header(e.responseHeaders, 'content-type') ?? '').toLowerCase().startsWith('text/event-stream');
     let responseBody: unknown | null = null;
     let responseText: string | undefined;
+    /** A stream's events, when it could not be assembled and is kept as raw text. */
+    let unassembled: string[] | null = null;
     /** The provider closed the response before the stream's final event. */
     let cutShort = false;
     let decoded: Buffer | null = null;
@@ -179,6 +181,7 @@ export function createRecorder(deps: {
         }
       } catch (err) {
         responseText = decoded.toString('utf8');
+        unassembled = events.map((event) => event.data);
         notes.push(`stream could not be assembled: ${(err as Error).message}`);
       }
     } else if (decoded) {
@@ -190,6 +193,20 @@ export function createRecorder(deps: {
       } catch {
         responseText = asText;
       }
+    }
+
+    // A provider or gateway can quote the app's key back, in an error or an answer. The key
+    // must not reach disk however it arrived: this request's credentials (its headers and
+    // query, and every value blanked from its body), the replay keys, and the credentials
+    // apps sent earlier this session are scrubbed from every field.
+    const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
+    secrets.remember(carried);
+    const known = [...carried, ...secrets.values()];
+    // A key streamed a token at a time shows in no one event, but the events joined up give it
+    // back: then the raw text is not kept at all.
+    if (unassembled && streamJoinHoldsSecret(unassembled, known)) {
+      responseText = undefined;
+      notes.push("the stream's raw text was not kept: joined up, its events held a key or credential");
     }
 
     const headers: Record<string, string> = {};
@@ -229,14 +246,8 @@ export function createRecorder(deps: {
           : null,
       ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
     };
-    // A provider or gateway can quote the app's key back, in an error or an answer. The key
-    // must not reach disk however it arrived: this request's credentials (its headers and
-    // query, and every value blanked from its body), the replay keys, and the credentials
-    // apps sent earlier this session are scrubbed from every field.
-    const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
-    secrets.remember(carried);
     // Scrubbed whole, then cut: a key across the cut would otherwise leave its first part behind.
-    const rec = withinLimits(scrubbed(draft, [...carried, ...secrets.values()]), requestAsText);
+    const rec = withinLimits(scrubbed(draft, known), requestAsText);
 
     await store.saveRecording(rec);
     const call = await grouper.assign(rec);

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { APICallError } from 'ai';
 import type { Grouper } from '../group/grouper.js';
-import { scrubSecrets } from '../record/redact.js';
+import { answerTexts, joinHoldsSecret, scrubSecrets } from '../record/redact.js';
 import { estimateUsage, extractUsage } from '../record/usage.js';
 import type { EventHub } from '../server/events.js';
 import type { Recording, Usage } from '../shared/types.js';
@@ -607,7 +607,10 @@ export function createEngine(deps: EngineDeps): Engine {
       // an odd body is reported below, not thrown
     }
     if (!answer) return { status: 'error', reason: 'the response is not an answer Depth Chart can read', httpStatus, notCarriedOver, totalMs };
-    return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    // a key quoted back in blocks or choices too short to find one by one: the raw body is not kept
+    const keys = keysInUse();
+    const quoted = answerTexts(body).some((parts) => joinHoldsSecret(scrubSecrets(parts, keys).value, keys));
+    return { status: 'ok', answer, usage, ...(!quoted && { raw: body }), httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
   }
 
   function sdkFailure(err: unknown): Failure {

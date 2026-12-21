@@ -810,12 +810,144 @@ export function scrubSecrets<T>(value: T, secrets: string[], opts: ScrubOptions 
   return state.redacted ? { value: out, scrubbed: true } : { value, scrubbed: false };
 }
 
+// ---- pieces the size of tokens --------------------------------------------------------
+//
+// A key can come back cut finer than any piece above finds: streamed a token (3 or 4 characters)
+// at a time, or as many 5-character text blocks or choices. Each part alone shows nothing, but
+// a reader joins them up: so the parts are joined as a reader would, and the join is searched.
+
+/**
+ * Where in the join of `parts` a secret is: whole (in either form), or as a run of PIECE_CHARS or
+ * more characters of a key's body. Empty when the join holds none.
+ */
+function joinSpans(joined: string, secrets: string[]): Span[] {
+  const spans: Span[] = [];
+  for (const form of forms(secrets)) {
+    for (let at = joined.indexOf(form); at !== -1; at = joined.indexOf(form, at + form.length)) spans.push([at, at + form.length]);
+  }
+  const m = matcherFor(secrets);
+  if (m) windowSpans(joined, m, spans);
+  return spans;
+}
+
+/** Whether the join of `parts` holds a secret, whole or as a piece of PIECE_CHARS or more characters. */
+export function joinHoldsSecret(parts: string[], secrets: string[]): boolean {
+  return parts.length > 1 && joinSpans(parts.join(''), secrets).length > 0;
+}
+
+/**
+ * `parts` with whatever of a secret their join holds replaced, each part replacing its own share
+ * of it; null when the join holds none.
+ */
+export function scrubJoined(parts: string[], secrets: string[], replacement = REDACTED): string[] | null {
+  if (parts.length < 2) return null;
+  const spans = joinSpans(parts.join(''), secrets);
+  if (spans.length === 0) return null;
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length;
+    const own: Span[] = [];
+    for (const [from, to] of spans) {
+      const a = Math.max(from, start);
+      const b = Math.min(to, offset);
+      if (a < b) own.push([a - start, b - start]);
+    }
+    return own.length > 0 ? replaceSpans(part, own, replacement) : part;
+  });
+}
+
+/**
+ * Where an answer's texts are, each list in the order a reader joins them: an Anthropic message's
+ * text blocks, a chat completion's choices, and a Responses answer's output texts.
+ */
+function answerTextSlots(body: unknown): Array<Array<{ holder: Record<string, unknown>; field: string }>> {
+  if (!isObject(body)) return [];
+  const lists: Array<Array<{ holder: Record<string, unknown>; field: string }>> = [];
+  const take = (items: unknown, pick: (item: unknown) => { holder: Record<string, unknown>; field: string } | null) => {
+    if (!Array.isArray(items)) return;
+    const slots = items.map(pick).filter((slot): slot is { holder: Record<string, unknown>; field: string } => slot !== null);
+    if (slots.length > 1) lists.push(slots);
+  };
+  const textOf = (holder: unknown, field: string) => (isObject(holder) && typeof holder[field] === 'string' ? { holder, field } : null);
+  take(body.content, (block) => (isObject(block) && block.type === 'text' ? textOf(block, 'text') : null));
+  take(body.choices, (choice) => (isObject(choice) ? textOf(choice.message, 'content') : null));
+  if (Array.isArray(body.output)) {
+    const texts = body.output.flatMap((item) =>
+      isObject(item) && Array.isArray(item.content) ? item.content.filter((part) => isObject(part) && part.type === 'output_text') : [],
+    );
+    take(texts, (part) => textOf(part, 'text'));
+  }
+  return lists;
+}
+
+/** The texts of an answer, each list in the order a reader joins them (see answerTextSlots). */
+export function answerTexts(body: unknown): string[][] {
+  return answerTextSlots(body).map((slots) => slots.map(({ holder, field }) => holder[field] as string));
+}
+
+/**
+ * An answer body with whatever of a secret the join of its text blocks, its choices or its output
+ * texts holds replaced; `changed` says whether any was. The body itself is never changed.
+ */
+export function scrubAnswerJoins(body: unknown, secrets: string[], replacement = REDACTED): { body: unknown; changed: boolean } {
+  // looked at first, and copied only when something is to change: a recording can be 25 MB
+  const lists = answerTextSlots(body).map((slots) => scrubJoined(slots.map(({ holder, field }) => holder[field] as string), secrets, replacement));
+  if (lists.every((parts) => parts === null)) return { body, changed: false };
+  const copy = structuredClone(body);
+  answerTextSlots(copy).forEach((slots, i) => {
+    const parts = lists[i];
+    if (parts) slots.forEach(({ holder, field }, j) => void (holder[field] = parts[j]));
+  });
+  return { body: copy, changed: true };
+}
+
+/**
+ * Whether a stream's events, joined up as a reader would join them, hold a secret their parts did
+ * not show: the strings at each place in the events (the same field of each delta), in order,
+ * once each has been scrubbed on its own.
+ */
+export function streamJoinHoldsSecret(datas: string[], secrets: string[]): boolean {
+  const byPlace = new Map<string, string[]>();
+  const walk = (value: unknown, place: string) => {
+    if (typeof value === 'string') {
+      const list = byPlace.get(place);
+      if (list) list.push(value);
+      else byPlace.set(place, [value]);
+    } else if (Array.isArray(value)) value.forEach((item, i) => walk(item, `${place}[${i}]`));
+    else if (isObject(value)) for (const [key, item] of Object.entries(value)) walk(item, `${place}.${key}`);
+  };
+  for (const data of datas) {
+    try {
+      walk(JSON.parse(data), '');
+    } catch {
+      // an event that is not JSON is searched as the raw text it is kept in
+    }
+  }
+  for (const parts of byPlace.values()) {
+    if (parts.length < 2) continue;
+    const each = scrubSecrets(parts, secrets).value;
+    if (joinHoldsSecret(each, secrets)) return true;
+  }
+  return false;
+}
+
 /** Added to a recording's note when a key or credential was found in it and replaced. */
 export const SCRUBBED_NOTE = 'a key or credential found in the call was replaced with REDACTED';
 
-/** The recording with `secrets` scrubbed out of it, noted when one was found. */
+/**
+ * The recording with `secrets` scrubbed out of it, noted when one was found: in every string, and
+ * in the join of its answer's text blocks, choices or output texts.
+ */
 export function scrubbed(rec: Recording, secrets: string[]): Recording {
-  const { value, scrubbed: found } = scrubSecrets(rec, secrets, { exempt: ['id', 'recordedAt'] });
+  const scrub = scrubSecrets(rec, secrets, { exempt: ['id', 'recordedAt'] });
+  let value = scrub.value;
+  let found = scrub.scrubbed;
+  const joins = scrubAnswerJoins(value.response?.body, secrets);
+  if (joins.changed) {
+    value = { ...value, response: { ...value.response, body: joins.body } };
+    found = true;
+  }
   if (!found || value.note?.includes(SCRUBBED_NOTE)) return value;
   return { ...value, note: value.note ? `${value.note}; ${SCRUBBED_NOTE}` : SCRUBBED_NOTE };
 }

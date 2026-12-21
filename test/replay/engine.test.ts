@@ -1945,6 +1945,50 @@ describe('where a key goes', () => {
     }
   });
 
+  it('drops the raw body when the provider quotes it back in 5-character blocks or choices, which join up to it (review L-1)', async () => {
+    const keys = { openai: 'sk-proj-RPLYopenai0123456789KLMNOPQRST', anthropic: 'sk-ant-RPLYanthro0987654321UVWXYZabcd' };
+    const echo = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const key = String(req.headers['x-api-key'] ?? req.headers.authorization).replace(/^Bearer /, '');
+        const parts = key.match(/.{1,5}/g)!;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (req.url!.endsWith('/messages')) {
+          return void res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: parts.map((text) => ({ type: 'text', text })), stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }));
+        }
+        const choices = parts.map((content, index) => ({ index, message: { role: 'assistant', content }, finish_reason: 'stop' }));
+        res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: body.model, choices, usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      });
+    });
+    await new Promise<void>((resolve) => echo.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(echo.address() as AddressInfo).port}`;
+      const recs = [recording('openai.chat', 'Echo me'), recording('anthropic.messages', 'Echo me too')];
+      const w = await world(recs, {
+        env: { OPENAI_API_KEY: keys.openai, ANTHROPIC_API_KEY: keys.anthropic },
+        deps: { upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) } },
+      });
+      // each recording on its own format: the raw body is what is kept
+      const { results } = await replay(w, [target('openai', 'echo'), target('anthropic', 'echo')]);
+      const sameFormat = results.filter((r) => r.path === 'same-format');
+      expect(sameFormat).toHaveLength(2);
+      for (const result of sameFormat) {
+        expect(result.status).toBe('ok');
+        expect(result.raw).toBeUndefined();
+      }
+      const joinedUp = (text: string) => text.replace(/[^A-Za-z0-9]/g, '');
+      for (const file of await filesUnder(w.dir)) {
+        const text = joinedUp(await readFile(file, 'utf8'));
+        for (const run of ['RPLYopenai0123', 'RPLYanthro0987']) expect(text).not.toContain(run);
+      }
+    } finally {
+      echo.closeAllConnections();
+      await new Promise<void>((resolve) => echo.close(() => resolve()));
+    }
+  });
+
   it('is in no file, event, error or reason, even when a provider quotes it back', async () => {
     const recs = [recording('openai.chat', 'Leaky'), recording('anthropic.messages', 'Leaky too')];
     const w = await world(recs);
