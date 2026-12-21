@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How grouping works: Depth Chart docs</title>
+<meta name="description" content="How Depth Chart groups calls by the prompt they came from, how it names prompts, and how to name one yourself.">
+<link rel="canonical" href="https://depthchart.dev/docs/grouping">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="How grouping works: Depth Chart docs">
+<meta property="og:description" content="How Depth Chart groups calls by the prompt they came from, how it names prompts, and how to name one yourself.">
+<meta property="og:url" content="https://depthchart.dev/docs/grouping">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">How grouping works</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping" aria-current="page">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping" aria-current="page">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Guide</p>
+<h1 id="how-grouping-works">How grouping works</h1>
+<p>Depth Chart groups calls by the prompt they came from, so that a replay compares like with like. Unless you name the prompt (below), calls only share a group when they go to the same endpoint and offer the same tools. Then:</p>
+<ul>
+<li><strong>A system prompt of 20 words or more</strong> identifies the prompt. Two calls belong together when their system prompts share at least 80% of their words, which allows for a name or a date filled in at run time, or when they share their first or their last 20 words, which allows for retrieved documents added at one end.</li>
+<li><strong>A shorter system prompt of 10 words or more</strong>, not counting numbers, also says which prompt its calls belong to when it is sent the same way, numbers in it aside (such as 50, 4.5, 2026-12-17 or 10:30; a word with a digit in it, such as B2B or v2, still counts): they are one prompt, unless two different first messages share a template (a lead such as <code>Summarize this ticket:</code>, or a last line), which makes a prompt of its own. The same message sent twice, or the same earlier turns, does not.</li>
+<li><strong>Under a shorter, generic system prompt</strong> (such as &quot;You are a helpful assistant.&quot;), <strong>or none,</strong> the first user message decides. Two calls belong together when the messages are identical, share their lead (the instructions before the first colon or line break), or share their last line. A call that matches nothing waits in &quot;Other calls (no shared prompt)&quot;, or in a group named after its short system prompt, until another call like it arrives.</li>
+<li><strong>A conversation is one prompt.</strong> A chatbot&#39;s conversations, its later turns and a tool loop&#39;s rounds included, stay one prompt, by the system prompt or the catch-all; one that opens with the app&#39;s own greeting is no different. Few-shot calls group by their examples.</li>
+<li><strong>One preamble, several tasks.</strong> An app that sends the same system prompt with several tasks, such as an agent&#39;s or a framework&#39;s preamble, gets one prompt for all of them, unless their first messages share a template. The browser can only move calls into a prompt that exists, not split one into new prompts; to keep such tasks apart, send <code>x-depthchart-prompt</code> with each call.</li>
+<li><strong>Names.</strong> A prompt is named after the first sentence of its system prompt, or of its first message, running on into the next while it is under 30 characters; a name longer than 60 characters is cut after a whole word and ends with &quot;…&quot;. Code blocks, headings and tags that only mark the structure (a line of tags, <code>&lt;role&gt;…&lt;/role&gt;</code>) are passed over; a placeholder such as <code>&lt;company&gt;</code> is kept. Prompts named by an earlier version keep their names. Rename a prompt in the browser. A merge kept in <code>.depthchart/groups.json</code> holds: later calls never take merged calls out again, and an old link to a merged prompt opens the prompt that holds its calls, with its runs.</li>
+<li><strong>After an upgrade</strong> that groups calls differently, a prompt an older version saved keeps its id, name, merges and kept cases where its calls still belong together; a replay run whose prompt no longer exists is shown with the prompt that holds its calls now, and one whose calls are now in several prompts is named in a notice, once.</li>
+</ul>
+<div class="h l2"><h2 id="naming-a-prompt-yourself">Naming a prompt yourself</h2><a class="anchor" href="#naming-a-prompt-yourself"><span aria-hidden="true">#</span><span class="vh">Link to this section: Naming a prompt yourself</span></a></div>
+<p>To name a prompt yourself, send the header <code>x-depthchart-prompt: &lt;name&gt;</code> with its calls. Depth Chart removes it before forwarding, and every call with that name lands in one group, whatever its text. A name outside ASCII, sent as UTF-8, is read as UTF-8. Do this when the rules above guess wrong for your app: for example when two different tasks share one long preamble, or when most of a system prompt changes on every call. When more than 200 different system prompts have been recorded for one endpoint and set of tools, the browser suggests it once.</p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/recording"><span>Previous</span>Recording</a><a class="next" href="/docs/replay"><span>Next</span>Replay and the estimate</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.1</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

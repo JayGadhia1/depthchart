@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try the demo: Depth Chart docs</title>
+<meta name="description" content="Try Depth Chart in one command, depthchart demo: a fake model provider and a sample app's calls, no API key, no app, nothing billed.">
+<link rel="canonical" href="https://depthchart.dev/docs/demo">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Try the demo: Depth Chart docs">
+<meta property="og:description" content="Try Depth Chart in one command, depthchart demo: a fake model provider and a sample app's calls, no API key, no app, nothing billed.">
+<meta property="og:url" content="https://depthchart.dev/docs/demo">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Try the demo</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo" aria-current="page">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo" aria-current="page">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Getting started</p>
+<h1 id="try-the-demo">Try the demo</h1>
+<p>No API key, no app, no real model, nothing billed. With Node 22 or later:</p>
+<div class="code"><pre><code>npm i -g depthchart-cli
+depthchart demo</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p><code>depthchart demo</code> starts a fake model provider on this machine and Depth Chart pointed at it, sends a sample app&#39;s calls through it, and opens the app on them. The sample app is six made-up prompts for an outdoor gear shop, 19 calls in all; it is in <code>examples/support-bot</code>, and the demo sends the same requests its OpenAI and Anthropic SDKs send. The recordings go in a new folder under your temporary folder, which the terminal names; <code><span class="nw">--dir</span> &lt;folder&gt;</code> puts them in one of your choosing. Then try a replay: open a prompt, press Replay, pick up to three models, press Estimate, read the estimate, and press Run. Ctrl+C stops the demo and says where its recordings are; <code>depthchart demo <span class="nw">--dir</span> &lt;that folder&gt;</code> opens them again.</p>
+<p>Every page says &quot;Demo: fake models, made-up prices&quot;, so no screenshot of it passes for real results. The model picker offers only the fake models below, and a replay on any other model is refused. The prices are the demo&#39;s own, made up so that its estimates and tables show costs, and not the price of any real model: the estimate says so, in sight.</p>
+<p>The demo reaches only its own fake provider, on <code>127.0.0.1</code> at a port the system chooses, which keeps nothing it is sent. It takes every variable a provider&#39;s key or address is read from out of its environment, gives its server none of the environment, and uses a made-up key for OpenAI, Anthropic and Google alike; it takes no upstream flag. A folder that holds recordings the demo did not make is refused. <a href="/docs/cli#the-demo">cli.md</a> lists the variables and the options.</p>
+<p>The fake provider answers like OpenAI, Anthropic and Google, and changes its answer by the model&#39;s name. In the demo each model also takes a fixed time to answer, so their speeds compare as real models&#39; would.</p>
+<div class="table"><table role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Model</th><th role="columnheader">What it does</th><th role="columnheader">Time to answer in the demo</th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row"><td role="cell" data-label="Model"><code>fake-small</code></td><td role="cell" data-label="What it does">The normal answer, the one the sample app records</td><td role="cell" data-label="Time to answer in the demo">400 ms</td></tr>
+<tr role="row"><td role="cell" data-label="Model"><code>fake-terse</code></td><td role="cell" data-label="What it does">Keeps the first six words of the answer</td><td role="cell" data-label="Time to answer in the demo">250 ms</td></tr>
+<tr role="row"><td role="cell" data-label="Model"><code>fake-wordy</code></td><td role="cell" data-label="What it does">Gives the answer three times</td><td role="cell" data-label="Time to answer in the demo">900 ms</td></tr>
+<tr role="row"><td role="cell" data-label="Model"><code>fake-json-broken</code></td><td role="cell" data-label="What it does">Drops the last character of an answer that was asked to be JSON</td><td role="cell" data-label="Time to answer in the demo">350 ms</td></tr>
+<tr role="row"><td role="cell" data-label="Model"><code>fake-other-tool</code></td><td role="cell" data-label="What it does">Calls a tool named <code>other_tool</code> instead of the one it was offered</td><td role="cell" data-label="Time to answer in the demo">450 ms</td></tr>
+<tr role="row"><td role="cell" data-label="Model"><code>fake-slow</code></td><td role="cell" data-label="What it does">Waits 300 ms longer before answering</td><td role="cell" data-label="Time to answer in the demo">300 ms more</td></tr>
+<tr role="row"><td role="cell" data-label="Model"><code>fake-flaky</code></td><td role="cell" data-label="What it does">Answers every third request to it with a 500 error. A replay tries a failed request again, so these come back as answers, not failures</td><td role="cell" data-label="Time to answer in the demo">400 ms</td></tr>
+</tbody>
+</table></div>
+<p>On the prompt that extracts invoice fields as JSON, for example, <code>fake-terse</code> cuts each answer to its first six words; these JSON answers are short enough to come through whole, so all three are the same. <code>fake-json-broken</code> drops the last character of every answer that was asked to be JSON, so all three are flagged as invalid JSON.</p>
+<div class="h l2"><h2 id="from-a-copy-of-the-repository">From a copy of the repository</h2><a class="anchor" href="#from-a-copy-of-the-repository"><span aria-hidden="true">#</span><span class="vh">Link to this section: From a copy of the repository</span></a></div>
+<p>For contributors, the same demo runs in pieces from a copy of <a href="https://github.com/JayGadhia1/depthchart">this repository</a>, with Node 22 or later and <a href="https://pnpm.io">pnpm</a>. <code>pnpm build</code>, then <code>pnpm depthchart demo</code> runs the command from the source; or, to see each part:</p>
+<div class="code"><pre><code>git clone https://github.com/JayGadhia1/depthchart.git
+cd depthchart
+pnpm install
+pnpm build
+pnpm demo:fake        <span class="c"># terminal 1: a fake model provider, and Depth Chart pointed at it, in demo mode</span></code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p>Then, in a second terminal:</p>
+<div class="code"><pre><code>pnpm demo:calls       <span class="c"># the sample app sends its 19 calls through Depth Chart, with the official SDKs</span>
+pnpm demo:replay      <span class="c"># replays one of its prompts on two fake models</span></code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p><code>pnpm demo:calls</code> runs the sample app in <code>examples/support-bot</code>. Its calls appear in the browser as they happen, grouped into six prompts.</p>
+<p><code>pnpm demo:replay</code> takes the prompt that extracts invoice fields as JSON and replays its three calls on <code>fake-terse</code> and <code>fake-json-broken</code>. It first prints the estimate and where the requests will go, and asks before it sends anything. Answer <code>y</code>, and it ends with the depth chart:</p>
+<div class="code"><pre><code>MODEL                    COST / 1K CALLS  MEDIAN TIME  SAME  DIFFERS  FLAGGED  FAILED
+fake-small (recorded)              $0.20       403 ms     -        -        -       -
+openai:fake-terse                  $0.10       258 ms     3        0        0       0
+openai:fake-json-broken            $0.05       353 ms     0        0        3       0</code></pre></div>
+<p><code>pnpm demo:replay</code> reads the demo&#39;s made-up prices from <code>examples/support-bot/depthchart/prices.json</code>, as it would a project&#39;s own: since Depth Chart has no price of its own to check them against, its estimate says &quot;not checked&quot; beside each. <code>pnpm demo:fake</code> also prints the same replay as a command for the built CLI, ready to copy. A fake model&#39;s name can carry several of the behaviours above, as in <code>fake-terse-slow</code>, which <code>pnpm demo:replay</code> takes and the app in demo mode does not.</p>
+<p>Try others with <code>pnpm demo:replay &quot;&lt;prompt name&gt;&quot; <span class="nw">--on</span> &lt;provider:model&gt; <span class="nw">--on</span> …</code>, for example <code>pnpm demo:replay &quot;You help customers of Acme Outdoor Gear with questions…&quot; <span class="nw">--on</span> anthropic:fake-other-tool</code>. The prompt names are in the browser and in <code>node dist/cli.js groups <span class="nw">--dir</span> examples/support-bot</code>.</p>
+<p>These scripts reach only the fake provider, on <code>127.0.0.1:4663</code>. <code>pnpm demo:fake</code> gives Depth Chart a made-up key for OpenAI, Anthropic and Google and points all three at the fake; <code>pnpm demo:replay</code> does the same. Neither reads a key or an address from your shell, and neither accepts a flag that could point it elsewhere. If port 4663 is taken, set <code>DEPTHCHART_FAKE_PORT</code> to another port for both. The sample app uses a real key only when <code>DEPTHCHART_DEMO_OPENAI_MODEL</code> or <code>DEPTHCHART_DEMO_ANTHROPIC_MODEL</code> names a model; real mode makes real calls, billed to your key, and needs Depth Chart started with <code>pnpm demo:real</code>, which forwards to the real providers. Through <code>pnpm demo:fake</code> your key would reach only the fake provider, so the sample app checks first and refuses.</p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs"><span>Previous</span>Overview</a><a class="next" href="/docs/recording"><span>Next</span>Recording</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.1</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

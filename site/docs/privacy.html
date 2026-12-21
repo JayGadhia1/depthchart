@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy and safety: Depth Chart docs</title>
+<meta name="description" content="What Depth Chart sends, what it never stores, and how it keeps your keys and recorded data to your machine.">
+<link rel="canonical" href="https://depthchart.dev/docs/privacy">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Privacy and safety: Depth Chart docs">
+<meta property="og:description" content="What Depth Chart sends, what it never stores, and how it keeps your keys and recorded data to your machine.">
+<meta property="og:url" content="https://depthchart.dev/docs/privacy">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Privacy and safety</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy" aria-current="page">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy" aria-current="page">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Guide</p>
+<h1 id="privacy-and-safety">Privacy and safety</h1>
+<ul>
+<li><strong>Local only.</strong> Depth Chart listens on <code>127.0.0.1</code> and sends nothing except your app&#39;s calls to the provider you configured, and the replays you confirm. No account, no telemetry, no update check. <code>depthchart feedback</code> and the app&#39;s Feedback link send nothing themselves: they open GitHub&#39;s form in your browser, so GitHub sees what its address holds.</li>
+<li><strong>Keys are never stored.</strong> Your app&#39;s key passes through to the provider in the request header and is not written to disk or to a log. A replay key is read from the environment or held in memory for the session, and is sent only to the address configured for its provider, never to an address taken from a recording. Query-string values are stored as <code>REDACTED</code> (apart from <code>api-version</code> and <code>beta</code>), and so are the credential fields an app can put in a request body: key and token fields in any spelling, header bags, and tokens inside tool and MCP server definitions.</li>
+<li><strong>A key quoted back is blanked too.</strong> Before a recording is written, served or kept, any credential the app sent, any replay key, and any value blanked from the body is replaced with <code>REDACTED</code> wherever it appears, in an error or an answer, streamed or not, whole or in pieces. Depth Chart also keeps out of what it stores a header&#39;s value when the header&#39;s name says it is a credential (auth, token, secret, password, cookie, api-key, a session id or token, <code>key</code> as a word, and the like) or the value looks like a key, so a gateway&#39;s own key in a header of its own (helicone-auth, cf-aig-authorization, x-portkey-api-key, …) is scrubbed too. A few headers known to hold no credential (Helicone&#39;s session name, path and id, <code>x-api-version</code>, <code>Idempotency-Key</code>) are taken by their value only, and so are OpenRouter&#39;s HTTP-Referer and X-Title or Helicone&#39;s properties: prompts and answers that mention them are stored as written. A streamed answer that cannot be read, or an error sent as a stream, is not kept as raw text while Depth Chart knows any key; a replayed answer that had a key in it keeps no raw body.</li>
+<li><strong>Nothing is replayed without your confirmation</strong> of an estimate for exactly those calls and models, within the cap.</li>
+<li><strong>Recordings can contain user data.</strong> Apart from those fields, a recording holds the request body and the response exactly as sent. If your app puts a secret elsewhere in the body, for example inside a message, it is stored. Recordings stay out of git unless you keep a call as a test case. Deleting a prompt&#39;s recordings also removes the prompt and the answers replayed for those calls, so no copy of their text is left behind; it is refused while a replay of those calls is running.</li>
+<li><strong>Folders you did not record.</strong> A recording without this machine&#39;s seal is never trusted as yours (see <a href="/docs/trust">Kept cases and trust</a>).</li>
+<li><strong>Recorded text is shown as text.</strong> Prompts and answers are never rendered as HTML or followed as links.</li>
+<li><strong>Symbolic links are refused.</strong> Depth Chart will not start, save a recording or keep a case if <code>.depthchart</code>, its recordings folder or <code>depthchart/cases</code> is a symbolic link, and it reads no file in <code>.depthchart/</code> or <code>depthchart/</code> that is one.</li>
+<li><strong>Web pages cannot reach it.</strong> The browser UI&#39;s API needs a per-session token and refuses other origins, and its pages and answers carry <code>Cross-Origin-Resource-Policy: same-origin</code>; the proxy refuses requests that come from a browser.</li>
+<li><strong>A development tool.</strong> Do not put it in front of production traffic.</li>
+</ul>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/storage"><span>Previous</span>What is stored, and where</a><a class="next" href="/docs/cli"><span>Next</span>Command line</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.1</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

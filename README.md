@@ -120,6 +120,7 @@ The [guide](docs/guide.md#privacy-and-safety) says exactly what is scrubbed and 
 
 ## More
 
+- [depthchart.dev/docs](https://depthchart.dev/docs): the quick start and everything below, as a website.
 - [docs/guide.md](docs/guide.md): recording, the app, grouping, replay and the estimate, prices, kept cases and trust, what is stored, privacy.
 - [docs/cli.md](docs/cli.md): every command and option, stopping, one server per folder.
 - [docs/windows.md](docs/windows.md): `depthchart run` on Windows.
@@ -132,6 +133,7 @@ The [guide](docs/guide.md#privacy-and-safety) says exactly what is scrubbed and 
 pnpm test          # unit and integration tests; uses the fake provider, needs no key
 pnpm typecheck
 pnpm test:build    # builds, then checks the built UI and server
+pnpm site:docs     # makes the docs pages in site/docs/ from docs/*.md and this README; run it after changing them
 pnpm site:check    # builds the landing page's image and checks what it serves; needs Docker
 ```
 

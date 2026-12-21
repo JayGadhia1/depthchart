@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows: Depth Chart docs</title>
+<meta name="description" content="What depthchart run does differently on Windows: how it finds your command, .cmd programs, and Ctrl+C.">
+<link rel="canonical" href="https://depthchart.dev/docs/windows">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Windows: Depth Chart docs">
+<meta property="og:description" content="What depthchart run does differently on Windows: how it finds your command, .cmd programs, and Ctrl+C.">
+<meta property="og:url" content="https://depthchart.dev/docs/windows">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/windows.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Windows</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows" aria-current="page">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows" aria-current="page">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Reference</p>
+<h1 id="windows">Windows</h1>
+<p>What <code>depthchart run</code> does differently on Windows. The rest of Depth Chart works the same on every system.</p>
+<ul>
+<li><strong><code>run</code> on Windows</strong> looks for your command as Command Prompt does, with <code>PATHEXT</code>, but Depth Chart&#39;s own lookup never uses the current folder, where a cloned repository could have put an <code>npm.cmd</code> or a <code>node.exe</code>: for a program in the current folder, write <code>.\name</code>. A <code>.cmd</code> shim that falls back to a bare <code>node</code> (a <code>pnpm.cmd</code> or <code>yarn.cmd</code> installed with <code>npm install <span class="nw">-g</span></code>, or one in <code>node_modules\.bin</code> with no <code>node.exe</code> beside it) has <code>cmd.exe</code> look <code>node</code> up itself, and <code>cmd.exe</code> looks in the current folder first, as it does without Depth Chart.</li>
+<li><code>run</code> starts <code>.exe</code>, <code>.com</code>, <code>.cmd</code> and <code>.bat</code> programs, the Microsoft Store&#39;s <code>python.exe</code> included; for a <code>.ps1</code> or <code>.js</code>, name the program that runs it first, for example <code>depthchart run -- node server.js</code>. For a <code>.cmd</code> or <code>.bat</code> program, <code>run</code> refuses an argument with a line break, a command line longer than <code>cmd.exe</code> takes (8,191 characters), and a network folder such as <code>\\wsl.localhost\…</code>, where <code>cmd.exe</code> cannot work: map it to a drive letter, or run the program&#39;s own <code>.exe</code> or <code>node</code> directly. A <code>.cmd</code> or <code>.bat</code> that turns on delayed expansion itself can still read <code>!NAME!</code> in an argument; npm&#39;s, pnpm&#39;s and yarn&#39;s do not.</li>
+<li>npm&#39;s own <code>.cmd</code> shims cannot run from a folder whose path contains <code>&amp;</code> or <code>^</code>, with or without Depth Chart.</li>
+<li><strong>Ctrl+C.</strong> The console gives Ctrl+C and Ctrl+Break to every program in the window, your command included, so <code>run</code> passes neither on: it waits for your command to stop, keeps recording until it does, and exits with the command&#39;s own exit code. A <code>.cmd</code> program such as <code>npm</code> may first ask &quot;Terminate batch job (Y/N)?&quot;, as it does without Depth Chart. If your command is still running at a second Ctrl+C or Ctrl+Break, <code>run</code> ends it, says so, keeps what it recorded, and exits 130; for a <code>.cmd</code> such as <code>npm</code>, that ends <code>cmd.exe</code>, and the programs it started have had the second Ctrl+C from the console too. Closing the window reaches your command as well, and Windows ends every program in it a few seconds later; <code>run</code> saves what it recorded if your command stops within that time.</li>
+<li>Windows never sends <code>run</code> a SIGTERM: ending <code>run</code> with <code>taskkill /F</code> or Task Manager stops it at once, losing a call still in progress, and Windows then ends the program <code>run</code> started but not the programs that one started (with <code>npm start</code>, your server keeps running); <code>taskkill /F /T</code> ends them all.</li>
+</ul>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/windows.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/cli"><span>Previous</span>Command line</a><a class="next" href="/docs/limits"><span>Next</span>Known limits</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.1</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

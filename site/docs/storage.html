@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What is stored, and where: Depth Chart docs</title>
+<meta name="description" content="Every file Depth Chart writes, where it is, and whether it belongs in git.">
+<link rel="canonical" href="https://depthchart.dev/docs/storage">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="What is stored, and where: Depth Chart docs">
+<meta property="og:description" content="Every file Depth Chart writes, where it is, and whether it belongs in git.">
+<meta property="og:url" content="https://depthchart.dev/docs/storage">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">What is stored, and where</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage" aria-current="page">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage" aria-current="page">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Guide</p>
+<h1 id="what-is-stored-and-where">What is stored, and where</h1>
+<div class="table"><table role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Path</th><th role="columnheader">What</th><th role="columnheader">In git?</th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row"><td role="cell" data-label="Path"><code>.depthchart/recordings/&lt;date&gt;/&lt;id&gt;.json</code></td><td role="cell" data-label="What">One file per recorded call: the request body, the response, timing, token counts and this machine&#39;s seal</td><td role="cell" data-label="In git?">No: <code>.depthchart/</code> ignores itself</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>.depthchart/groups.json</code></td><td role="cell" data-label="What">Prompt names you gave, calls you merged or moved, and what each prompt is compared on</td><td role="cell" data-label="In git?">No</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>.depthchart/kept.json</code></td><td role="cell" data-label="What">The cases this machine kept, each sealed, so that a later turn of their conversation can still be replayed</td><td role="cell" data-label="In git?">No</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>.depthchart/runs/&lt;run id&gt;/</code></td><td role="cell" data-label="What">One folder per replay: <code>run.json</code>, and one file per answer</td><td role="cell" data-label="In git?">No</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>.depthchart/server.json</code>, <code>.depthchart/server.lock</code></td><td role="cell" data-label="What">The address of the Depth Chart running for the folder, and its claim on the folder, while it runs</td><td role="cell" data-label="In git?">No</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>depthchart/cases/&lt;id&gt;.json</code></td><td role="cell" data-label="What">Calls you chose to keep as test cases</td><td role="cell" data-label="In git?">Yes, this folder is meant to be committed</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>depthchart/prices.json</code></td><td role="cell" data-label="What">Your own prices, if you add them</td><td role="cell" data-label="In git?">Yes, if you like</td></tr>
+<tr role="row"><td role="cell" data-label="Path"><code>recording-key.json</code> in your config folder</td><td role="cell" data-label="What">The key that seals your recordings, readable only by you</td><td role="cell" data-label="In git?">Outside every project</td></tr>
+</tbody>
+</table></div>
+<p>All of it is readable JSON, and no API key is stored at all. Depth Chart reads only plain files here. A symbolic link, or anything that is not a regular file, is refused, and so is a file over its size limit: 1 MB for <code>prices.json</code>, <code>groups.json</code> and <code>server.json</code>, 25 MB for a recording, a kept case or a run&#39;s file. A refused file is skipped, with a notice in the browser saying which and why. A call whose recording would be over 25 MB, or whose answer is over 20 MB, is forwarded as usual but not recorded, and the browser says so.</p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/trust"><span>Previous</span>Kept cases and trust</a><a class="next" href="/docs/privacy"><span>Next</span>Privacy and safety</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.1</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>
