@@ -21,7 +21,7 @@ it('treats a CRLF split across two chunks as one line ending', () => {
   expect(out).toEqual([{ data: 'x' }, { data: 'y' }]);
 });
 
-it('decodes multi-byte text split at any byte (Review Focus 3)', () => {
+it('decodes multi-byte text split at any byte', () => {
   const bytes = enc('data: {"t":"héllo 👋 日本語"}\n\n');
   const p = new SseParser();
   const out: SseEvent[] = [];

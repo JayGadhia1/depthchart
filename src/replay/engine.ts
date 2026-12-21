@@ -361,9 +361,8 @@ const believable = (recorded: number, sent: number) => sent <= recorded * 1.25 +
 /**
  * How many more input tokens the worst case allows when the call was recorded on another model
  * than the one it is replayed on: a provider's count is for its own tokenizer. Anthropic says its
- * newer tokenizers count "approximately 30% more tokens" for the same text than its earlier ones
- * (the claude-api skill puts it at up to 1.35x); Depth Chart allows 35% for any change of model,
- * across providers too, where no figure is published.
+ * newer tokenizers count "approximately 30% more tokens" for the same text than its earlier ones;
+ * Depth Chart allows 35% for any change of model, across providers too, where no figure is published.
  */
 export const OTHER_MODEL_TOKENS = 1.35;
 

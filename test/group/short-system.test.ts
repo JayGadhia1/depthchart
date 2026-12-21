@@ -41,9 +41,9 @@ const chatRec = (system: string, user: string, extra: Partial<Recording> = {}, b
   };
 };
 
-/** Test A's loop app (0.2.4 report, finding 1), word for word. */
+/** A loop app's system prompt, word for word: 0.2.4 split its calls into several prompts. */
 const STORY = 'You narrate a long story about a lantern, one sentence at a time, for a bedtime app.';
-/** Test A's sample app: a 16-word system prompt, with a template in the user message. */
+/** A sample app's 16-word system prompt, with a template in the user message. */
 const TICKETS = 'You are a helpful assistant that summarizes support tickets for the billing team in one sentence.';
 const BOT = 'You are the Acme Outdoor help bot. Answer briefly and politely.';
 
@@ -71,7 +71,7 @@ const sizes = (grouper: Grouper) => grouper.groups().map((x) => x.calls).sort((a
 /** The loop ran twice: stopped after 5 calls, then after 3. */
 const loopRuns = () => [0, 1, 2, 3, 4, 0, 1, 2].map((i) => chatRec(STORY, `Continue the story ${i}`));
 
-it("test A's loop app: a short system prompt and 'Continue the story N', run twice, is one prompt of 8 calls", async () => {
+it("a loop app: a short system prompt and 'Continue the story N', run twice, is one prompt of 8 calls", async () => {
   const recs = loopRuns();
   for (const rec of recs) await add(rec);
   // 0.2.4 made 4: the repeated messages paired off into prompts of their own
@@ -86,7 +86,7 @@ it("test A's loop app: a short system prompt and 'Continue the story N', run twi
 it("a folder 0.2.4 grouped that way is one prompt after the upgrade, and the prompts it made go without a notice", async () => {
   const recs = loopRuns();
   for (const rec of recs) await store.saveRecording(rec);
-  // test A's groups.json, as 0.2.4 wrote it (marked 0.2.3: any version but this one is an upgrade)
+  // the loop app's groups.json, as 0.2.4 wrote it (marked 0.2.3: any version but this one is an upgrade)
   const exemplar = (n: number) => ({ kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: STORY, firstUser: `Continue the story ${n}` });
   const older: GroupsFile = {
     version: 1,
@@ -123,7 +123,7 @@ const olderCatchAlls = (groups: Array<[id: string, name: string, system: string]
 const NUMBERED_STORY = 'You narrate a long story about a lantern, 1 sentence at a time, for a bedtime app.';
 const TENTS = 'You answer questions about Acme tents in 3 sentences, politely and briefly.';
 
-it("upgrading: a renamed prompt with a number in it keeps its id, its name and its kept case, with no notice (the review's digitkept.ts)", async () => {
+it("upgrading: a renamed prompt with a number in it keeps its id, its name and its kept case, with no notice", async () => {
   const system = 'You answer customer questions about Acme tents in under 50 words, politely.';
   const recs = ['a', 'b', 'c', 'd'].map((x) => chatRec(system, `question ${x} about my tent`));
   for (const rec of recs) await store.saveRecording(rec);
@@ -139,7 +139,7 @@ it("upgrading: a renamed prompt with a number in it keeps its id, its name and i
   expect((await reload()).groups()).toMatchObject([{ id: 'c-0a0a0a0a01', name: 'Tent answers', calls: 4, kept: 1 }]);
 });
 
-it("upgrading: prompts with numbers keep their ids and names, and a merge between them holds (the review's digitup.ts and digitup3.ts)", async () => {
+it("upgrading: prompts with numbers keep their ids and names, and a merge between them holds", async () => {
   const story = ['a', 'b', 'c', 'd', 'e'].map((x) => chatRec(NUMBERED_STORY, `Next part ${x}`));
   const tents = ['x', 'y', 'z'].map((x) => chatRec(TENTS, `free question ${x} here`));
   for (const rec of [...story, ...tents]) await store.saveRecording(rec);
@@ -191,7 +191,7 @@ it('a chatbot under an 11-word system prompt stays one prompt when two people as
   expect(sizes(g)).toEqual([5]);
 });
 
-it("test A's ticket prompt: a template two different messages share is still a prompt of its own, as on 0.2.4", async () => {
+it("a sample app's ticket prompt: a template two different messages share is still a prompt of its own, as on 0.2.4", async () => {
   await add(chatRec(TICKETS, 'Summarize this ticket: my card was charged twice for order 123'));
   await add(chatRec(TICKETS, 'Summarize this ticket: my card was charged twice for order 124'));
   await add(chatRec(TICKETS, 'The customer says the parcel is two weeks late and wants a refund.'));
@@ -199,7 +199,7 @@ it("test A's ticket prompt: a template two different messages share is still a p
   expect(sizes(await reload())).toEqual([2, 1]);
 });
 
-// ---- the shapes the review found merged: different tasks behind one common preamble
+// ---- shapes once merged by mistake: different tasks behind one common preamble
 
 const TASKS = [
   ['tickets', (i: number) => `Summarize this ticket: order ${i} arrived late and the box was crushed`],
@@ -293,12 +293,12 @@ it('different short system prompts stay apart, and so do one prompt’s calls on
 });
 
 it('a date or a number in such a prompt does not split it: one prompt over five days, its template another', async () => {
-  // the review's G2 shape
+  // a date that changes every day
   for (let day = 0; day < 5; day += 1) {
     const system = `You are the Acme support assistant. Answer briefly and politely. Today is 2026-12-${10 + day}.`;
     for (let i = 0; i < 4; i += 1) await add(chatRec(system, i % 2 ? `Summarize this ticket: parcel ${day}${i} is late` : `Is tent ${day}${i} waterproof?`));
   }
-  // and the agent number in G1
+  // and an agent number that changes from call to call
   for (let i = 0; i < 8; i += 1) await add(chatRec(`You are agent ${i % 4} of the Acme support team; answer the customer briefly and politely.`, `Question ${i}?`));
   expect(sizes(g)).toEqual([10, 10, 8]);
   expect(sizes(await reload())).toEqual([10, 10, 8]);
@@ -322,11 +322,11 @@ it('on a clone, a case kept on another day than the one its prompt is named afte
 });
 
 it('only numbers are left out: a word with a digit in it (B2B, v2) still tells prompts apart', async () => {
-  // the review's numblind.ts
+  // two system prompts, and how many prompts their calls make
   const pairs: Array<[string, string, number]> = [
     ['You write short cold outreach emails for our B2B customers, friendly and clear.', 'You write short cold outreach emails for our B2C customers, friendly and clear.', 2],
     ['You answer questions about the policy at https://acme.com/policies/returns-v2.html only.', 'You answer questions about the policy at https://acme.com/policies/shipping-v3.html only.', 2],
-    // two numbers: one prompt, which is acceptable (ruling)
+    // two numbers: one prompt, which is acceptable
     ['You rate each product review on a scale of 1 to 5, and explain briefly.', 'You rate each product review on a scale of 1 to 100, and explain briefly.', 1],
     // a date and a time, a decimal, a thousands separator
     [
@@ -348,7 +348,7 @@ it('only numbers are left out: a word with a digit in it (B2B, v2) still tells p
 });
 
 it('under a generic prompt, a date still makes a prompt for each day, as before', async () => {
-  // the review's G3 shape: 6 words and a date
+  // 6 words and a date
   for (let day = 0; day < 3; day += 1) {
     for (let i = 0; i < 2; i += 1) await add(chatRec(`You are the Acme support assistant. Today is 2026-12-${10 + day}.`, `Is tent ${day}${i} waterproof?`));
   }
@@ -381,7 +381,7 @@ it('a system prompt under 10 words keeps the catch-all rules; numbers and dates 
 });
 
 it('on a fresh clone, kept cases under one such prompt each land in the group their saved name says, as on 0.2.4', async () => {
-  // the review's up/ folder: cases kept on 0.2.4 from three groups, two of them under one system prompt
+  // cases kept on 0.2.4 from three groups, two of them under one system prompt
   const AGENT = "You are a helpful assistant that follows the user's instructions carefully.";
   const cases: Array<[string, Recording]> = [
     ['Continue the story 0', chatRec(STORY, 'Continue the story 0')],

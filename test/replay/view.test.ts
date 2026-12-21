@@ -219,7 +219,7 @@ describe('the baseline', () => {
     expect(view.baseline).toMatchObject({ model: 'gpt-recorded', calls: 3 });
   });
 
-  it('leaves out recorded calls that failed, as the board’s starter does: the cost stays known and the times are the answers’ (FR I1, BUG M1)', () => {
+  it('leaves out recorded calls that failed, as the board’s starter does: the cost stays known and the times are the answers’', () => {
     const limited = { status: 429, streamed: false, body: { error: { message: 'rate limited' } } };
     const recs = [
       recording(1, { timing: { firstByteMs: 1, totalMs: 1000 } }),

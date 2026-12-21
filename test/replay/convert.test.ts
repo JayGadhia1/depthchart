@@ -179,7 +179,7 @@ describe('toNeutral', () => {
       temperature: 0.5,
       maxTokens: 300,
       json: true,
-      // the schema goes along with JSON mode (0.3, test B I3)
+      // the schema goes along with JSON mode
       jsonSchema: { schema: SCHEMA, name: 'eta' },
       notCarriedOver: [],
     });
@@ -280,7 +280,7 @@ describe('toNeutral', () => {
     expect(beta).toMatchObject({ json: true, jsonSchema: { schema: SCHEMA }, notCarriedOver: [] });
   });
 
-  it('carries the schema of OpenAI structured output, its name, description and strictness, and says when none was recorded (0.3, test B I3)', () => {
+  it('carries the schema of OpenAI structured output, its name, description and strictness, and says when none was recorded (0.3)', () => {
     const chat = toNeutral(
       recording('openai.chat', {
         ...simple['openai.chat'],
@@ -389,7 +389,7 @@ describe('toNeutral', () => {
     expect(anthropic.notCarriedOver).toEqual(['messages: document content', 'messages: thinking content']);
   });
 
-  it('carries an inline PDF from each format, and names a document it cannot carry (0.3, test B I4)', () => {
+  it('carries an inline PDF from each format, and names a document it cannot carry (0.3)', () => {
     const pdf = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF').toString('base64');
     const file = { type: 'file', mediaType: 'application/pdf', data: pdf };
     const chat = toNeutral(
@@ -645,7 +645,7 @@ describe('sendConverted', () => {
     expect(result.answer.text).toBe('Fake answer from fake-target to: Where is order 42?');
   });
 
-  it('gives each target the recorded JSON schema: Anthropic’s output format, Google’s response schema and OpenAI’s json_schema (0.3, test B I3)', async () => {
+  it('gives each target the recorded JSON schema: Anthropic’s output format, Google’s response schema and OpenAI’s json_schema (0.3)', async () => {
     const jsonSchema = { schema: SCHEMA, name: 'order' };
     const native = await send({ ...NEUTRAL_SIMPLE, maxTokens: 50, json: true, jsonSchema }, 'anthropic', 'claude-opus-5-5');
     expect(lastSeen().json.output_config).toMatchObject({ format: { type: 'json_schema', schema: expect.objectContaining({ properties: SCHEMA.properties }) } });
@@ -673,7 +673,7 @@ describe('sendConverted', () => {
     ]);
   });
 
-  it('sends a PDF as each target takes one: an Anthropic document, an OpenAI file, Google inline data (0.3, test B I4)', async () => {
+  it('sends a PDF as each target takes one: an Anthropic document, an OpenAI file, Google inline data (0.3)', async () => {
     const pdf = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF').toString('base64');
     const neutral: Neutral = {
       ...NEUTRAL_SIMPLE,
@@ -688,7 +688,7 @@ describe('sendConverted', () => {
     expect(lastSeen().json.contents[0].parts).toContainEqual({ inlineData: { mimeType: 'application/pdf', data: pdf } });
   });
 
-  it('labels a .jpg image as image/jpeg for the target (round 5)', async () => {
+  it('labels a .jpg image as image/jpeg for the target', async () => {
     const jpg = `data:image/jpg;base64,${Buffer.from('jpeg bytes').toString('base64')}`;
     await send({ ...NEUTRAL_SIMPLE, messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image', url: jpg }] }], maxTokens: 50 }, 'anthropic');
     const blocks = lastSeen().json.messages.flatMap((m: any) => m.content);
@@ -842,7 +842,7 @@ describe('a hostile recording', () => {
     expect(notes.every((note) => note.length <= 80)).toBe(true);
   });
 
-  it('counts a beta header’s note among the notes named from the request (round 4)', () => {
+  it('counts a beta header’s note among the notes named from the request', () => {
     const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`field_${String(i).padStart(2, '0')}`, 1]));
     const withBeta = recording('anthropic.messages', { ...simple['anthropic.messages'], ...many });
     withBeta.request.headers = { 'anthropic-beta': 'a-beta' };
@@ -882,7 +882,7 @@ describe('a hostile recording', () => {
   });
 });
 
-// ---- review fixes --------------------------------------------------------------
+// ---- redirects, forced tool choices, usage and image URLs ----------------------
 
 interface CountingServer {
   url: string;

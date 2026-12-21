@@ -1,5 +1,5 @@
 // Where an app's SDK sends its calls, as each library builds the path from the base URL it is
-// given, and what Depth Chart forwards and records for each (test B C1 and M1, test D #5).
+// given, and what Depth Chart forwards and records for each.
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText } from 'ai';
@@ -29,7 +29,7 @@ async function recordings(count: number): Promise<any[]> {
   return Promise.all(ids.map(async (id) => (await get(`/api/calls/${id}`)).recording));
 }
 
-it('records the AI SDK Anthropic provider at the documented ANTHROPIC_BASE_URL, forwarding it to /v1/messages (C1)', async () => {
+it('records the AI SDK Anthropic provider at the documented ANTHROPIC_BASE_URL, forwarding it to /v1/messages', async () => {
   // @ai-sdk/anthropic takes any base other than Anthropic's own as ending in /v1, and appends /messages
   const anthropic = createAnthropic({ baseURL: s.anthropicUrl, apiKey: 'sk-ant-made-up-route-key-0123456789' });
   const result = await generateText({ model: anthropic('fake-claude'), system: 'Route test.', prompt: 'Hi', maxRetries: 0 });
@@ -88,7 +88,7 @@ it('answers a path under /openai or /anthropic that names nothing with a JSON er
   expect(s.fake.seen.length).toBe(before);
 });
 
-it('answers an SDK pointed at the bare address with a 404 that says what to set, not an empty 405 (M1)', async () => {
+it('answers an SDK pointed at the bare address with a 404 that says what to set, not an empty 405', async () => {
   const before = s.fake.seen.length;
   for (const path of ['/v1/chat/completions', '/chat/completions', '/v1/messages', '/responses', '/foo/bar', '/']) {
     await expectHint('POST', path, anthropicBody);

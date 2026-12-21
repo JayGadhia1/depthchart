@@ -326,7 +326,7 @@ it('cancels a run in progress', async () => {
   expect((await api('GET', `/api/runs/${run.id}/extra`)).status).toBe(404);
 });
 
-it('the runs list and the run view count what was sent, answered and failed while the run is going (0.3, test D)', async () => {
+it('the runs list and the run view count what was sent, answered and failed while the run is going (0.3)', async () => {
   const groupId = await recordGroup(3);
   await api('POST', '/api/keys', { provider: 'openai', key: KEY });
   await api('POST', '/api/keys', { provider: 'anthropic', key: `sk-ant-${KEY}` });

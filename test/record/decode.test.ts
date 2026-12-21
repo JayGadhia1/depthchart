@@ -2,7 +2,7 @@ import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { decodeBody } from '../../src/record/decode.js';
 
-it('decodes gzip, deflate and br, and passes identity through (Review Focus 1)', () => {
+it('decodes gzip, deflate and br, and passes identity through', () => {
   const raw = Buffer.from('{"a":1}');
   expect(decodeBody(gzipSync(raw), 'gzip').equals(raw)).toBe(true);
   expect(decodeBody(gzipSync(raw), 'x-gzip').equals(raw)).toBe(true);

@@ -75,7 +75,7 @@ it('makes the key on first use, readable by the user only, and finds it again', 
   expect(again.verify(r, sealer.seal(r))).toBe(true);
 });
 
-it('narrows a key file others can read to the user alone, and says so (review, round 2)', async () => {
+it('narrows a key file others can read to the user alone, and says so', async () => {
   if (!POSIX) return;
   const dir = join(await tmpDir(), 'depthchart');
   const first = createSealer(dir);
@@ -92,7 +92,7 @@ it('narrows a key file others can read to the user alone, and says so (review, r
   expect(second.problem()).toBeNull();
 });
 
-it('will not use a config folder inside the project folder, where a repository could put a key of its own (review, round 2)', async () => {
+it('will not use a config folder inside the project folder, where a repository could put a key of its own', async () => {
   const project = await tmpDir();
   // XDG_CONFIG_HOME, or APPDATA on Windows
   const restore = configFolderAt(join(project, 'config'));
@@ -114,7 +114,7 @@ it('will not use a config folder inside the project folder, where a repository c
   }
 });
 
-it('uses the user’s own key when started in the home folder, unless git tracks the key file (round 3, N-3)', async () => {
+it('uses the user’s own key when started in the home folder, unless git tracks the key file', async () => {
   const home = await tmpDir();
   // ~/.config/depthchart, or %USERPROFILE%\AppData\Roaming\depthchart on Windows
   const { configDir: expected, restore } = homeAt(home);
@@ -131,7 +131,7 @@ it('uses the user’s own key when started in the home folder, unless git tracks
   }
 });
 
-it.skipIf(!(await hasGit()))('uses a key for this session only in a home folder whose git tracks the key file (round 3, N-3)', async () => {
+it.skipIf(!(await hasGit()))('uses a key for this session only in a home folder whose git tracks the key file', async () => {
   const home = await tmpDir();
   const { configDir: dir, restore } = homeAt(home);
   try {

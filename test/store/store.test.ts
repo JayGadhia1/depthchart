@@ -126,7 +126,7 @@ it('loads every call sorted by id, from both folders', async () => {
   expect(skipped).toEqual([]);
 });
 
-it('skips damaged files and reports them (Review Focus 5)', async () => {
+it('skips damaged files and reports them', async () => {
   const good = rec();
   await store.saveRecording(good);
   const day = join(dir, '.depthchart/recordings/2026-11-28');
@@ -170,7 +170,7 @@ it('keep moves the file to depthchart/cases and adds the group name', async () =
   expect((await store.readCall(r.id))!.recording.group).toBe('summarize-ticket');
 });
 
-it('keep notes in .depthchart/kept.json that this machine kept the call, with a digest of what it kept (round 3)', async () => {
+it('keep notes in .depthchart/kept.json that this machine kept the call, with a digest of what it kept', async () => {
   const r = rec();
   await store.saveRecording(r);
   await store.keep(r.id, 'g');
@@ -366,7 +366,7 @@ it.skipIf(process.platform === 'win32')('will not write through a .depthchart th
   expect(await readFile(join(outside, '.gitignore'), 'utf8')).toBe('node_modules\n');
 });
 
-it.skipIf(process.platform === 'win32')('will not save a recording through a .depthchart or a recordings folder made a link after the start (review L-5)', async () => {
+it.skipIf(process.platform === 'win32')('will not save a recording through a .depthchart or a recordings folder made a link after the start', async () => {
   for (const link of ['.depthchart', '.depthchart/recordings']) {
     const project = await tmpDir();
     const s = createStore(project);

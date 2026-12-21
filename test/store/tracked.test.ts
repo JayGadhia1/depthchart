@@ -1,4 +1,4 @@
-// `trust` refuses recordings git tracks: they came with the repository (review M-1).
+// `trust` refuses recordings git tracks: they came with the repository.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -58,7 +58,7 @@ itGit('finds recordings committed under another case of the name, where the file
   await git(parent, 'clone', '-q', source, 'clone');
   const clone = join(parent, 'clone');
   expect(existsSync(join(clone, '.depthchart', 'recordings', '2026-12-01'))).toBe(true);
-  // git's own listing sees them; the names on disk refuse them first (round 3, N-1)
+  // git's own listing sees them; the names on disk refuse them first
   expect(await trackedRecordings(clone)).toBe(true);
   expect(await trustRefusal(clone)).toBe(spelledOtherwise('.DepthChart/Recordings'));
 });
@@ -95,7 +95,7 @@ itGit('lists a submodule’s recordings from the top of the repository too, case
   expect(await trackedRecordings(outer)).toBe(true);
 });
 
-itGit('is not fooled by a repository planted inside .depthchart/recordings, where git run from there would look (review M-1, round 2)', async () => {
+itGit('is not fooled by a repository planted inside .depthchart/recordings, where git run from there would look', async () => {
   const dir = await tmpDir();
   await recordingIn(join(dir, '.depthchart', 'recordings'));
   await git(dir, 'init', '-q');
@@ -106,7 +106,7 @@ itGit('is not fooled by a repository planted inside .depthchart/recordings, wher
   expect(await trustRefusal(dir)).toBe(gitInside('.depthchart/recordings/.git'));
 });
 
-itGit('is not fooled by a bare repository planted as the recordings folder (review M-1, round 2)', async () => {
+itGit('is not fooled by a bare repository planted as the recordings folder', async () => {
   const dir = await tmpDir();
   await git(dir, 'init', '-q', '--bare', join('.depthchart', 'recordings'));
   await recordingIn(join(dir, '.depthchart', 'recordings'));
@@ -114,11 +114,11 @@ itGit('is not fooled by a bare repository planted as the recordings folder (revi
   expect(await trustRefusal(dir)).toBe(gitInside('.depthchart/recordings (HEAD, objects, refs)'));
 });
 
-it('takes only git’s own first words for "not a git repository", never text a path put in a message (review M-1, round 2)', () => {
+it('takes only git’s own first words for "not a git repository", never text a path put in a message', () => {
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' })).toBe(true);
   // a path, which a repository or its folder can name, holding the words
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: "fatal: detected dubious ownership in repository at '/tmp/x/fatal: not a git repository'\n" })).toBe(false);
-  // git's own warnings may come first (round 3); anything else may not, nor may the words come anywhere but first on the last line
+  // git's own warnings may come first; anything else may not, nor may the words come anywhere but first on the last line
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: something\nfatal: not a git repository\n' })).toBe(true);
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: a\nwarning: b\nfatal: not a git repository (or any of the parent directories): .git\n' })).toBe(true);
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'error: something else\nfatal: not a git repository\n' })).toBe(false);
@@ -129,7 +129,7 @@ it('takes only git’s own first words for "not a git repository", never text a 
 
 const caseOnDisk = process.platform === 'darwin';
 
-it.skipIf(!hasGit || !caseOnDisk)('takes a --dir in another case for the folder git names, where the file system ignores case (round 3)', async () => {
+it.skipIf(!hasGit || !caseOnDisk)('takes a --dir in another case for the folder git names, where the file system ignores case', async () => {
   if (!(await caseBlind())) return;
   const parent = await tmpDir();
   const dir = join(parent, 'MixedCase');
@@ -140,7 +140,7 @@ it.skipIf(!hasGit || !caseOnDisk)('takes a --dir in another case for the folder 
   expect(await trustRefusal(join(parent, 'mixedcase'))).toBe(TRACKED_BY_GIT);
 });
 
-it.skipIf(!hasGit || process.platform === 'win32')('waits up to its limit for git to list the recordings, and says when it was the limit (round 3)', async () => {
+it.skipIf(!hasGit || process.platform === 'win32')('waits up to its limit for git to list the recordings, and says when it was the limit', async () => {
   const dir = await tmpDir();
   await recordingIn(join(dir, '.depthchart', 'recordings'));
   // a git that names the folder at once, and takes its time to list it
@@ -153,7 +153,7 @@ it.skipIf(!hasGit || process.platform === 'win32')('waits up to its limit for gi
   expect(LIST_WAIT_MS).toBe(30_000);
 });
 
-// ---- the names on disk (round 3, N-1) -----------------------------------------------
+// ---- the names on disk --------------------------------------------------------------
 
 /** Whether this file system takes `name` for `as`: macOS's, by default, folds case and some letters (ſ to s). */
 const folds = async (name: string, as: string) => {
@@ -168,7 +168,7 @@ it('trusts recordings only under the names Depth Chart writes, spelled exactly s
   expect(await trustRefusal(dir)).toBeNull();
 });
 
-it('refuses recordings under a name the file system only folds into .depthchart/recordings: recordingſ, .DepthChart/Recordings (round 3, N-1)', async () => {
+it('refuses recordings under a name the file system only folds into .depthchart/recordings: recordingſ, .DepthChart/Recordings', async () => {
   for (const [depthchart, recordings] of [
     ['.depthchart', 'recordingſ'],
     ['.DepthChart', 'Recordings'],
@@ -181,7 +181,7 @@ it('refuses recordings under a name the file system only folds into .depthchart/
   }
 });
 
-it('refuses a day folder or a recording named otherwise than Depth Chart names them (round 3, N-1)', async () => {
+it('refuses a day folder or a recording named otherwise than Depth Chart names them', async () => {
   const day = await tmpDir();
   await recordingIn(join(day, '.depthchart', 'recordings'));
   await mkdir(join(day, '.depthchart', 'recordings', '2026-12-0１'));

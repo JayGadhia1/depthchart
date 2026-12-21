@@ -74,7 +74,7 @@ describe('replayable', () => {
   });
 });
 
-describe('billed features Depth Chart does not price (0.3, F L4)', () => {
+describe('billed features Depth Chart does not price (0.3)', () => {
   const no = (r: Recording, part: string) => {
     const result = replayable(r);
     expect(result.ok).toBe(false);
@@ -93,7 +93,7 @@ describe('billed features Depth Chart does not price (0.3, F L4)', () => {
     }
   });
 
-  it('refuses an earlier audio answer given by its id, which the provider bills at audio rates (round 2, L7)', () => {
+  it('refuses an earlier audio answer given by its id, which the provider bills at audio rates', () => {
     no(
       rec({}, { messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', audio: { id: 'audio_abc123' } }, { role: 'user', content: 'and?' }] }),
       'it refers to an earlier audio answer kept at the provider (audio.id), billed at audio rates, which Depth Chart cannot price',
@@ -106,7 +106,7 @@ describe('billed features Depth Chart does not price (0.3, F L4)', () => {
   });
 });
 
-describe('calls that depend on what the provider keeps (FR M5)', () => {
+describe('calls that depend on what the provider keeps', () => {
   const responses = (body: unknown) => rec({ kind: 'openai.responses', path: '/responses' }, body);
   const no = (r: Recording, part: string) => {
     const result = replayable(r);
@@ -145,7 +145,7 @@ describe('calls that depend on what the provider keeps (FR M5)', () => {
     expect(replayable(anthropicRec({}, { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } }] }] }))).toEqual({ ok: true });
   });
 
-  it('refuses any part Depth Chart cannot cost before sending, naming it (round 4)', () => {
+  it('refuses any part Depth Chart cannot cost before sending, naming it', () => {
     const reason = (part: string) => `contains a part Depth Chart cannot cost before sending: ${part}`;
     const pdf = Buffer.from('%PDF-1.7\n%%EOF').toString('base64');
     const wav = Buffer.from('RIFF wav').toString('base64');
@@ -169,7 +169,7 @@ describe('calls that depend on what the provider keeps (FR M5)', () => {
     no(rec({}, { messages: [{ role: 'user', content: [{ type: 'file', file: { file_data: `data:application/zip;base64,${Buffer.from([0xff, 0xfe, 0x00, 0xc3]).toString('base64')}` } }] }] }), reason('file (application/zip)'));
   });
 
-  it('accepts image/jpg, compaction blocks and reasoning text, and still refuses fallback and tool_reference blocks (round 5)', () => {
+  it('accepts image/jpg, compaction blocks and reasoning text, and still refuses fallback and tool_reference blocks', () => {
     const ok = (r: Recording) => expect(replayable(r)).toEqual({ ok: true });
     ok(rec({}, { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/jpg;base64,${Buffer.from('x').toString('base64')}` } }] }] }));
     ok(anthropicRec({}, { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpg', data: 'AAAA' } }] }] }));
@@ -228,7 +228,7 @@ describe('the endpoint follows from the kind', () => {
   });
 });
 
-describe('a replay goes to the standard path of its kind, never the recorded one (F L4)', () => {
+describe('a replay goes to the standard path of its kind, never the recorded one', () => {
   const openaiUp = new URL('http://127.0.0.1:9999/v1');
   const anthropicUp = new URL('http://127.0.0.1:9999');
   const NOTE = /^path: sent to the standard \/(chat\/completions|responses|v1\/messages), not the recorded one$/;

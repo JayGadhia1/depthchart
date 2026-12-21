@@ -13,7 +13,7 @@ it('draws the share of answers that are the same as the bar’s length, the rest
   expect(meterSegments(counts({ same: 6, differs: 2, notMeasured: 2 }))[0].width).toBeCloseTo(60, 6);
 });
 
-it('draws nothing for 0 of N same: a bar that reads empty, never full, for the result furthest from the starter (test A 11)', () => {
+it('draws nothing for 0 of N same: a bar that reads empty, never full, for the result furthest from the starter', () => {
   expect(meterSegments(counts({ differs: 7 }))).toEqual([]);
   expect(meterSegments(counts({ flagged: 3 }))).toEqual([]);
   expect(meterSegments(counts({ failed: 2, notMeasured: 1 }))).toEqual([]);

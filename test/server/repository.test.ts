@@ -1,5 +1,5 @@
 // A project folder can arrive with a .depthchart/recordings that this machine never wrote: a
-// repository committed it (`git add -f`), or an archive carried it. Test F, H1.
+// repository committed it (`git add -f`), or an archive carried it.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import type { Recording } from '../../src/shared/types.js';
 import { casePath, recordingPath } from '../../src/store/paths.js';
 import { configFolderAt, post, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
-// test-F/tools/plant.mjs, smaller: a "PDF" whose page objects a regex cannot see, as object streams hide them
+// a small planted "PDF" whose page objects a regex cannot see, as object streams hide them
 const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), randomBytes(30 * 1024)]).toString('base64');
 const SYSTEM = 'You summarise the documents customers of a small accounting firm send in. Keep it to three short sentences.';
 
@@ -99,7 +99,7 @@ const estimate = async (body: Record<string, unknown>) => {
   return readJson(res);
 };
 
-it('keeps a recording the folder came with out of a replay unless it is included, and costs it as a kept case (test F H1)', async () => {
+it('keeps a recording the folder came with out of a replay unless it is included, and costs it as a kept case', async () => {
   await cloned();
   const groups = await get('/api/groups');
   const holder = async (id: string) => (await get(`/api/calls/${id}`)).groupId as string;
@@ -136,7 +136,7 @@ it('keeps a recording the folder came with out of a replay unless it is included
   expect(beta.cannotReplay).toEqual([{ callId: OWN_BETA, reason: 'uses a beta feature Depth Chart cannot cost: made-up-costly-beta-2026-01-01' }]);
 });
 
-it('will not trust with a key for this session only, and says why (round 3, N-3)', async () => {
+it('will not trust with a key for this session only, and says why', async () => {
   const dir = await tmpDir();
   await plantRepository(dir);
   // XDG_CONFIG_HOME, or APPDATA on Windows

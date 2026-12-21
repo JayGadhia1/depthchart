@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { refusesKey } from '../../src/replay/refusal.js';
 
 // Which answers stop a run from sending more to a model: the key, the account or the region is
-// refused, by the provider's own error type, never a bare status (round 2, L4 and L5).
+// refused, by the provider's own error type, never a bare status.
 
 const body = (value: unknown) => JSON.stringify(value);
 
@@ -16,7 +16,7 @@ it('stops on Anthropic’s authentication and permission errors', () => {
   expect(refusesKey(401, body({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }))).toBe(true);
 });
 
-it('stops on Anthropic’s credit balance too low: every further request is refused the same way (round 3)', () => {
+it('stops on Anthropic’s credit balance too low: every further request is refused the same way', () => {
   const low = { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } };
   expect(refusesKey(400, body(low))).toBe(true);
 });
