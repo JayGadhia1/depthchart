@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { createGrouper } from '../group/grouper.js';
 import { forward } from '../proxy/forward.js';
-import { matchRoute, splitRequestUrl, UpstreamEscapeError, type Route } from '../proxy/upstream.js';
+import { anthropicRoot, matchRoute, providerPath, splitRequestUrl, unknownPathBody, UpstreamEscapeError, type Route } from '../proxy/upstream.js';
 import { createRecorder } from '../record/recorder.js';
 import { bareUpstream, createSecrets, safeUpstream } from '../record/redact.js';
 import { createEngine } from '../replay/engine.js';
@@ -179,7 +179,8 @@ async function listen(requested: number, health: Record<string, unknown>): Promi
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const upstreams: Upstreams = {
     openai: parseUpstream(opts.openaiUpstream, 'OpenAI'),
-    anthropic: parseUpstream(opts.anthropicUpstream, 'Anthropic'),
+    // every Anthropic path sent there starts with /v1, so an upstream given with it is taken as the root
+    anthropic: anthropicRoot(parseUpstream(opts.anthropicUpstream, 'Anthropic')),
     google: opts.googleUpstream === undefined ? null : parseUpstream(opts.googleUpstream, 'Google'),
   };
   // Before anything in the folder is touched: a live server may be writing to it.
@@ -218,8 +219,9 @@ async function serveFolder(
   health: Record<string, unknown>,
 ): Promise<RunningServer> {
   const { openai: openaiUpstream, anthropic: anthropicUpstream, google: googleUpstream } = upstreams;
+  // with or without /v1 after each: providerPath works out the provider's own path
   const routes: Route[] = [
-    { provider: 'openai', prefix: '/openai/v1', upstream: openaiUpstream },
+    { provider: 'openai', prefix: '/openai', upstream: openaiUpstream },
     { provider: 'anthropic', prefix: '/anthropic', upstream: anthropicUpstream },
   ];
   const uiDir = resolve(opts.uiDir);
@@ -373,11 +375,14 @@ async function serveFolder(
     });
   };
 
+  /**
+   * An app pointed at the wrong base URL: the bare address, or a prefix that names nothing. It
+   * gets a JSON error its SDK shows, saying what to set, rather than the page or an empty 405.
+   */
+  const unknownPath = (req: IncomingMessage, res: ServerResponse, pathname: string) =>
+    sendJson(res, 404, unknownPathBody(url, req.method ?? '', pathname));
+
   async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { allow: 'GET, HEAD', ...SECURITY_HEADERS });
-      return void res.end();
-    }
     let wanted = '/';
     try {
       wanted = decodeURIComponent(pathname);
@@ -426,24 +431,25 @@ async function serveFolder(
       const { pathname, search } = splitRequestUrl(req.url ?? '/');
 
       // 2. "is a Depth Chart for this folder here?": no token, and nothing in it but the name, the version and the folder's hash
-      if (pathname === '/healthz' && req.method === 'GET') return sendJson(res, 200, health);
+      if (pathname === '/healthz') {
+        if (req.method === 'GET') return sendJson(res, 200, health);
+        res.writeHead(405, { allow: 'GET', ...SECURITY_HEADERS });
+        return void res.end();
+      }
 
       // 3. the proxy: for the app's SDK, never for a web page
       const match = matchRoute(routes, pathname);
-      if (match) {
-        // A proxied answer is served on the UI's own origin, so no browser may ever load one.
-        if (isFromBrowser(req)) return sendJson(res, 403, { error: 'browser requests are not accepted' });
+      // A proxied answer is served on the UI's own origin, so no browser may ever load one.
+      if (match && isFromBrowser(req)) return sendJson(res, 403, { error: 'browser requests are not accepted' });
+      const rest = match ? providerPath(match.route.provider, match.rest) : null;
+      if (match && rest !== null) {
         // the provider's answer reaches the app with the provider's headers only
         res.removeHeader(CORP.name);
         try {
-          forward(
-            req,
-            res,
-            { route: match.route, rest: match.rest, search },
-            { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record },
-          );
+          forward(req, res, { route: match.route, rest, search }, { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record });
         } catch (err) {
           if (!(err instanceof UpstreamEscapeError)) throw err;
+          res.setHeader(CORP.name, CORP.value);
           sendJson(res, 400, { error: 'path is not allowed' });
         }
         return;
@@ -462,7 +468,14 @@ async function serveFolder(
         return void handleApi(req, res, pathname, ctx).catch(() => fail(res));
       }
 
-      // 5. the UI itself
+      // 5. a path Depth Chart does not serve: a prefix with nothing after it, anything but a GET or
+      // HEAD (the page takes no other), and what an SDK given the bare address asks for (/v1/...)
+      const method = req.method ?? '';
+      if (match || (method !== 'GET' && method !== 'HEAD') || pathname === '/v1' || pathname.startsWith('/v1/')) {
+        return unknownPath(req, res, pathname);
+      }
+
+      // 6. the UI itself
       void serveStatic(req, res, pathname).catch(() => fail(res));
     } catch {
       fail(res);

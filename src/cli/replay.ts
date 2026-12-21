@@ -1,3 +1,4 @@
+import { anthropicRoot } from '../proxy/upstream.js';
 import { bareUpstream, safeUpstream } from '../record/redact.js';
 import { createEngine, MAX_CAP, RunRefusedError, type Estimate } from '../replay/engine.js';
 import { createKeys, ENV_NAMES } from '../replay/keys.js';
@@ -119,7 +120,9 @@ function printDestinations(say: Say, opts: ReplayOptions, env: NodeJS.ProcessEnv
   ] as const) {
     if (!providers.has(provider)) continue;
     const isDefault = address === fallback;
-    say(`${provider} requests go to ${shown(safeUpstream(new URL(address)))} (${isDefault ? 'the default' : `--${provider}-upstream`})`);
+    // as the engine takes it: an Anthropic address ending in /v1 is the API's root
+    const url = provider === 'anthropic' ? anthropicRoot(new URL(address)) : new URL(address);
+    say(`${provider} requests go to ${shown(safeUpstream(url))} (${isDefault ? 'the default' : `--${provider}-upstream`})`);
     // the app's address is the run command's business; replay sends only where it is told
     if (isDefault && env[variable]?.trim()) say(`${variable} is set, but replay does not read it: to send there, pass --${provider}-upstream.`);
   }
@@ -222,7 +225,8 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
     grouper: folder.grouper,
     keys,
     // origin and path only, as the server holds them: a credential in the address must not reach a fetch, whose error would quote it
-    upstreams: { openai: bareUpstream(new URL(opts.openaiUpstream)), anthropic: bareUpstream(new URL(opts.anthropicUpstream)) },
+    // every Anthropic path sent starts with /v1, so an address given with it is taken as the root
+    upstreams: { openai: bareUpstream(new URL(opts.openaiUpstream)), anthropic: anthropicRoot(bareUpstream(new URL(opts.anthropicUpstream))) },
     ...(google && { googleBaseUrl: google.href }),
     events,
   });

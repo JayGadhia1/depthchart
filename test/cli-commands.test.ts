@@ -401,6 +401,38 @@ it('run forwards to the address the command already had, so its key goes where i
   expect(t.err.join('\n')).not.toContain('ANTHROPIC_BASE_URL');
 });
 
+/**
+ * Calls as LangChain JS does: OPENAI_API_BASE before OPENAI_BASE_URL, ANTHROPIC_API_URL before
+ * ANTHROPIC_BASE_URL (test B M3). Writes the addresses it read to $REPORT.
+ */
+const CALL_LIKE_LANGCHAIN = `
+(async () => {
+  const openai = process.env.OPENAI_API_BASE || process.env.OPENAI_BASE_URL;
+  const anthropic = process.env.ANTHROPIC_API_URL || process.env.ANTHROPIC_BASE_URL;
+  const send = (url, headers, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then((res) => res.text());
+  await send(openai + '/chat/completions', { authorization: 'Bearer app-key' },
+    { model: 'fake-small', messages: [{ role: 'system', content: ${JSON.stringify(SYSTEM)} }, { role: 'user', content: 'From LangChain' }] });
+  await send(anthropic + '/v1/messages', { 'x-api-key': 'app-key-anthropic', 'anthropic-version': '2023-06-01' },
+    { model: 'fake-claude', max_tokens: 20, system: ${JSON.stringify(OTHER_SYSTEM)}, messages: [{ role: 'user', content: 'From LangChain' }] });
+  require('node:fs').writeFileSync(process.env.REPORT, JSON.stringify({ openai, anthropic }));
+})();`;
+
+it('run sets the names LangChain reads first too, and forwards to an address the app gave under one of them (M3)', async () => {
+  const gateway = await fakeProvider();
+  const dir = await tmpDir();
+  const port = await closedPort();
+  const report = join(await tmpDir(), 'report.json');
+  // an older LangChain habit: the gateway named by OPENAI_API_BASE and ANTHROPIC_API_URL only
+  const t = terminal({ env: { REPORT: report, OPENAI_API_BASE: gateway.openaiBase, ANTHROPIC_API_URL: gateway.anthropicBase } });
+  expect(await main(['run', '--dir', dir, '--port', String(port), '--', process.execPath, '-e', CALL_LIKE_LANGCHAIN], t.io)).toBe(0);
+  // the app read Depth Chart's addresses under both names, and Depth Chart passed its calls on to the gateway
+  expect(JSON.parse(await readFile(report, 'utf8'))).toEqual({ openai: `http://127.0.0.1:${port}/openai/v1`, anthropic: `http://127.0.0.1:${port}/anthropic` });
+  expect(gateway.seen.map((r) => r.url).sort()).toEqual(['/v1/chat/completions', '/v1/messages']);
+  expect(t.err).toContain(`OpenAI calls are forwarded to ${gateway.openaiBase} (from OPENAI_API_BASE)`);
+  expect(t.err).toContain(`Anthropic calls are forwarded to ${gateway.anthropicBase} (from ANTHROPIC_API_URL)`);
+  expect(t.err).toContain('2 calls recorded.');
+});
+
 it('run refuses settings the server already running for the folder cannot take, and runs nothing', async () => {
   const s = await stack();
   const marker = join(await tmpDir(), 'ran');
@@ -413,6 +445,8 @@ it('run refuses settings the server already running for the folder cannot take, 
     { argv: ['--port', String(await closedPort())], names: '--port' },
     { argv: [], env: { OPENAI_BASE_URL: elsewhere }, names: 'OPENAI_BASE_URL' },
     { argv: [], env: { ANTHROPIC_BASE_URL: 'not even a url' }, names: 'ANTHROPIC_BASE_URL' },
+    { argv: [], env: { OPENAI_API_BASE: elsewhere }, names: 'OPENAI_API_BASE' },
+    { argv: [], env: { ANTHROPIC_API_URL: elsewhere }, names: 'ANTHROPIC_API_URL' },
   ];
   for (const { argv, env, names } of cases) {
     const t = terminal({ env });
@@ -913,6 +947,17 @@ it('replay names where each provider\'s requests will go, before it asks', async
   // stopped for the missing Google key before anything was sent
   expect(plain.err).toContain('Set GOOGLE_GENERATIVE_AI_API_KEY to replay on google.');
   expect(plain.asked).toEqual([]);
+});
+
+it('replay takes an --anthropic-upstream given with /v1 as the API root, so nothing goes to /v1/v1', async () => {
+  const s = await stack();
+  await record(s, 1);
+  const before = s.fake.seen.length;
+  const t = terminal({ env: { ANTHROPIC_API_KEY: ANTHROPIC_KEY } });
+  const argv = ['replay', GROUP, '--dir', s.dir, '--on', 'anthropic:fake-claude', '--yes', '--anthropic-upstream', `${s.fake.anthropicBase}/v1`];
+  expect(await main(argv, t.io)).toBe(0);
+  expect(s.fake.seen.slice(before).map((r) => r.url)).toEqual(['/v1/messages']);
+  expect(t.out).toContain(`anthropic requests go to ${s.fake.anthropicBase} (--anthropic-upstream)`);
 });
 
 it('replay to addresses carrying credentials: same-format and converted both succeed, and the credentials reach no file or output', async () => {
