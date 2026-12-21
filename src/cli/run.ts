@@ -58,8 +58,9 @@ const CAUGHT: Signal[] = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'S
  * to it, and the command shares run's console: it has them already. Nor could run pass one on:
  * Windows can only end the command outright (TerminateProcess), which allows no graceful shutdown
  * and loses the command's own exit code. So run passes none of them on, and waits for the command.
- * Windows never sends run a SIGTERM (`taskkill /F` ends run outright, and leaves the command
- * running); one raised any other way still ends the command.
+ * Windows never sends run a SIGTERM: `taskkill /F` ends run outright, and with it the program it
+ * started (Node puts it in a job that ends with run), though not what that program started in
+ * turn. A SIGTERM raised any other way still ends the command.
  */
 export function passing(signal: Signal, platform: NodeJS.Platform, foreground: boolean): 'now' | 'later' | 'never' {
   if (platform === 'win32') return signal === 'SIGTERM' ? 'now' : 'never';
