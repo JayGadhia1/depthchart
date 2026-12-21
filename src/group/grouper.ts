@@ -113,10 +113,15 @@ const defaultName = (parts: GroupParts): string => promptName(instructionsOf(par
 /** The calls in a catch-all share its short system prompt, so that is what tells one catch-all from another. */
 const catchAllName = (parts: GroupParts) => promptName(parts.system) || CATCH_ALL_NAME;
 
-/** A word with a digit in it: a date, a time, an id, a number. */
-const NUMBERED_WORD = /[\p{L}\p{N}_'’.:/-]*\p{N}[\p{L}\p{N}_'’.:/-]*/gu;
-/** A text with every word that has a digit in it read as one and the same word. */
-const withoutNumbers = (text: string) => text.replace(NUMBERED_WORD, '0');
+/**
+ * A number standing on its own: digits with the separators of decimals, thousands, dates and
+ * times ("50", "4.5", "1,500", "2026-12-17", "10:30", "12/17"), or a date with its time
+ * ("2026-12-20T10:31:00Z"). A word with a digit in it ("B2B", "v2", "GPT-4o") is not one.
+ */
+const NUMBER =
+  /(?<![\p{L}\p{N}_])(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|\p{N}+(?:[.,:/-]\p{N}+)*)(?![\p{L}\p{N}_])/gu;
+/** A text with every number in it read as one and the same number. */
+const withoutNumbers = (text: string) => text.replace(NUMBER, '0');
 
 /** Is `name` `base`, perhaps with the number that keeps names unique, once their dates and numbers are left out? */
 function isNumberedButForNumbers(name: string, base: string): boolean {

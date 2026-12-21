@@ -244,6 +244,32 @@ it('on a clone, a case kept on another day than the one its prompt is named afte
   expect(clone.groups()).toMatchObject([{ id: fresh.groupId, calls: 2, kept: 1 }]);
 });
 
+it('only numbers are left out: a word with a digit in it (B2B, v2) still tells prompts apart', async () => {
+  // the review's numblind.ts
+  const pairs: Array<[string, string, number]> = [
+    ['You write short cold outreach emails for our B2B customers, friendly and clear.', 'You write short cold outreach emails for our B2C customers, friendly and clear.', 2],
+    ['You answer questions about the policy at https://acme.com/policies/returns-v2.html only.', 'You answer questions about the policy at https://acme.com/policies/shipping-v3.html only.', 2],
+    // two numbers: one prompt, which is acceptable (ruling)
+    ['You rate each product review on a scale of 1 to 5, and explain briefly.', 'You rate each product review on a scale of 1 to 100, and explain briefly.', 1],
+    // a date and a time, a decimal, a thousands separator
+    [
+      'Current time: 2026-12-20T10:31:00Z. You answer questions about Acme tents, briefly and politely.',
+      'Current time: 2026-12-21T08:02:59Z. You answer questions about Acme tents, briefly and politely.',
+      1,
+    ],
+    ['You answer in under 1,500 characters about Acme tents rated 4.5 stars, politely.', 'You answer in under 2,000 characters about Acme tents rated 3.9 stars, politely.', 1],
+  ];
+  for (const [a, b, prompts] of pairs) {
+    const grouper = createGrouper(store);
+    await grouper.load([]);
+    for (let i = 0; i < 2; i += 1) {
+      await grouper.assign(chatRec(a, `message ${i} about an item`));
+      await grouper.assign(chatRec(b, `message ${i} about a thing`));
+    }
+    expect(grouper.groups(), a).toHaveLength(prompts);
+  }
+});
+
 it('under a generic prompt, a date still makes a prompt for each day, as before', async () => {
   // the review's G3 shape: 6 words and a date
   for (let day = 0; day < 3; day += 1) {
