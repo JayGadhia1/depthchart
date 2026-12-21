@@ -18,6 +18,7 @@ import {
   DEFAULT_CAP,
   ESTIMATE_MINUTES,
   estimateRequest,
+  repositoryChoiceShown,
   flowReducer,
   flowView,
   initialFlow,
@@ -156,6 +157,16 @@ it('is ready to run only for a fresh estimate the user has on screen', () => {
   expect(readiness({ ...fresh, starting: true })).toEqual({ ready: false, blockers: [] });
 });
 
+it('says nothing is sent when every call was left out because the folder came with it, not that none can be replayed (0.3.0)', () => {
+  const fresh = { estimateKey: 'k', key: 'k', keys: NO_KEYS, starting: false };
+  const reason = 'it was not recorded on this machine';
+  const all = estimate({ requests: 0, cannotReplay: [{ callId: 'c1', reason, fromRepository: true }, { callId: 'c2', reason, fromRepository: true }] });
+  expect(readiness({ ...fresh, estimate: all }).blockers).toEqual(['Every call was left out, so there is nothing to send.']);
+  // with one that cannot be sent at all, as before
+  const mixed = estimate({ requests: 0, cannotReplay: [{ callId: 'c1', reason, fromRepository: true }, { callId: 'c2', reason: 'it streams audio' }] });
+  expect(readiness({ ...fresh, estimate: mixed }).blockers).toEqual(['None of these calls can be replayed, so there is nothing to send.']);
+});
+
 it('is not ready while the run is over the cap, sends nothing, or lacks a key', () => {
   const fresh = { estimateKey: 'k', key: 'k', keys: NO_KEYS, starting: false };
   expect(readiness({ ...fresh, estimate: estimate({ requests: 0 }) }).blockers).toEqual([
@@ -227,6 +238,32 @@ it('builds the estimate request and its key from one selection, so the key names
     key: selectionKey(narrower),
   });
   expect(selectionKey(narrower)).not.toBe(selectionKey(ALL));
+});
+
+it('asks for the calls the folder came with only when they are ticked, and files the estimate under that choice (0.3.0)', () => {
+  const ticked: Selection = { ...ALL, includeRepository: true };
+  expect(estimateRequest('g1', CALLS, ticked)).toEqual({
+    body: { groupId: 'g1', callIds: ['c3', 'c2', 'c1'], targets: [{ provider: 'openai', model: 'fake-terse' }], includeRepository: true },
+    key: selectionKey(ticked),
+  });
+  // an estimate without them cannot start a run with them, nor the other way round
+  expect(selectionKey(ticked)).not.toBe(selectionKey(ALL));
+  // unticked is the default: the same choice as saying nothing
+  expect(selectionKey({ ...ALL, includeRepository: false })).toBe(selectionKey(ALL));
+  expect(estimateRequest('g1', CALLS, { ...ALL, includeRepository: false }).body).not.toHaveProperty('includeRepository');
+});
+
+it('offers to include the calls the folder came with only where there are some, or the estimate left some out', () => {
+  const ours = [{ id: 'c1' }];
+  const theirs = [{ id: 'c1', fromRepository: true as const }];
+  expect(repositoryChoiceShown(ours, null, false)).toBe(false);
+  expect(repositoryChoiceShown(theirs, null, false)).toBe(true);
+  const leftOut = estimate({ cannotReplay: [{ callId: 'c9', reason: 'it was not recorded on this machine', fromRepository: true }] });
+  expect(repositoryChoiceShown(ours, leftOut, false)).toBe(true);
+  // a call that cannot be replayed for another reason is not this choice
+  expect(repositoryChoiceShown(ours, estimate({ cannotReplay: [{ callId: 'c9', reason: 'it streams audio' }] }), false)).toBe(false);
+  // once ticked it stays, so it can be unticked
+  expect(repositoryChoiceShown(ours, null, true)).toBe(true);
 });
 
 const est = (key: string, confirm: string, over: Partial<Estimate> = {}): Estimated => ({
