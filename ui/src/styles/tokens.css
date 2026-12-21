@@ -26,7 +26,7 @@
   --text: #1f1f22; --text-2: #55555c; --text-3: #65656d;
   --accent: #985d00; --accent-wash: rgba(203,138,0,.10);
   --same: #64646c; --differs: #1961ca; --flag: #9f4f00; --fail: #bf2a32; --good: #177a48; --rec: #d9363e;
-  --bar-same: #b4b4bb; --bar-differs: #3b82f6; --bar-flag: #e8892b; --bar-fail: #e5484d;
+  --bar-same: #8b8b93;
   --add: #dafbe1; --add-ink: #116329; --del: #ffebe9; --del-ink: #a0111f;
   --btn: #1f1f22; --btn-text: #ffffff; --code: #f7f7f8; --scrim: rgba(0,0,0,.32);
   --shadow: 0 12px 40px rgba(0,0,0,.18), 0 0 0 1px rgba(0,0,0,.08);
@@ -41,7 +41,7 @@
     --text: #e4e4e7; --text-2: #a3a3aa; --text-3: #9999a1;
     --accent: #e3ad42; --accent-wash: rgba(227,173,66,.06);
     --same: #a1a1a9; --differs: #6ea8ff; --flag: #f0a04b; --fail: #f57d84; --good: #4fc98f; --rec: #f0575e;
-    --bar-same: #5d5d65; --bar-differs: #4f8ff7; --bar-flag: #e8892b; --bar-fail: #e5484d;
+    --bar-same: #85858d;
     --add: rgba(46,160,67,.2); --add-ink: #8ddfa5; --del: rgba(248,81,73,.17); --del-ink: #ffa39e;
     --btn: #e4e4e7; --btn-text: #1b1b1d; --code: #161618; --scrim: rgba(0,0,0,.32);
     --shadow: 0 16px 48px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.1);

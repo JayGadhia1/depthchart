@@ -196,7 +196,7 @@ export function ReplayDialog({
             }}
             onChange={(change) => update(draft.uid, change)}
             onRemove={() => setDrafts((list) => list.filter((d) => d.uid !== draft.uid))}
-            onSubmit={submit}
+            onEnter={submit}
           />
         ))}
         {drafts.length < MAX_TARGETS && (
@@ -321,7 +321,7 @@ export function TargetRow({
   inputRef,
   onChange,
   onRemove,
-  onSubmit,
+  onEnter,
 }: {
   index: number;
   provider: TargetProvider;
@@ -336,7 +336,7 @@ export function TargetRow({
   onChange: (change: Partial<TargetDraft>) => void;
   onRemove: () => void;
   /** Enter, with no list open. */
-  onSubmit?: () => void;
+  onEnter?: () => void;
 }) {
   const id = useId();
   const listId = `${id}-list`;
@@ -370,7 +370,7 @@ export function TargetRow({
       event.preventDefault();
       if (event.repeat) return;
       if (showing && options[at]) pick(options[at]);
-      else onSubmit?.();
+      else onEnter?.();
     } else if (event.key === 'Escape' && showing) {
       // the list closes; the dialog stays (it ignores an Escape already handled)
       event.preventDefault();

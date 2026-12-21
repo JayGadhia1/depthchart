@@ -48,9 +48,11 @@ export function PromptsTable({ rows, error, now }: { rows: BoardRow[] | null; er
           </tr>
         )}
         {rows?.map((row) => {
-          const closest = row.strings[0];
+          // the closest other model: the starter replayed on itself ("again") is not another model
+          const at = row.strings.findIndex((s) => !s.again);
+          const closest = at === -1 ? undefined : row.strings[at];
           // its provider is named where the starter, or another model tried, has its id
-          const named = sharedIds(row.starter?.model, row.strings.map((s) => s.target))[0];
+          const named = sharedIds(row.starter?.model, row.strings.map((s) => s.target))[at];
           const href = groupHref(row.groupId);
           return (
             <tr key={row.groupId} className="go" onClick={() => (window.location.hash = href)}>
@@ -95,6 +97,9 @@ function Empty({ state }: { state: AppState }) {
           <CopyLine text={`OPENAI_BASE_URL=${state.baseUrls.openai}`} label="Copy the OpenAI line" />
           <CopyLine text={`ANTHROPIC_BASE_URL=${state.baseUrls.anthropic}`} label="Copy the Anthropic line" />
           <CopyLine text="depthchart run -- npm start" label="Copy the command" />
+          <p className="t3 tip">
+            Calls are grouped by prompt. To name a prompt yourself, send the <code>x-depthchart-prompt</code> header with its calls.
+          </p>
           <Waiting>Listening on {address}</Waiting>
         </Blank>
       </div>

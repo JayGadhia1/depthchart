@@ -24,6 +24,13 @@
 .top { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); flex: none; }
 .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; } .crumb a { color: var(--text-2); } .crumb a:hover { color: var(--text); } .crumb .sep { color: var(--text-3); } .crumb strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb .t3 { white-space: nowrap; }
+/* the prompt's name: click to rename it where it is */
+.crumb strong:has(.rename) { overflow: visible; }
+.crumb .name { display: block; max-width: 100%; margin: 0 -6px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: 600 13px var(--sans); font-feature-settings: "cv11", "ss03"; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.crumb .name:hover { background: var(--hover); }
+.crumb .rename { width: 380px; max-width: 46vw; height: 28px; margin: 0 0 0 2px; padding: 0 6px; border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); color: var(--text); font: 600 13px var(--sans); font-feature-settings: "cv11", "ss03"; outline: 2px solid var(--accent); outline-offset: 1px; }
+.crumb .hint { display: inline-flex; align-items: center; gap: 4px; margin-left: 14px; font-size: 12px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+.crumb .hint.err { color: var(--fail); }
 .top .sp { flex: 1; }
 .top > .t3 { white-space: nowrap; }
 
