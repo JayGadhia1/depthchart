@@ -13,7 +13,7 @@ import { createKeys } from '../replay/keys.js';
 import { createRunStore, failInterruptedRuns } from '../replay/runs.js';
 import type { AppState, ServerEvent } from '../shared/types.js';
 import { upgradeNotice } from '../store/legacy.js';
-import { fromRepositoryNotice, machineSealer } from '../store/seal.js';
+import { fromRepositoryNotice, sealerFor } from '../store/seal.js';
 import { createStore, pricesFileNotice } from '../store/store.js';
 import { trustRefusal } from '../store/tracked.js';
 import { VERSION } from '../version.js';
@@ -245,7 +245,7 @@ async function serveFolder(
   const keys = createKeys(opts.env ?? process.env);
   // what no recording may hold when it is written, served or kept: the replay keys, and the credentials apps send
   const secrets = createSecrets(() => keys.values());
-  const sealer = machineSealer();
+  const sealer = sealerFor(opts.dir);
   const store = createStore(opts.dir, { secrets: () => secrets.values(), sealer });
   await store.init();
   const repaired = await store.repairGroupsFile();
@@ -295,6 +295,11 @@ async function serveFolder(
   if (keyProblem) {
     pending.unshift({ type: 'notice', level: 'error', message: keyProblem });
     notes.push(keyProblem);
+  }
+  const keyNotice = sealer.notice();
+  if (keyNotice) {
+    pending.unshift({ type: 'notice', level: 'info', message: keyNotice });
+    notes.push(keyNotice);
   }
   // said once: without it every cost reads "unknown" with no reason given
   const prices = await pricesFileNotice(opts.dir);

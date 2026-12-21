@@ -7,7 +7,7 @@ import { PRICES_FILE } from '../replay/prices.js';
 import type { EndpointKind, Recording } from '../shared/types.js';
 import { CASES_DIR, casePath, DEPTHCHART_DIR, isValidId, newRecordingId, RECORDINGS_DIR, recordingPath } from './paths.js';
 import { DATA_FILE_BYTES, RefusedFileError, safeRead, SMALL_FILE_BYTES } from './safeRead.js';
-import { machineSealer, type Sealer } from './seal.js';
+import { sealerFor, type Sealer } from './seal.js';
 
 /** What identifies the prompt a call came from. */
 export interface GroupParts {
@@ -299,7 +299,7 @@ export interface StoreOptions {
 
 export function createStore(projectDir: string, opts: StoreOptions = {}): Store {
   const secrets = opts.secrets ?? (() => []);
-  const sealer = opts.sealer ?? machineSealer();
+  const sealer = opts.sealer ?? sealerFor(projectDir);
   const depthchartDir = join(projectDir, DEPTHCHART_DIR);
   const recordingsDir = join(projectDir, RECORDINGS_DIR);
   const casesDir = join(projectDir, CASES_DIR);

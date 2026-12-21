@@ -8,7 +8,7 @@
 // just wrote, so a recording without a seal stays "from the repository" until the user says
 // otherwise: `depthchart trust`, or the page, seals the folder's recordings as this machine's.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -27,6 +27,8 @@ export interface Sealer {
   verify(recording: object, seal: unknown): boolean;
   /** Why the key could not be kept in the config folder, in a sentence; null when it is. */
   problem(): string | null;
+  /** Something about the key the user should hear of, which does not stop it being used; null when nothing. */
+  notice(): string | null;
 }
 
 /**
@@ -44,6 +46,7 @@ export function configDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS
 interface Key {
   key: Buffer;
   problem: string | null;
+  notice?: string;
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -55,7 +58,7 @@ class KeyFileError extends Error {}
  * The key in `file`, or null when there is no file. The folder is the user's own, but the file is
  * still read with care: only a plain file of this user's, not a link, small, and of the right shape.
  */
-function readKeyFile(file: string): { key: Buffer } | null {
+function readKeyFile(file: string): { key: Buffer; notice?: string } | null {
   let info;
   try {
     info = lstatSync(file);
@@ -67,13 +70,17 @@ function readKeyFile(file: string): { key: Buffer } | null {
   if (!info.isFile()) throw new KeyFileError('is not a regular file');
   const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   let text: string;
+  let narrowed = false;
   try {
     const opened = fstatSync(fd);
     if (!opened.isFile()) throw new KeyFileError('is not a regular file');
     if (opened.size > KEY_FILE_BYTES) throw new KeyFileError('is too large to be a key');
     if (typeof process.getuid === 'function' && opened.uid !== process.getuid()) throw new KeyFileError('belongs to another user');
     // no one else may read it: a key others can read lets them seal what this machine never recorded
-    if (process.platform !== 'win32' && (opened.mode & 0o077) !== 0) fchmodSync(fd, 0o600);
+    if (process.platform !== 'win32' && (opened.mode & 0o077) !== 0) {
+      fchmodSync(fd, 0o600);
+      narrowed = true;
+    }
     const buffer = Buffer.alloc(KEY_FILE_BYTES + 1);
     const read = readSync(fd, buffer, 0, buffer.length, 0);
     text = buffer.subarray(0, read).toString('utf8');
@@ -90,7 +97,15 @@ function readKeyFile(file: string): { key: Buffer } | null {
   if (!isObject(parsed) || parsed.version !== 1 || typeof parsed.key !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.key) || !Number.isFinite(madeAt)) {
     throw new KeyFileError('is damaged');
   }
-  return { key: Buffer.from(parsed.key, 'hex') };
+  const key = Buffer.from(parsed.key, 'hex');
+  return narrowed
+    ? {
+        key,
+        notice:
+          `${file} could be read by other users of this machine; it is now readable by you alone. ` +
+          'If someone else may have read it, delete it: Depth Chart makes a new key, and the calls sealed with the old one then count as not recorded here until you trust them.',
+      }
+    : { key };
 }
 
 /** A file system with no hard links: the file is then created in place, still exclusively. */
@@ -160,7 +175,42 @@ export function createSealer(dir: string): Sealer {
       return given.length === wanted.length && timingSafeEqual(given, wanted);
     },
     problem: () => key().problem,
+    notice: () => key().notice ?? null,
   };
+}
+
+/** A sealer whose key is made now and held for this session only, with `problem` saying why. */
+function sessionSealer(problem: string): Sealer {
+  const key = randomBytes(32);
+  const mac = (recording: object) => createHmac('sha256', key).update(CONTEXT).update(JSON.stringify(recording)).digest();
+  return {
+    seal: (recording) => `${SEAL_PREFIX}${mac(recording).toString('hex')}`,
+    verify(recording, seal) {
+      if (typeof seal !== 'string' || !seal.startsWith(SEAL_PREFIX)) return false;
+      const given = Buffer.from(seal.slice(SEAL_PREFIX.length), 'hex');
+      const wanted = mac(recording);
+      return given.length === wanted.length && timingSafeEqual(given, wanted);
+    },
+    problem: () => problem,
+    notice: () => null,
+  };
+}
+
+/** A path as it is on disk: its real path, or, for a path not made yet, its nearest folder's real path and the rest. */
+function onDisk(p: string): string {
+  const resolved = path.resolve(p);
+  let head = resolved;
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync(head), ...rest.reverse());
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return resolved;
+      rest.push(path.basename(head));
+      head = parent;
+    }
+  }
 }
 
 const sealers = new Map<string, Sealer>();
@@ -170,6 +220,29 @@ export function machineSealer(): Sealer {
   const dir = configDir();
   let sealer = sealers.get(dir);
   if (!sealer) sealers.set(dir, (sealer = createSealer(dir)));
+  return sealer;
+}
+
+/**
+ * The sealer for recordings in `projectDir`: the user's own, unless the config folder is inside
+ * the project folder (XDG_CONFIG_HOME, or HOME, pointed into it), where a repository could ship a
+ * key of its own and seal what it planted. Then a key for this session only, and why.
+ */
+export function sealerFor(projectDir: string): Sealer {
+  const dir = configDir();
+  const config = onDisk(dir);
+  const project = onDisk(projectDir);
+  if (config !== project && !config.startsWith(project.endsWith(path.sep) ? project : project + path.sep)) return machineSealer();
+  const id = `inside\0${dir}`;
+  let sealer = sealers.get(id);
+  if (!sealer) {
+    sealer = sessionSealer(
+      `Depth Chart's config folder (${dir}) is inside the project folder, where a repository could put a key of its own, ` +
+        'so a key for this session only is used, and the calls recorded now will count as not recorded on this machine once it restarts. ' +
+        'Set XDG_CONFIG_HOME (or APPDATA on Windows) to a folder outside the project.',
+    );
+    sealers.set(id, sealer);
+  }
   return sealer;
 }
 

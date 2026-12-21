@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Recording } from '../../src/shared/types.js';
 import { newRecordingId, recordingPath } from '../../src/store/paths.js';
-import { configDir, createSealer, KEY_FILE } from '../../src/store/seal.js';
+import { configDir, createSealer, KEY_FILE, sealerFor } from '../../src/store/seal.js';
 import { createStore } from '../../src/store/store.js';
 import { tmpDir } from '../helpers.js';
 
@@ -68,13 +68,43 @@ it('makes the key on first use, readable by the user only, and finds it again', 
   expect(again.verify(r, sealer.seal(r))).toBe(true);
 });
 
-it('narrows a key file others can read to the user alone', async () => {
+it('narrows a key file others can read to the user alone, and says so (review, round 2)', async () => {
   if (!POSIX) return;
   const dir = join(await tmpDir(), 'depthchart');
-  createSealer(dir).seal(rec());
+  const first = createSealer(dir);
+  first.seal(rec());
+  expect(first.notice()).toBeNull();
   chmodSync(join(dir, KEY_FILE), 0o644);
-  createSealer(dir).seal(rec());
+  const second = createSealer(dir);
+  second.seal(rec());
   expect(statSync(join(dir, KEY_FILE)).mode & 0o777).toBe(0o600);
+  expect(second.notice()).toBe(
+    `${join(dir, KEY_FILE)} could be read by other users of this machine; it is now readable by you alone. ` +
+      'If someone else may have read it, delete it: Depth Chart makes a new key, and the calls sealed with the old one then count as not recorded here until you trust them.',
+  );
+  expect(second.problem()).toBeNull();
+});
+
+it('will not use a config folder inside the project folder, where a repository could put a key of its own (review, round 2)', async () => {
+  const project = await tmpDir();
+  const was = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(project, 'config');
+  try {
+    const sealer = sealerFor(project);
+    expect(sealer.problem()).toBe(
+      `Depth Chart's config folder (${join(project, 'config', 'depthchart')}) is inside the project folder, where a repository could put a key of its own, ` +
+        'so a key for this session only is used, and the calls recorded now will count as not recorded on this machine once it restarts. ' +
+        'Set XDG_CONFIG_HOME (or APPDATA on Windows) to a folder outside the project.',
+    );
+    const r = rec();
+    expect(sealer.verify(r, sealer.seal(r))).toBe(true);
+    // nothing made there
+    expect(existsSync(join(project, 'config'))).toBe(false);
+    // a project elsewhere uses the user's own key
+    expect(sealerFor(await tmpDir()).problem()).toBeNull();
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
 });
 
 it('holds a key for this session only, and says why, when the file is a link or damaged; never repeating the key', async () => {
