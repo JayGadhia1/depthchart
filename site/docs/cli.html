@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command line: Depth Chart docs</title>
+<meta name="description" content="Every command and option of depthchart, how it stops, and one server per folder.">
+<link rel="canonical" href="https://depthchart.dev/docs/cli">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Command line: Depth Chart docs">
+<meta property="og:description" content="Every command and option of depthchart, how it stops, and one server per folder.">
+<meta property="og:url" content="https://depthchart.dev/docs/cli">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/cli.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Command line</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli" aria-current="page">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli" aria-current="page">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Reference</p>
+<h1 id="command-line">Command line</h1>
+<p>Every command and option of <code>depthchart</code>. The <a href="/docs">README</a> has the quick start, and the <a href="/docs#guide">guide</a> what each part does.</p>
+<p><code>depthchart <span class="nw">--help</span></code> prints every command with its options; <code>depthchart &lt;command&gt; <span class="nw">--help</span></code> prints one.</p>
+<div class="table two"><table role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Command</th><th role="columnheader">What it does</th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart [start]</code></td><td role="cell" data-label="What it does">Records the calls your app sends through Depth Chart and shows them in your browser.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart run [options] -- &lt;command...&gt;</code></td><td role="cell" data-label="What it does">Runs the command with the base URL variables pointing at Depth Chart, records its calls, and exits with the command&#39;s exit code (128 + n when signal n stopped it, 127 when it was not found; on Windows, 130 when a second Ctrl+C ended it). Uses the Depth Chart already running for the folder, or starts one for as long as the command runs.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart status [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--json</span>]</code></td><td role="cell" data-label="What it does">The version, whether Depth Chart is running for the folder and where, and what is stored there, with how many calls were not recorded here. Needs no running server.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart groups [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--json</span>]</code></td><td role="cell" data-label="What it does">The prompts recorded: id, name, calls, kept, last seen and models.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart calls &lt;prompt&gt; [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--json</span>]</code></td><td role="cell" data-label="What it does">The calls of one prompt, newest first. Give the prompt&#39;s id, its name (&quot;...&quot; will do for &quot;…&quot;, and so will the name without its final &quot;…&quot;), or the first 12 characters or more of its name.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart replay &lt;prompt&gt; <span class="nw">--on</span> &lt;provider:model&gt; [options]</code></td><td role="cell" data-label="What it does">Replays the prompt&#39;s calls on one to three models, after printing the estimate and asking, then prints the depth chart. <code>replay <span class="nw">--help</span></code> lists its exit codes.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart trust [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--yes</span>]</code></td><td role="cell" data-label="What it does">Seals the folder&#39;s recordings an earlier version made on this machine, after saying how many and asking. See <a href="/docs/trust">Kept cases and trust</a>.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart feedback [<span class="nw">--bug</span> | <span class="nw">--idea</span> | <span class="nw">--model</span>]</code></td><td role="cell" data-label="What it does">Prints the address of a new GitHub issue and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS&#39;s name and release and your Node version; nothing else. It sends nothing itself; GitHub sees what the address holds when the form opens. See <a href="/docs#feedback-and-support">Feedback and support</a>.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart <span class="nw">--version</span></code></td><td role="cell" data-label="What it does">Prints the version.</td></tr>
+</tbody>
+</table></div>
+<p><code>calls</code> and <code>replay</code> take a prompt by its id, its name or the start of its name (at least 12 characters); when several names fit what you typed, they are listed. With <code><span class="nw">--yes</span></code>, <code>replay</code> takes only the exact id or name.</p>
+<p>Options:</p>
+<div class="table"><table role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Option</th><th role="columnheader">Commands</th><th role="columnheader">Meaning</th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--port</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">start, run</td><td role="cell" data-label="Meaning">The port to listen on; 4664 by default. Without it, <code>run</code> takes any free port when 4664 is taken.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--dir</span> &lt;path&gt;</code></td><td role="cell" data-label="Commands">all but feedback</td><td role="cell" data-label="Meaning">The project folder, which must exist; the current folder by default.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--openai-upstream</span> &lt;url&gt;</code></td><td role="cell" data-label="Commands">start, run, replay</td><td role="cell" data-label="Meaning">Where OpenAI-format calls go, for example an OpenAI-compatible gateway. The provider&#39;s own address by default (for <code>run</code>, the app&#39;s own <code>OPENAI_BASE_URL</code> if it has one).</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--anthropic-upstream</span> &lt;url&gt;</code></td><td role="cell" data-label="Commands">start, run, replay</td><td role="cell" data-label="Meaning">The same for Anthropic. An address ending in <code>/v1</code> is taken as the API&#39;s root.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--google-upstream</span> &lt;url&gt;</code></td><td role="cell" data-label="Commands">start, run, replay</td><td role="cell" data-label="Meaning">Where replays on Google go: an address ending in <code>/v1beta</code> (any other is refused); Google&#39;s own by default.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--no-open</span></code></td><td role="cell" data-label="Commands">start, feedback</td><td role="cell" data-label="Meaning">Do not open the browser.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--on</span> &lt;provider:model&gt;</code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">A model to replay on; the provider is <code>openai</code>, <code>anthropic</code> or <code>google</code>. Up to three.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--limit</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">Replay only the n newest calls that can be replayed.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--cap</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">The most requests the run may send, retries included: 200 by default, at most 5,000.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--include-repository</span></code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">Also replay calls the folder came with, which were not recorded on this machine.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--yes</span></code></td><td role="cell" data-label="Commands">replay, trust</td><td role="cell" data-label="Meaning">Do not ask first. For <code>replay</code>, the prompt must then be its exact id or name.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--json</span></code></td><td role="cell" data-label="Commands">status, groups, calls, replay</td><td role="cell" data-label="Meaning">Print JSON on stdout.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--bug</span></code>, <code><span class="nw">--idea</span></code>, <code><span class="nw">--model</span></code></td><td role="cell" data-label="Commands">feedback</td><td role="cell" data-label="Meaning">Which form: a bug (the default), a feature, or a model or provider to support.</td></tr>
+</tbody>
+</table></div>
+<p>An upstream given as plain <code>http</code> to another machine is warned about, since your key would cross the network unencrypted. A Depth Chart already running for a folder keeps its own settings: <code>run</code> uses it, and refuses a port flag, and an upstream flag or a base URL variable naming another address than the one it forwards to, since it cannot apply them to it.</p>
+<p><code>status</code>, <code>groups</code>, <code>calls</code> and <code>replay</code> say when <code>.depthchart/groups.json</code> is damaged or <code>depthchart/prices.json</code> was not read. <code>start</code> and <code>replay</code> stop cleanly when their terminal closes. For the version, use <code><span class="nw">--version</span></code>: <code><span class="nw">-v</span></code> is not an option.</p>
+<p>Stopping: when <code>start</code> takes a moment to stop after Ctrl+C, it says &quot;Saving recordings before stopping… (press Ctrl+C again to stop now)&quot;; a second Ctrl+C stops it at once, and the recordings still being written may be lost. In <code>run</code>, Ctrl+C in the terminal reaches your command directly; if the command is still running 2 seconds later, <code>run</code> passes it a SIGINT of its own. A SIGINT sent to <code>run</code> alone reaches the command 2 seconds later, if it is still running. Once stopped, <code>depthchart</code> (and <code>run</code>, when a signal stopped it) says that apps still pointed at it, by the <code>OPENAI_BASE_URL</code> and <code>ANTHROPIC_BASE_URL</code> it gave, will fail until you unset those variables or start Depth Chart again. On Windows, see <a href="/docs/windows">Windows</a>.</p>
+<div class="h l2"><h2 id="one-server-per-folder">One server per folder</h2><a class="anchor" href="#one-server-per-folder"><span aria-hidden="true">#</span><span class="vh">Link to this section: One server per folder</span></a></div>
+<p>One Depth Chart serves a folder at a time, and <code>.depthchart/server.lock</code> holds the claim. A second <code>depthchart start</code> there says <code>A Depth Chart server is already running for this folder at http://127.0.0.1:&lt;port&gt;.</code> and exits; <code>run</code> uses the one running. A <code>run</code> beside another <code>run</code>&#39;s temporary server exits 2: start a shared server with <code>depthchart start</code>, then run both commands.</p>
+<ul>
+<li><strong>A server shutting down</strong> keeps the folder until what it was writing is written; meanwhile <code>start</code> and <code>run</code> say &quot;Waiting for the Depth Chart that is closing in this folder…&quot;, and take the folder once it is done.</li>
+<li><strong>A server starting</strong> answers 503 &quot;Depth Chart is still starting&quot; to everything but its health check while it reads the folder.</li>
+<li><strong>A server that does not answer</strong> within 3 seconds is treated as not running; <code>run</code> can wait up to about 9 seconds for it. A server paused with Ctrl+Z does not answer either, so resume it with <code>fg</code>, or stop it, first.</li>
+<li><strong>A lock left behind</strong>, such as a crash leaves, is replaced, and the browser says so. If a start cannot replace it, it says why and what to remove.</li>
+</ul>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/cli.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/privacy"><span>Previous</span>Privacy and safety</a><a class="next" href="/docs/windows"><span>Next</span>Windows</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.0</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

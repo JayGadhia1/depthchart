@@ -139,6 +139,7 @@ The [guide](docs/guide.md#privacy-and-safety) says exactly what is scrubbed and 
 pnpm test          # unit and integration tests; uses the fake provider, needs no key
 pnpm typecheck
 pnpm test:build    # builds, then checks the built UI and server
+pnpm site:docs     # makes the docs pages in site/docs/ from docs/*.md and this README; run it after changing them
 pnpm site:check    # builds the landing page's image and checks what it serves; needs Docker
 ```
 

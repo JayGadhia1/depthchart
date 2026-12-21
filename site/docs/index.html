@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Depth Chart docs</title>
+<meta name="description" content="Depth Chart records the model calls your app makes and replays them on other models. Install it, record, replay and read the result, with what each library needs.">
+<link rel="canonical" href="https://depthchart.dev/docs">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Depth Chart docs">
+<meta property="og:description" content="Depth Chart records the model calls your app makes and replays them on other models. Install it, record, replay and read the result, with what each library needs.">
+<meta property="og:url" content="https://depthchart.dev/docs">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from README.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Overview</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs" aria-current="page">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs" aria-current="page">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Getting started</p>
+<h1 id="overview">Overview</h1>
+<details class="dtoc">
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>On this page</summary>
+<ul>
+<li class="t2"><a href="#quick-start">Quick start</a></li>
+<li class="t2"><a href="#what-each-library-needs">What each library needs</a></li>
+<li class="t2"><a href="#install">Install</a></li>
+<li class="t2"><a href="#in-these-docs">In these docs</a></li>
+<li class="t3"><a href="#getting-started">Getting started</a></li>
+<li class="t3"><a href="#guide">Guide</a></li>
+<li class="t3"><a href="#reference">Reference</a></li>
+<li class="t2"><a href="#feedback-and-support">Feedback and support</a></li>
+</ul>
+</details>
+<p>Depth Chart is a free, local tool for developers whose apps call language models. It records the model calls your app really makes, then replays them on other models, so you can see what switching would change (the answers, the cost, the time) before you switch.</p>
+<p>It sits between your app and the provider, saves every call as a plain file in your project, groups the calls by the prompt they came from, and shows them in a browser tab. For each prompt it keeps a depth chart: the model your app uses today (the starter) and every model you tried in its place, closest answers first.</p>
+<div class="h l2"><h2 id="quick-start">Quick start</h2><a class="anchor" href="#quick-start"><span aria-hidden="true">#</span><span class="vh">Link to this section: Quick start</span></a></div>
+<ol>
+<li><p><strong>Install it</strong> (Node 22 or later): <code>npm i <span class="nw">-g</span> depthchart-cli</code>. See <a href="#install">Install</a>.</p>
+</li>
+<li><p><strong>Record.</strong> In your project&#39;s folder, start your app through Depth Chart, with the command you use to start it:</p>
+<div class="code"><pre><code>depthchart run -- npm start</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p>Use your app as usual. Its model calls go on to the provider as before, with your own key, and Depth Chart keeps a copy of each. Your app&#39;s library must read <code>OPENAI_BASE_URL</code> or <code>ANTHROPIC_BASE_URL</code>, as the official SDKs do: see <a href="#what-each-library-needs">What each library needs</a>.</p>
+</li>
+<li><p><strong>Open the app.</strong> <code>run</code> prints its address (<code>UI: http://127.0.0.1:4664</code>) but does not open the browser; open it while your command runs. Later, <code>depthchart</code> in the same folder opens it again. Each prompt your app sent is listed with its calls.</p>
+</li>
+<li><p><strong>Replay a prompt.</strong> Open a prompt, press Replay, choose up to three models, and press Estimate. Read the estimate (requests, tokens, cost, the most it can cost), then press Run. A replay sends real requests, billed to your own key for each provider: set <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> or <code>GOOGLE_GENERATIVE_AI_API_KEY</code> before starting Depth Chart, or paste the key into the dialog.</p>
+</li>
+<li><p><strong>Read the result.</strong> The run&#39;s page shows your calls down and the models across, each answer marked the same, differs, flagged or failed, with the cost per 1,000 calls and the median time beside the starter&#39;s. Select a cell to see the two answers side by side with the changed words marked. The prompt&#39;s Models tab ranks every model tried on it, closest answers first.</p>
+</li>
+</ol>
+<p>No key yet? <a href="/docs/demo">Try the demo</a>: a fake provider, nothing billed.</p>
+<div class="h l2"><h2 id="what-each-library-needs">What each library needs</h2><a class="anchor" href="#what-each-library-needs"><span aria-hidden="true">#</span><span class="vh">Link to this section: What each library needs</span></a></div>
+<p><code>depthchart run</code> sets the variables in the second column for your command. To run Depth Chart on its own instead (<code>depthchart</code>, default port 4664), set them yourself. Use <code>127.0.0.1</code> or <code>localhost</code>; any other host name is refused with 403.</p>
+<div class="table"><table role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Library</th><th role="columnheader">Reads</th><th role="columnheader">Set it to</th><th role="columnheader"><code>depthchart run</code></th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row"><td role="cell" data-label="Library">openai, Node and Python</td><td role="cell" data-label="Reads"><code>OPENAI_BASE_URL</code></td><td role="cell" data-label="Set it to"><code>http://127.0.0.1:4664/openai/v1</code> (<code>…/openai</code> also works)</td><td role="cell" data-label="depthchart run">works</td></tr>
+<tr role="row"><td role="cell" data-label="Library">@anthropic-ai/sdk, anthropic (Python)</td><td role="cell" data-label="Reads"><code>ANTHROPIC_BASE_URL</code></td><td role="cell" data-label="Set it to"><code>http://127.0.0.1:4664/anthropic</code> (<code>…/anthropic/v1</code> also works)</td><td role="cell" data-label="depthchart run">works</td></tr>
+<tr role="row"><td role="cell" data-label="Library">Vercel AI SDK <code>@ai-sdk/openai</code> (<code>openai()</code> and <code>openai.chat()</code>)</td><td role="cell" data-label="Reads"><code>OPENAI_BASE_URL</code></td><td role="cell" data-label="Set it to"><code>http://127.0.0.1:4664/openai/v1</code></td><td role="cell" data-label="depthchart run">works</td></tr>
+<tr role="row"><td role="cell" data-label="Library">Vercel AI SDK <code>@ai-sdk/anthropic</code></td><td role="cell" data-label="Reads"><code>ANTHROPIC_BASE_URL</code></td><td role="cell" data-label="Set it to"><code>http://127.0.0.1:4664/anthropic</code></td><td role="cell" data-label="depthchart run">works</td></tr>
+<tr role="row"><td role="cell" data-label="Library">LangChain <code>@langchain/openai</code></td><td role="cell" data-label="Reads"><code>OPENAI_API_BASE</code>, then <code>OPENAI_BASE_URL</code></td><td role="cell" data-label="Set it to"><code>http://127.0.0.1:4664/openai/v1</code></td><td role="cell" data-label="depthchart run">works; run sets both</td></tr>
+<tr role="row"><td role="cell" data-label="Library">LangChain <code>@langchain/anthropic</code></td><td role="cell" data-label="Reads"><code>ANTHROPIC_API_URL</code>, then <code>ANTHROPIC_BASE_URL</code></td><td role="cell" data-label="Set it to"><code>http://127.0.0.1:4664/anthropic</code></td><td role="cell" data-label="depthchart run">works; run sets both</td></tr>
+<tr role="row"><td role="cell" data-label="Library">Any library given <code>baseURL</code> in code</td><td role="cell" data-label="Reads">nothing</td><td role="cell" data-label="Set it to">the same values in code</td><td role="cell" data-label="depthchart run">run cannot reach it: read the variable in code</td></tr>
+</tbody>
+</table></div>
+<p>The base URLs work with or without <code>/v1</code>: <code>…/openai</code> and <code>…/openai/v1</code>, <code>…/anthropic</code> and <code>…/anthropic/v1</code> all reach the same endpoints. An app pointed at the wrong address gets a 404 whose message says which variable to set.</p>
+<div class="h l2"><h2 id="install">Install</h2><a class="anchor" href="#install"><span aria-hidden="true">#</span><span class="vh">Link to this section: Install</span></a></div>
+<p>Depth Chart needs Node 22 or later.</p>
+<div class="code"><pre><code>npm i -g depthchart-cli
+depthchart --version</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p>The package is <code>depthchart-cli</code>; the command it installs is <code>depthchart</code>. <code>npm i <span class="nw">-g</span></code> is short for <code>npm install <span class="nw">--global</span></code>. Install it this way.</p>
+<p>To try it without installing, run <code>npx</code> from your home folder and name the project with <code><span class="nw">--dir</span></code>, never from inside a project: inside a folder, <code>npx</code> prefers a <code>depthchart-cli</code> that the folder&#39;s own <code>node_modules</code> holds, so a repository you cloned could run its own code in its place.</p>
+<div class="code"><pre><code>cd ~ &amp;&amp; npx depthchart-cli@0.3.0 --dir /path/to/your/project</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p>Never run <code>npx depthchart-cli</code> inside a repository you do not trust.</p>
+<div class="h l2"><h2 id="in-these-docs">In these docs</h2><a class="anchor" href="#in-these-docs"><span aria-hidden="true">#</span><span class="vh">Link to this section: In these docs</span></a></div>
+<div class="h l3"><h3 id="getting-started">Getting started</h3><a class="anchor" href="#getting-started"><span aria-hidden="true">#</span><span class="vh">Link to this section: Getting started</span></a></div>
+<ul class="pages">
+<li><a href="/docs/demo">Try the demo</a><span>Try Depth Chart against a fake model provider: no API key, no real model, nothing billed.</span></li>
+</ul>
+<div class="h l3"><h3 id="guide">Guide</h3><a class="anchor" href="#guide"><span aria-hidden="true">#</span><span class="vh">Link to this section: Guide</span></a></div>
+<ul class="pages">
+<li><a href="/docs/recording">Recording</a><span>How Depth Chart records the calls your app makes, with depthchart run or on its own, and what the browser shows of them.</span></li>
+<li><a href="/docs/grouping">How grouping works</a><span>How Depth Chart groups calls by the prompt they came from, how it names prompts, and how to name one yourself.</span></li>
+<li><a href="/docs/replay">Replay and the estimate</a><span>What a replay sends, the estimate shown before anything is sent, retries and the cap, what can be replayed, prices, and what counts as the same.</span></li>
+<li><a href="/docs/trust">Kept cases and trust</a><span>Keeping a call as a test case, how Depth Chart seals the recordings this machine made, and depthchart trust.</span></li>
+<li><a href="/docs/storage">What is stored, and where</a><span>Every file Depth Chart writes, where it is, and whether it belongs in git.</span></li>
+<li><a href="/docs/privacy">Privacy and safety</a><span>What Depth Chart sends, what it never stores, and how it keeps your keys and recorded data to your machine.</span></li>
+</ul>
+<div class="h l3"><h3 id="reference">Reference</h3><a class="anchor" href="#reference"><span aria-hidden="true">#</span><span class="vh">Link to this section: Reference</span></a></div>
+<ul class="pages">
+<li><a href="/docs/cli">Command line</a><span>Every command and option of depthchart, how it stops, and one server per folder.</span></li>
+<li><a href="/docs/windows">Windows</a><span>What depthchart run does differently on Windows: how it finds your command, .cmd programs, and Ctrl+C.</span></li>
+<li><a href="/docs/limits">Known limits</a><span>What Depth Chart does not do, or does only approximately: grouping, replay, estimates, prices, keys and shared machines.</span></li>
+</ul>
+<div class="h l2"><h2 id="feedback-and-support">Feedback and support</h2><a class="anchor" href="#feedback-and-support"><span aria-hidden="true">#</span><span class="vh">Link to this section: Feedback and support</span></a></div>
+<ul>
+<li><strong>A bug, an idea, or a model to support:</strong> open an issue with one of <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">the forms</a>, or run <code>depthchart feedback</code> (<code><span class="nw">--idea</span></code> for a feature, <code><span class="nw">--model</span></code> for a model or provider). It prints the address of the bug form, or the one you chose, and opens it in your browser, filled in with the Depth Chart version and, for a bug, your OS&#39;s name and release and your Node version. Nothing else goes in it. The command sends nothing itself. It opens GitHub&#39;s form in your browser, so GitHub sees what the address holds (the version and, for a bug, the OS and Node version); nothing is posted until you submit it. <code><span class="nw">--no-open</span></code> prints the address only. The Feedback link at the right of the app&#39;s status bar opens the bug form with the version, which GitHub likewise sees.</li>
+<li><strong>A question:</strong> ask in <a href="https://github.com/JayGadhia1/depthchart/discussions/categories/q-a">Discussions</a>.</li>
+<li><strong>A security problem:</strong> report it privately, as <a href="https://github.com/JayGadhia1/depthchart/blob/main/SECURITY.md">SECURITY.md</a> says, never in a public issue. For anything else that should not be public, email <a href="mailto:jay@depthchart.dev">jay@depthchart.dev</a>.</li>
+</ul>
+<p>Never paste an API key into an issue or a discussion, and paste only prompts or recordings you are free to share. Depth Chart never needs your key to debug.</p>
+<p>A paid add-on for teams is planned; say what you would want from it: <a href="https://github.com/JayGadhia1/depthchart/discussions/1">https://github.com/JayGadhia1/depthchart/discussions/1</a></p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/README.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><span></span><a class="next" href="/docs/demo"><span>Next</span>Try the demo</a></nav>
+</main>
+
+<nav class="toc" aria-labelledby="toc-label">
+<p id="toc-label">On this page</p>
+<ul>
+<li class="t2"><a href="#quick-start">Quick start</a></li>
+<li class="t2"><a href="#what-each-library-needs">What each library needs</a></li>
+<li class="t2"><a href="#install">Install</a></li>
+<li class="t2"><a href="#in-these-docs">In these docs</a></li>
+<li class="t3"><a href="#getting-started">Getting started</a></li>
+<li class="t3"><a href="#guide">Guide</a></li>
+<li class="t3"><a href="#reference">Reference</a></li>
+<li class="t2"><a href="#feedback-and-support">Feedback and support</a></li>
+</ul>
+</nav>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.0</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

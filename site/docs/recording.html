@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recording: Depth Chart docs</title>
+<meta name="description" content="How Depth Chart records the calls your app makes, with depthchart run or on its own, and what the browser shows of them.">
+<link rel="canonical" href="https://depthchart.dev/docs/recording">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Recording: Depth Chart docs">
+<meta property="og:description" content="How Depth Chart records the calls your app makes, with depthchart run or on its own, and what the browser shows of them.">
+<meta property="og:url" content="https://depthchart.dev/docs/recording">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Recording</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording" aria-current="page">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording" aria-current="page">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Guide</p>
+<h1 id="recording">Recording</h1>
+<p><code>depthchart run -- &lt;command&gt;</code> starts Depth Chart, runs your command with the base URL variables pointing at it (the four in <a href="/docs#what-each-library-needs">the table</a>), and stops when your command does. Calls go on to wherever they would have gone without Depth Chart: the address your app&#39;s own variable named, or the provider&#39;s. If both of a provider&#39;s variables name different addresses (<code>OPENAI_BASE_URL</code> and <code>OPENAI_API_BASE</code>, or <code>ANTHROPIC_BASE_URL</code> and <code>ANTHROPIC_API_URL</code>), <code>run</code> stops and names both: unset one, or pass the upstream flag. Your API key stays in your app and passes through.</p>
+<p>When the command ends, <code>run</code> says how many calls it recorded (&quot;19 calls recorded.&quot;), or &quot;No calls recorded: check that your app uses OPENAI_BASE_URL or ANTHROPIC_BASE_URL.&quot;, then how to name a prompt yourself, and exits with the command&#39;s own exit code.</p>
+<p>Or keep Depth Chart running on its own and point your app at it:</p>
+<div class="code"><pre><code>depthchart                <span class="c"># in your project's folder; opens the browser</span></code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p>Your app gets exactly the response the provider sent, streaming included, and if recording a call fails, the call itself still succeeds. Recorded: OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Other endpoints are forwarded without being recorded. Google is a replay target only.</p>
+<p>While it runs, <code>depthchart</code> and <code>depthchart run</code> print one line, starting &quot;Depth Chart:&quot;, for each kind of problem (an upstream it cannot reach, a stream that broke, a folder it cannot write, a request to a path it does not forward, <code>.depthchart</code> deleted), at most once a minute. A request from a web page (one carrying Origin or a browser&#39;s Sec-Fetch headers) to a path Depth Chart does not forward gets 403, and no line in the terminal. If <code>.depthchart</code> is deleted while Depth Chart runs, it makes the folder again, with its lock and <code>server.json</code>; the calls deleted with it are gone. A start that cannot write its folder says so and suggests <code><span class="nw">--dir</span></code>, and starting in your home folder or at <code>/</code> prints a warning, since every app pointed there lands in one <code>.depthchart</code>.</p>
+<div class="h l2"><h2 id="in-the-browser">In the browser</h2><a class="anchor" href="#in-the-browser"><span aria-hidden="true">#</span><span class="vh">Link to this section: In the browser</span></a></div>
+<ul>
+<li><strong>All prompts</strong> lists every prompt: the model it uses (the starter), the closest other model tried on it with how many answers were the same, its calls, its kept test cases, and when it was last called.</li>
+<li><strong>A prompt</strong> has three tabs. <strong>Models</strong> is the depth chart: the starter, then each model tried, closest answers first, with how many answers were the same, differ or are flagged, Words changed (the median share of words removed or added in the answers that differ), the cost per 1,000 calls and the median time, each beside the starter&#39;s. On a prompt nothing has been replayed on yet, it proposes the cheapest priced model from the starter&#39;s provider as a next step. <strong>Calls</strong> lists the recorded calls; select one to see its request, its answer and its details, and to keep it as a test case. <strong>Runs</strong> lists the replays of this prompt. Click the prompt&#39;s name in the top bar to rename it.</li>
+<li><strong>The Compare menu</strong> at the right of a prompt&#39;s tab row sets what its answers are compared on: the whole answer, the first line (for a label or a yes/no followed by a reason), JSON fields, or tool calls. Changing it sends nothing; the verdicts are worked out again from what is stored.</li>
+<li><strong>A run</strong> shows calls down and models across. Select a cell to see the recorded answer and the replayed one side by side, with the changed words marked, and under the replayed one what could not be carried over to that model, what Depth Chart set itself (such as an output limit Anthropic needs), and what the target&#39;s library changed. While a run goes, its page and the list of runs count the answers, the failures and the requests sent, also for a replay started from the command line. In the grid&#39;s summary, First error gives each model&#39;s first failure, and After it says when nothing more was sent to a model whose provider refused the key.</li>
+<li><strong>Status</strong> shows what Depth Chart has seen since it started: where calls go, with the calls and errors since start, and the last error with when it happened; where each key comes from (never the key); what is stored, with the calls the folder came with and a Trust them button (see <a href="/docs/trust">Kept cases and trust</a>); whether the recording key is for this session only; and recent notices.</li>
+</ul>
+<p>The bar along the bottom shows whether Depth Chart is recording (click it to pause), its address, the calls recorded, the size on disk, where calls are sent and the version.</p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/demo"><span>Previous</span>Try the demo</a><a class="next" href="/docs/grouping"><span>Next</span>How grouping works</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.0</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay and the estimate: Depth Chart docs</title>
+<meta name="description" content="What a replay sends, the estimate shown before anything is sent, retries and the cap, what can be replayed, prices, and what counts as the same.">
+<link rel="canonical" href="https://depthchart.dev/docs/replay">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Replay and the estimate: Depth Chart docs">
+<meta property="og:description" content="What a replay sends, the estimate shown before anything is sent, retries and the cap, what can be replayed, prices, and what counts as the same.">
+<meta property="og:url" content="https://depthchart.dev/docs/replay">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Replay and the estimate</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay" aria-current="page">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay" aria-current="page">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Guide</p>
+<h1 id="replay-and-the-estimate">Replay and the estimate</h1>
+<details class="dtoc">
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>On this page</summary>
+<ul>
+<li class="t2"><a href="#what-the-estimate-says">What the estimate says</a></li>
+<li class="t2"><a href="#retries-and-the-cap">Retries and the cap</a></li>
+<li class="t2"><a href="#what-can-be-replayed">What can be replayed</a></li>
+<li class="t2"><a href="#prices">Prices</a></li>
+<li class="t2"><a href="#what-counts-as-the-same">What counts as the same</a></li>
+</ul>
+</details>
+<p><strong>A replay sends real requests, billed to your own provider accounts.</strong> Depth Chart shows the estimate first and sends nothing until you confirm it, and a run sends exactly the calls the estimate counted: a call that changed since is not sent.</p>
+<p>In the browser, open a prompt and press Replay. Choose up to three models; the model field suggests the models with a price, cheapest first, with what this prompt&#39;s calls would cost on each, and you can still type any id. Enter in a model field asks for the estimate (it never starts a run). &quot;Also replay on … the starter, as a baseline&quot;, ticked by default, replays the calls on the starter itself, to show how much its own answers vary from call to call; it is shown as &quot;again&quot; and does not count toward the three models. A key comes from the environment Depth Chart was started in, or you paste it into the dialog, where it is held in memory for this session only. A run started in the browser keeps going if you close the tab; Cancel on its page stops it. Requests already on their way when you cancel are sent and may be billed, but their answers are not kept; the run&#39;s page says how many.</p>
+<p>From the command line, with the key in the environment:</p>
+<div class="code"><pre><code>export OPENAI_API_KEY=...
+depthchart replay &quot;&lt;prompt name or id&gt;&quot; --on openai:&lt;model id&gt; --on anthropic:&lt;model id&gt;</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p><code>replay</code> reads keys from <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> and <code>GOOGLE_GENERATIVE_AI_API_KEY</code> only, and checks them before anything else. A key that is set but cannot be used is named with the reason. It sends OpenAI and Anthropic requests to the providers&#39; own addresses unless you pass <code><span class="nw">--openai-upstream</span></code> or <code><span class="nw">--anthropic-upstream</span></code>, and Google requests to Google&#39;s own address unless you pass <code><span class="nw">--google-upstream</span> &lt;url&gt;</code> (an address ending in <code>/v1beta</code>). It prints the estimate, asks, replays in its own process and prints the depth chart; under it, what each model was not given as recorded and, for a model whose answers failed, its first error. It exits 1 when every answer failed, or when there was nobody to answer its question; in scripts, pass <code><span class="nw">--yes</span></code>.</p>
+<div class="h l2"><h2 id="what-the-estimate-says">What the estimate says</h2><a class="anchor" href="#what-the-estimate-says"><span aria-hidden="true">#</span><span class="vh">Link to this section: What the estimate says</span></a></div>
+<ul>
+<li>how many requests each model gets, its tokens, and its cost where a price is known (counts Depth Chart estimated itself are marked <code>~</code>);</li>
+<li>where each provider&#39;s requests will go;</li>
+<li>the most it could cost if every answer ran to its output limit, or that a call sets no limit, so nothing bounds the cost short of the model&#39;s own maximum;</li>
+<li>under &quot;How this is estimated&quot;, folded: where the prices came from, each model&#39;s own worst case, the most requests with retries, and the counts it had to assume.</li>
+</ul>
+<p>A model with no price shows &quot;unknown&quot;, and the fold gives an example entry for it in <code>depthchart/prices.json</code>. When no provider&#39;s count vouches for a call&#39;s tokens (a kept case this machine did not keep, a call not recorded here, or a recording made here with no counts of its own), the worst case counts each byte of the request&#39;s text as a token, with allowances for its images and tools, and each PDF at the most pages a provider accepts (600, or 1,000 for Google). A PDF whose pages Depth Chart cannot count (none shows, or they sit in a stream it cannot read) is counted, in the most it can cost, at the most pages the target&#39;s provider takes. The worst case also prices what an Anthropic request asks for above the base rate: a cache write (2x the input rate for an hour, 1.25x for five minutes), US-only inference (1.1x on Claude 4.6 and later models; Claude Haiku 4.5 rejects it), and 1,000 tokens for each reasoning item stored with the provider; and Claude Haiku 5.5&#39;s higher prices for a prompt that may be over 100,000 tokens.</p>
+<div class="h l2"><h2 id="retries-and-the-cap">Retries and the cap</h2><a class="anchor" href="#retries-and-the-cap"><span aria-hidden="true">#</span><span class="vh">Link to this section: Retries and the cap</span></a></div>
+<p><code><span class="nw">--cap</span> &lt;n&gt;</code> (or the button in the dialog) is the most requests a run may send, retries included: 200 by default, at most 5,000. A request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of it is written, is tried up to twice more, but only while the cap leaves room after every call has been sent once. A request whose connection fails after any of it was written is never sent again, and Node&#39;s HTTP client is not allowed to send a request again by itself. A replay answer larger than 25 MB is not read: that answer fails, and it is not sent again.</p>
+<p>If a model&#39;s provider says the key, the account or the region cannot be used (any 401, for one), Depth Chart sends it nothing more for the rest of the run and shows its first error; one call refused for its content stops nothing.</p>
+<div class="h l2"><h2 id="what-can-be-replayed">What can be replayed</h2><a class="anchor" href="#what-can-be-replayed"><span aria-hidden="true">#</span><span class="vh">Link to this section: What can be replayed</span></a></div>
+<p>A call goes out in its own API format when the provider matches, always to the provider&#39;s standard endpoint (<code>/chat/completions</code>, <code>/responses</code> or <code>/v1/messages</code>) with the model you chose, even for a call recorded on an Azure-style <code>/deployments/&lt;name&gt;/…</code> path. It is converted to OpenAI, Anthropic or Google&#39;s format when the provider differs. Converting carries what it can, and the answer notes what it could not; a JSON schema for structured output and inline PDFs are carried to models of another provider.</p>
+<ul>
+<li><strong>Conversations kept at the provider.</strong> A Responses call that continues an earlier one (<code>previous_response_id</code>, or <code>item_reference</code> as the Vercel AI SDK sends by default) is replayed when the earlier calls were recorded in the same folder: Depth Chart writes the whole conversation into the request, without the reasoning the provider keeps. When an earlier call is not in the folder, the call is not replayed. When you keep a turn of a conversation as a test case, later turns still replay: Depth Chart remembers what this machine kept, in <code>.depthchart/kept.json</code>. A kept case that a repository brought, or one edited since, and a call not recorded here, are never used as an earlier turn of a call recorded here.</li>
+<li><strong>Not replayed</strong>, listed with the reason and never sent: calls that run in the background, provider-hosted tools, MCP servers, stored prompt templates, files given by <code>file_id</code>, Anthropic file sources and <code>container</code>, documents and files given by URL, and any part Depth Chart cannot cost before sending (anything but text, an image, a PDF, a text file or audio). OpenAI calls that ask for audio output, web search or predicted outputs, and chat calls that refer to an earlier audio answer by its id, are not replayed, because Depth Chart cannot price them. Replays on OpenAI search models, which bill each search on top of tokens, are refused unless <code>depthchart/prices.json</code> prices the model with a <code>&quot;note&quot;</code>; a call recorded on a search model replays on other models as any call.</li>
+</ul>
+<div class="h l2"><h2 id="prices">Prices</h2><a class="anchor" href="#prices"><span aria-hidden="true">#</span><span class="vh">Link to this section: Prices</span></a></div>
+<p>Costs come from a small bundled table of Anthropic&#39;s first-party API prices, or from your own prices in <code>depthchart/prices.json</code>, in dollars per million tokens. The bundled prices come from <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic&#39;s pricing page</a> and were last checked against it on 17 December 2026, the date each one shows. A price of your own looks like this; an entry may add a <code>&quot;note&quot;</code> of up to 500 characters saying what the price includes:</p>
+<div class="code"><pre><code>{
+  &quot;openai:&lt;model id&gt;&quot;: { &quot;inputPerMTok&quot;: 1.25, &quot;outputPerMTok&quot;: 10, &quot;asOf&quot;: &quot;2026-12-17&quot; },
+  &quot;openai:gpt-4o-search-preview&quot;: { &quot;inputPerMTok&quot;: 2.5, &quot;outputPerMTok&quot;: 10, &quot;asOf&quot;: &quot;2026-12-01&quot;, &quot;note&quot;: &quot;Includes $25 per 1,000 searches&quot; }
+}</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<p>A model with no price shows &quot;unknown&quot;. <code>depthchart/prices.json</code> sits in the folder meant to be committed, so a cloned repository can bring one: the estimate labels each price from it &quot;not checked&quot; when Depth Chart has no bundled price for that model, and &quot;lower than Depth Chart&#39;s price&quot; when it is below the bundled one. The file must be a plain file under 1 MB; a symbolic link is not read, and Depth Chart says so.</p>
+<p>Claude Haiku 5.5 has two prices: a lower one for prompts up to 100,000 tokens and a higher one, for the whole request, over that. The estimate takes the higher price for a call whose count is over 100,000 tokens, or is Depth Chart&#39;s own count (marked <code>~</code>) and 70,000 or more, since Anthropic&#39;s tokenizers can count about 30% apart. Fast mode (<code>speed: &quot;fast&quot;</code>) has its own, higher prices on Claude Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5; a replay never asks for it, and when the recorded calls ran in fast mode, a run&#39;s page and <code>depthchart replay</code> say their times and costs do not compare like for like. A replay of a call recorded here drops <code>fallbacks</code> and the <code>server-side-fallback</code> beta, and the answer says so.</p>
+<div class="h l2"><h2 id="what-counts-as-the-same">What counts as the same</h2><a class="anchor" href="#what-counts-as-the-same"><span aria-hidden="true">#</span><span class="vh">Link to this section: What counts as the same</span></a></div>
+<p>An answer is the same as the recorded one when its text reads the same, whitespace aside (case, punctuation and word order count), and it calls the same tools with the same arguments, in any order. Otherwise it differs, or, when it is invalid JSON, has missing or extra keys, makes a different, missing or unexpected tool call, refuses, is cut off, is empty, or is much longer or much shorter, it is flagged instead. The Compare menu can compare on the first line, JSON fields or tool calls instead (see <a href="/docs/recording#in-the-browser">In the browser</a>).</p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/grouping"><span>Previous</span>How grouping works</a><a class="next" href="/docs/trust"><span>Next</span>Kept cases and trust</a></nav>
+</main>
+
+<nav class="toc" aria-labelledby="toc-label">
+<p id="toc-label">On this page</p>
+<ul>
+<li class="t2"><a href="#what-the-estimate-says">What the estimate says</a></li>
+<li class="t2"><a href="#retries-and-the-cap">Retries and the cap</a></li>
+<li class="t2"><a href="#what-can-be-replayed">What can be replayed</a></li>
+<li class="t2"><a href="#prices">Prices</a></li>
+<li class="t2"><a href="#what-counts-as-the-same">What counts as the same</a></li>
+</ul>
+</nav>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.0</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>

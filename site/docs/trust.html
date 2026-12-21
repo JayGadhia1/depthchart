@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kept cases and trust: Depth Chart docs</title>
+<meta name="description" content="Keeping a call as a test case, how Depth Chart seals the recordings this machine made, and depthchart trust.">
+<link rel="canonical" href="https://depthchart.dev/docs/trust">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Kept cases and trust: Depth Chart docs">
+<meta property="og:description" content="Keeping a call as a test case, how Depth Chart seals the recordings this machine made, and depthchart trust.">
+<meta property="og:url" content="https://depthchart.dev/docs/trust">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/guide.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Kept cases and trust</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust" aria-current="page">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust" aria-current="page">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Guide</p>
+<h1 id="kept-cases-and-trust">Kept cases and trust</h1>
+<p><strong>Keep as test case</strong> moves one call to <code>depthchart/cases/</code>, a folder meant to be committed, after asking in the app&#39;s own dialog. Its group&#39;s name goes with it, so a fresh clone shows the case in the group its saved name says. This machine notes each case it keeps in <code>.depthchart/kept.json</code>, sealed with your key (see below), so the estimate costs a case you kept, unchanged since, as the recording it was. A case this machine did not keep, such as one a repository brought, or one edited since, is a file anyone could have written: the estimate never believes its token counts, and says the call comes from a kept case.</p>
+<p>Every call Depth Chart records is sealed with a key kept in your own config folder (<code>~/.config/depthchart</code>, or <code>$XDG_CONFIG_HOME/depthchart</code>; <code>%APPDATA%\depthchart</code> on Windows), never in the project. A recording in <code>.depthchart/recordings</code> without this machine&#39;s seal, such as one a cloned repository committed, counts as not recorded here: its prompt is marked &quot;not recorded here&quot; (in the app, under its own heading in the sidebar), and it is costed as a kept case is, never grouped with your own calls or kept as a test case, and left out of replays unless you pass <code><span class="nw">--include-repository</span></code> or tick &quot;Include the calls that came with the folder&quot; in the replay dialog. The app, the terminal and <code>depthchart status</code> say how many there are.</p>
+<p><strong>Upgrading from 0.2:</strong> recordings made by 0.2 have no seal. If this machine recorded them, stop Depth Chart and run <code>depthchart trust</code> in the folder, or press Trust them on the app&#39;s Status page: either says how many it will seal and asks first. Your prompts, the names you gave them and their runs are kept meanwhile, and come back when you do; until then the list of prompts says &quot;replayed, recordings not trusted yet&quot; for a prompt whose calls were replayed.</p>
+<div class="code"><pre><code>depthchart trust</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<div class="code"><pre><code>19 recordings were not made on this machine, so replays leave them out.
+Trusting them seals them as made here, so the estimate believes their token counts and replays include them. Do this only if this machine made them (with Depth Chart 0.2 or earlier), never for recordings from a repository or an archive.
+Seal them as recorded on this machine? [y/N] y
+Sealed 19 recordings as recorded on this machine.</code></pre></div>
+<p><code>trust</code> refuses when git tracks the recordings (they came with the repository), when <code>.depthchart</code> holds a git repository of its own (a submodule, or one planted there), when the recordings are under a name Depth Chart never writes (another case, or letters a file system folds, such as <code>.DepthChart/Recordings</code> or <code>recordingſ</code>), or when git cannot say. Never trust recordings that came with a repository or an archive.</p>
+<p>Depth Chart will not use a config folder inside the project folder (<code>XDG_CONFIG_HOME</code> pointed into it), where a repository could put a key of its own: it uses a key for this session only, and says so. Started in your home folder, it uses your own key, unless git tracks the key file there. While a key is for this session only, <code>depthchart status</code> says so and <code>depthchart trust</code> will not seal anything.</p>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/guide.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/replay"><span>Previous</span>Replay and the estimate</a><a class="next" href="/docs/storage"><span>Next</span>What is stored, and where</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.0</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>
