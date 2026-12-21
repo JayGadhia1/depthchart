@@ -344,6 +344,13 @@ const nameHasKey = (lower: string) => lower.split(/[-_]/).includes('key');
 const HARMLESS_HEADER_NAMES = new Set(['helicone-session-name', 'helicone-session-path', 'helicone-session-id', 'x-api-version', 'idempotency-key']);
 const credentialNamed = (lower: string) => !HARMLESS_HEADER_NAMES.has(lower) && (CREDENTIAL_STEMS.test(lower) || nameHasKey(lower));
 /**
+ * The harmless headers whose value may be what people write and still be long: a session's name or
+ * path, an API's version, an idempotency key such as retry-of-order-1234. Only in these does a value
+ * of words and short numbers (see readable) pass for no key; in every other header a long value of
+ * letters and digits is one.
+ */
+const READABLE_HEADER_NAMES = new Set(['helicone-session-name', 'helicone-session-path', 'x-api-version', 'idempotency-key']);
+/**
  * What people write between separators, words and short numbers (retry-of-order-1234, 2024-10-21),
  * as no key is: a key has a part mixing letters and digits, a long run of digits, or a run of
  * letters no word is as long as.
@@ -353,8 +360,8 @@ const readable = (value: string) =>
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean)
     .every((part) => /^[A-Za-z]{1,24}$/.test(part) || /^\d{1,6}$/.test(part));
-/** A value that looks like a key whatever its header is called: long, no spaces, letters and digits, and not words and short numbers. */
-const looksLikeKey = (value: string) => value.length >= 16 && !/\s/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value) && !readable(value);
+/** A value that looks like a key whatever its header is called: long, no spaces, letters and digits. */
+const looksLikeKey = (value: string) => value.length >= 16 && !/\s/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
 
 const headerValues = (headers: IncomingHttpHeaders, name: string): string[] => {
   const value = headers[name];
@@ -402,7 +409,7 @@ export function credentialsIn(headers: IncomingHttpHeaders, path: string): strin
         found.add(trimmed);
         const words = trimmed.split(/\s+/);
         if (words.length > 1) found.add(words[words.length - 1]);
-      } else if (looksLikeKey(trimmed)) found.add(trimmed);
+      } else if (looksLikeKey(trimmed) && !(READABLE_HEADER_NAMES.has(lower) && readable(trimmed))) found.add(trimmed);
     }
   }
   const q = path.indexOf('?');

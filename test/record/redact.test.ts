@@ -546,6 +546,10 @@ it('takes a header for a credential by a credential stem in its name, but a few 
       '8f3c2a1b9d7e6f5a4b3c',
     ]),
   );
+  // words and short numbers pass for no key only in those harmless headers: anywhere else a long
+  // value of letters and digits is a key, however readable its fragments
+  const unlisted = credentialsIn({ 'x-custom': 'sk-live-orderdata-202412', 'x-trace-note': 'order-data-2024-live' }, '/x');
+  expect(unlisted).toEqual(expect.arrayContaining(['sk-live-orderdata-202412', 'order-data-2024-live']));
   // an idempotency key or a Helicone session id that is random is a secret by its value
   const random = credentialsIn({ 'idempotency-key': '3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74', 'helicone-session-id': '9b7d4e21-8a5f-4c6d-a2b9-e1a743f2a6c1' }, '/x');
   expect(random).toEqual(expect.arrayContaining(['3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74', '9b7d4e21-8a5f-4c6d-a2b9-e1a743f2a6c1']));
