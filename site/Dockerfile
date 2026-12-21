@@ -7,8 +7,7 @@ RUN addgroup -S -g 10001 caddy && adduser -S -D -H -u 10001 -G caddy caddy \
  && chown caddy:caddy /config /data
 
 COPY site/Caddyfile /etc/caddy/Caddyfile
-# Only what the pages serve: never site/README.md, this file, the Caddyfile or the
-# screenshots the page does not use.
+# Only what the pages serve: never site/README.md, this file or the Caddyfile.
 COPY site/index.html site/404.html site/styles.css site/copy.js site/robots.txt /srv/
 COPY site/assets/favicon.svg site/assets/og.png site/assets/run-compare.jpg /srv/assets/
 COPY site/assets/fonts/ /srv/assets/fonts/
