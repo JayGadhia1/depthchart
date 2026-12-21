@@ -26,6 +26,17 @@ const SECTIONS: Record<Command, string> = {
   --port <n>, --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>,
   --google-upstream <url>     As for start`,
 
+  demo: `depthchart demo [--dir <path>] [--port <n>] [--no-open]
+  Tries Depth Chart with no key and no app. Starts a fake model provider on this machine, sends a
+  sample app's 19 calls through Depth Chart, and opens it in your browser to replay them. The
+  models are fake and the prices made up: nothing leaves this machine, and nothing is billed.
+  Keys and provider addresses in your environment are never read.
+
+  --dir <path>                Folder for the demo's recordings (default: a new one in the temporary
+                              folder); a folder holding recordings the demo did not make is refused
+  --port <n>                  Port to listen on (default: any free port)
+  --no-open                   Do not open the browser`,
+
   status: `depthchart status [--dir <path>] [--json]
   The version, whether Depth Chart is running for the folder and where, and what is stored there:
   Recordings (the calls, how many are kept as test cases, and in how many prompts), Runs (the
@@ -109,6 +120,7 @@ export function fullHelp(): string {
 Usage:
   depthchart [start] [options]                 Record, and show the calls in your browser
   depthchart run [options] -- <command...>     Run a command and record its model calls
+  depthchart demo [--dir <path>] [--no-open]   Try it with fake models: no key, nothing billed
   depthchart status [--dir <path>] [--json]    What is recorded, and whether Depth Chart is running
   depthchart groups [--dir <path>] [--json]    The prompts recorded
   depthchart calls <prompt> [options]          The calls of one prompt

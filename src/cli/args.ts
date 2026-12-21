@@ -6,7 +6,7 @@ import { makeTarget, type Target, type TargetProvider } from '../replay/types.js
 import type { FeedbackKind } from '../shared/feedback.js';
 import { CliUsageError, shown } from './io.js';
 
-export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay', 'trust', 'feedback'] as const;
+export const COMMANDS = ['start', 'run', 'demo', 'status', 'groups', 'calls', 'replay', 'trust', 'feedback'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 export const isCommand = (word: string): word is Command => (COMMANDS as readonly string[]).includes(word);
@@ -206,6 +206,36 @@ export function parseRunArgs(argv: string[], cwd: string): RunOptions {
     googleUpstream: googleUpstreamOf(values),
     command,
     help,
+  };
+}
+
+// ---- demo ------------------------------------------------------------------------------
+
+export interface DemoOptions {
+  /** Null when not given: a new folder under the system's temporary folder. */
+  dir: string | null;
+  /** Null when not given: any free port. */
+  port: number | null;
+  open: boolean;
+  help: boolean;
+}
+
+/**
+ * `depthchart demo [--dir <path>] [--port <n>] [--no-open]`. Every provider is the demo's own
+ * fake, so an upstream flag is refused, saying why, rather than taken for an unknown word.
+ */
+export function parseDemoArgs(argv: string[], cwd: string): DemoOptions {
+  const given = argv.map((arg) => arg.split('=')[0]).find((arg) => ['--openai-upstream', '--anthropic-upstream', '--google-upstream'].includes(arg));
+  if (given) throw new CliUsageError(`The demo sends every call to its own fake provider, so it takes no ${given}.`);
+  const { values, positionals } = read(() =>
+    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, 'no-open': { type: 'boolean' }, ...HELP } }),
+  );
+  if (positionals.length > 0) throw new CliUsageError(`Unexpected argument: ${shown(positionals[0])}`);
+  return {
+    dir: values.dir === undefined ? null : dirOf(values.dir, cwd),
+    port: values.port === undefined ? null : portOf(values.port),
+    open: values['no-open'] !== true,
+    help: values.help === true,
   };
 }
 

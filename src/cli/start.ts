@@ -50,7 +50,7 @@ const SAY_SAVING_AFTER_MS = 300;
 export const STOPPING: Signal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /** Resolves at the first SIGINT, SIGTERM or SIGHUP; `stop()` takes its listeners away if none came. */
-function nextSignal(signals: Signals): { arrived: Promise<void>; stop(): void } {
+export function nextSignal(signals: Signals): { arrived: Promise<void>; stop(): void } {
   let stop = () => {};
   const arrived = new Promise<void>((resolve) => {
     const on = () => {
@@ -68,6 +68,21 @@ function nextSignal(signals: Signals): { arrived: Promise<void>; stop(): void } 
 /** Resolves at the first SIGINT, SIGTERM or SIGHUP. */
 export function interrupted(signals: Signals): Promise<void> {
   return nextSignal(signals).arrived;
+}
+
+/**
+ * Closes the server once a signal has stopped the command. Closing waits for the recordings still
+ * being written, up to some seconds: said, so the wait is not mistaken for a hang, with the way
+ * out. Resolves true when a second signal cut it short, before the recordings were saved.
+ */
+export async function closeOnStop(server: RunningServer, io: CliIo, signals: Signals): Promise<boolean> {
+  const closing = server.close();
+  const saying = setTimeout(() => io.err(SAVING), SAY_SAVING_AFTER_MS);
+  const again = nextSignal(signals);
+  const stoppedNow = await Promise.race([closing.then(() => false), again.arrived.then(() => true)]);
+  clearTimeout(saying);
+  again.stop();
+  return stoppedNow;
 }
 
 /** What only code can ask of `start`, never its command line: tests serve a stand-in UI. */
@@ -126,14 +141,7 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
 
   const signals = io.signals ?? process;
   await interrupted(signals);
-  // Closing waits for the recordings still being written, up to some seconds: said, so the wait is
-  // not mistaken for a hang, with the way out.
-  const closing = server.close();
-  const saying = setTimeout(() => io.err(SAVING), SAY_SAVING_AFTER_MS);
-  const again = nextSignal(signals);
-  const stoppedNow = await Promise.race([closing.then(() => false), again.arrived.then(() => true)]);
-  clearTimeout(saying);
-  again.stop();
+  const stoppedNow = await closeOnStop(server, io, signals);
   io.err(stoppedLine(server.url));
   // stopped before the recordings were saved: not a clean stop
   return stoppedNow ? 1 : 0;

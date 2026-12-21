@@ -2,6 +2,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isCommand } from './cli/args.js';
+import { demoCommand } from './cli/demo.js';
 import { feedbackCommand } from './cli/feedback.js';
 import { CliUsageError, processIo, shown, type CliIo } from './cli/io.js';
 import { callsCommand, groupsCommand } from './cli/list.js';
@@ -56,6 +57,8 @@ export async function main(argv: string[], io: CliIo = processIo): Promise<numbe
         return await startCommand(rest, io, cwd, named);
       case 'run':
         return await runCommand(rest, io, cwd);
+      case 'demo':
+        return await demoCommand(rest, io, cwd);
       case 'status':
         return await statusCommand(rest, io, cwd);
       case 'groups':

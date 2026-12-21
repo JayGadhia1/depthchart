@@ -28,7 +28,7 @@ async function names(path: string): Promise<string[]> {
 }
 
 /** Whether the new folders hold anything recorded: a recording, a run, or a kept case. */
-async function holdsData(dir: string): Promise<boolean> {
+export async function holdsData(dir: string): Promise<boolean> {
   for (const day of await names(join(dir, RECORDINGS_DIR))) {
     if ((await names(join(dir, RECORDINGS_DIR, day))).some((name) => name.endsWith('.json'))) return true;
   }
