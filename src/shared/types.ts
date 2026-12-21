@@ -178,7 +178,7 @@ export interface Estimate {
   requests: number;
   /**
    * The most requests the run can send, retries included (a 429, 500, 502, 503 or 529, or a
-   * connection that fails before the whole request is sent, is tried up to twice more while the
+   * connection that fails before any of the request is written, is tried up to twice more while the
    * cap leaves room). Never more than the cap.
    */
   maxRequests: number;

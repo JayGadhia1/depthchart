@@ -189,7 +189,7 @@ it('says by the cap that it counts retries too (0.3)', async () => {
 
 it('says how many requests the run can send with its retries', () => {
   expect(estimateNotes(estimate([{ model: 'a' }]))).toContain(
-    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap allows.',
+    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
   );
 });
 
@@ -219,7 +219,7 @@ it('says nothing it has no reason to: no ~, no assumed counts, no kept cases', (
   expect(notes).toEqual([
     'Prices from Depth Chart’s table, 3 Nov 2026.',
     'Up to $0.05 if every answer runs to its output limit.',
-    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap allows.',
+    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
   ]);
 });
 

@@ -77,7 +77,7 @@ function priceLabel(t: Estimate['perTarget'][number]): string {
 function printSpendNotes(say: Say, estimate: Estimate, cap: number): void {
   if (estimate.maxRequests > estimate.requests) {
     say(
-      `At most ${plural(estimate.maxRequests, 'request')}, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap of ${cap} allows.`,
+      `At most ${plural(estimate.maxRequests, 'request')}, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap of ${cap} allows.`,
     );
   } else if (estimate.requests > 0 && !estimate.overCap) {
     say(`At most ${plural(estimate.maxRequests, 'request')}, retries included: the cap of ${cap} leaves no room to try a failed request again.`);

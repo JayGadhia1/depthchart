@@ -63,7 +63,13 @@ const SECTIONS: Record<Command, string> = {
   --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start
 
   Keys are read from the environment only: OPENAI_API_KEY, ANTHROPIC_API_KEY and
-  GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.`,
+  GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.
+
+  Exits 0 when the run finished and at least one answer came back (the lines under the chart say
+  how many failed, and why), or when you answered no. Exits 1 when nothing was sent (a key is
+  missing, the run is over the cap, no call can be replayed, or nobody answered the question),
+  when every answer failed, or when the run was stopped or could not be saved. Exits 2 on a
+  usage error.`,
 
   feedback: `depthchart feedback [--bug | --idea | --model] [--no-open]
   Prints the address of a new GitHub issue for Depth Chart and opens it in your browser. The form

@@ -140,7 +140,10 @@ it('--help documents every command, and <command> --help prints only that part',
     status: { has: ['--json', '--dir', 'Recordings', 'Size'], lacks: ['--on', '--port'] },
     groups: { has: ['--json', '--dir', 'KEPT', 'LAST SEEN', 'MODELS'], lacks: ['--on', '--port'] },
     calls: { has: ['<prompt>', '--json', '--dir', 'newest first', 'TOKENS', 'PREVIEW'], lacks: ['--on', '<group>'] },
-    replay: { has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY', '--google-upstream <url>'], lacks: ['--no-open', '--port'] },
+    replay: {
+      has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY', '--google-upstream <url>', 'Exits 0', 'Exits 1', 'Exits 2'],
+      lacks: ['--no-open', '--port'],
+    },
     feedback: { has: ['--bug', '--idea', '--model', '--no-open'], lacks: ['--dir', '--port', '--on'] },
   };
   for (const [command, { has, lacks }] of Object.entries(parts)) {

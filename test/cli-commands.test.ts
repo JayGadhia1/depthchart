@@ -616,7 +616,7 @@ it('replay --yes prints the estimate, runs, prints the depth chart with the reco
   // the recorded calls set no output limit, so there is no worst case to give
   expect(t.out).toContain('openai:fake-small: 3 calls set no output limit, so the cost has no upper bound short of the model’s own maximum.');
   expect(t.out).toContain(
-    'At most 18 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap of 200 allows.',
+    'At most 18 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap of 200 allows.',
   );
 
   // progress, then the depth chart

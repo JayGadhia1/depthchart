@@ -149,10 +149,11 @@ export async function failRun(store: RunStore, run: RunFile): Promise<RunFile> {
 }
 
 /**
- * run.json is written when a run starts and when it ends, so a run cut off by a crash
- * says `running` for ever. Marks each such run failed; one still going in another process
- * is left alone. Call it before the server listens, so that none of the server's own runs
- * can be in progress. `bootedAt`: when the machine started, in ms.
+ * run.json says `running` from the start of a run until its end, with its counts so far
+ * rewritten as it goes, so a run cut off by a crash says `running` for ever. Marks each such
+ * run failed; one still going in another process is left alone. Call it before the server
+ * listens, so that none of the server's own runs can be in progress. `bootedAt`: when the
+ * machine started, in ms.
  */
 export async function failInterruptedRuns(store: RunStore, bootedAt = bootTime()): Promise<void> {
   for (const run of await store.listRuns()) {

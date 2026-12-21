@@ -37,7 +37,7 @@ export interface Estimate {
   requests: number;
   /**
    * The most requests the run can send, retries included: a request that gets a 429, 500, 502,
-   * 503 or 529, or whose connection fails before the whole request was sent, is tried up to
+   * 503 or 529, or whose connection fails before any of the request is written, is tried up to
    * twice more while the cap leaves room. Never more than the cap.
    */
   maxRequests: number;
