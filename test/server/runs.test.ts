@@ -261,9 +261,10 @@ it('a session key is held in memory only and appears in no response, event or fi
   ]);
   await finished(run.id);
   const view = (await api('GET', `/api/runs/${run.id}`)).body;
-  const leaked = view.rows[0].results.find((r: any) => r.targetId.includes('leak-key'));
-  expect(leaked.status).toBe('error');
-  expect(leaked.reason).toContain('[key]');
+  // a model that answered 401 gets no more requests (0.3): the reason it gave is on the answer that was sent
+  const leaked = view.rows.flatMap((row: any) => row.results).filter((r: any) => r.targetId.includes('leak-key'));
+  expect(leaked.every((r: any) => r.status === 'error')).toBe(true);
+  expect(leaked.some((r: any) => r.reason.includes('[key]'))).toBe(true);
   expect(view.targets[1]).toMatchObject({ ok: 0, failed: 2 });
   await api('GET', '/api/runs');
   await api('GET', '/api/state');

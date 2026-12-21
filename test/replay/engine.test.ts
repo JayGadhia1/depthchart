@@ -1830,18 +1830,20 @@ describe('progress while a run is going (0.3, test D)', () => {
     const w = await world(recs, { deps: { progressEveryMs: 20 } });
     const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('google', 'fake-leak-key-p'), target('anthropic', 'hang-progress')]);
     const run = await w.engine.start(estimate.confirm);
+    // three answers, three 401s (after the first 401, a request not yet sent is not sent), three that never come back
+    const sent = () => 6 + sentFor(fake, 'fake-leak-key-p').length;
     const onDisk = await waitFor(async () => {
       const file = await readRunFile(w, run.id);
-      return file.counts.ok === 3 && file.counts.error === 3 && file.counts.sent === 9 ? file : null;
+      return file.counts.ok === 3 && file.counts.error === 3 && file.counts.sent === sent() ? file : null;
     }, 5000);
-    expect(onDisk).toMatchObject({ status: 'running', counts: { total: 9, ok: 3, error: 3, sent: 9 } });
+    expect(onDisk).toMatchObject({ status: 'running', counts: { total: 9, ok: 3, error: 3, sent: sent() } });
     expect(onDisk.stopped?.map((s) => s.httpStatus)).toEqual([401]);
     // this process's own view of the run, as the server lists it
-    expect(w.engine.progress(run.id)).toMatchObject({ id: run.id, status: 'running', counts: { ok: 3, error: 3, sent: 9 } });
+    expect(w.engine.progress(run.id)).toMatchObject({ id: run.id, status: 'running', counts: { ok: 3, error: 3, sent: sent() } });
     expect(w.engine.progress('20261201T120000000Z-0000abcd')).toBeNull();
     w.engine.cancel(run.id);
     await finished(w, run.id);
-    expect(await readRunFile(w, run.id)).toMatchObject({ status: 'cancelled', counts: { ok: 3, error: 3, cancelled: 3, sent: 9, inFlight: 3 } });
+    expect(await readRunFile(w, run.id)).toMatchObject({ status: 'cancelled', counts: { ok: 3, error: 3, cancelled: 3, sent: sent(), inFlight: 3 } });
     expect(w.engine.progress(run.id)).toBeNull();
   });
 });
@@ -2202,11 +2204,17 @@ describe('where a key goes', () => {
     const before = sentFor(fake, 'leak-key').length;
     const { estimate, results } = await replay(w, targets);
 
-    // the fake quoted the key back to each of the six requests
-    expect(sentFor(fake, 'leak-key').length - before).toBe(6);
+    // the fake quoted the key back to each request it got; after a model's first 401 it gets no more (0.3)
+    const sent = sentFor(fake, 'leak-key').length - before;
+    expect(sent).toBeGreaterThanOrEqual(3);
+    expect(sent).toBeLessThanOrEqual(6);
     expect(results).toHaveLength(6);
     for (const result of results) {
       expect(result.status).toBe('error');
+      if (result.attempts === 0) {
+        expect(result.reason).toMatch(/^not sent: this model answered 401/);
+        continue;
+      }
       expect(result.reason).toContain('Incorrect API key provided');
       expect(result.reason).toContain('[key]');
     }
