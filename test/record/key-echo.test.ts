@@ -540,7 +540,10 @@ it('keeps a prompt and a 5,000-line answer as they are when an app sends OpenRou
     'X-Title': 'Customer Support Assistant',
     'Helicone-Property-Environment': 'production',
   };
-  expect((await post(`${app.url}/openai/v1/chat/completions`, body, headers)).status).toBe(200);
+  // read whole, as an app reads it: a proxy passes a large answer on only as fast as the app takes it, and records it once it has (an answer nobody reads fills a socket's buffer, which on Windows is small enough to stall this one)
+  const answered = await post(`${app.url}/openai/v1/chat/completions`, body, headers);
+  expect(answered.status).toBe(200);
+  await answered.text();
   await waitFor(async () => (await everything(join(dir, '.depthchart', 'recordings'))).includes('Customer Support'), 5000);
   const files = await readdir(join(dir, '.depthchart', 'recordings'), { recursive: true });
   const file = files.find((name) => name.endsWith('.json'))!;

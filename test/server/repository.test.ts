@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { Recording } from '../../src/shared/types.js';
 import { casePath, recordingPath } from '../../src/store/paths.js';
-import { post, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
+import { configFolderAt, post, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
 // test-F/tools/plant.mjs, smaller: a "PDF" whose page objects a regex cannot see, as object streams hide them
 const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), randomBytes(30 * 1024)]).toString('base64');
@@ -139,8 +139,8 @@ it('keeps a recording the folder came with out of a replay unless it is included
 it('will not trust with a key for this session only, and says why (round 3, N-3)', async () => {
   const dir = await tmpDir();
   await plantRepository(dir);
-  const was = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = join(dir, 'config');
+  // XDG_CONFIG_HOME, or APPDATA on Windows
+  const restore = configFolderAt(join(dir, 'config'));
   try {
     s = await startStack({ dir });
     const offer = await get('/api/trust');
@@ -150,7 +150,7 @@ it('will not trust with a key for this session only, and says why (round 3, N-3)
     expect(res.status).toBe(409);
     expect((await get('/api/state')).fromRepository).toBe(2);
   } finally {
-    process.env.XDG_CONFIG_HOME = was;
+    restore();
   }
 });
 
@@ -160,8 +160,7 @@ it('says in GET /api/status why the key is for this session only, as status --js
   await s!.close();
   s = undefined;
   const dir = await tmpDir();
-  const was = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = join(dir, 'config');
+  const restore = configFolderAt(join(dir, 'config'));
   try {
     s = await startStack({ dir });
     const status = await get('/api/status');
@@ -169,7 +168,7 @@ it('says in GET /api/status why the key is for this session only, as status --js
     // the same words the trust refusal gives after its own
     expect((await get('/api/trust')).refused).toBe(`Depth Chart is using a key for this session only, so a seal made now would not last: ${status.keyProblem}`);
   } finally {
-    process.env.XDG_CONFIG_HOME = was;
+    restore();
   }
 });
 

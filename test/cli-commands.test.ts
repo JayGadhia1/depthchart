@@ -16,7 +16,7 @@ import { newRecordingId } from '../src/store/paths.js';
 import { createStore } from '../src/store/store.js';
 import { VERSION } from '../src/version.js';
 import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from './fakes/provider.js';
-import { closedPort, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor, type Stack } from './helpers.js';
+import { closedPort, configFolderAt, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor, type Stack } from './helpers.js';
 
 // Windows has no POSIX signals, symlinks need a privilege, and control characters cannot be in file names there.
 const itPosix = it.skipIf(process.platform === 'win32');
@@ -961,9 +961,8 @@ it('with a key for this session only, status says so and trust will not seal (ro
   await record(s, 1);
   await plantCopyOf(s.dir, s);
   await s.close();
-  const was = process.env.XDG_CONFIG_HOME;
-  // the config folder inside the project: its key is not used
-  process.env.XDG_CONFIG_HOME = join(s.dir, 'config');
+  // the config folder inside the project (XDG_CONFIG_HOME, or APPDATA on Windows): its key is not used
+  const restore = configFolderAt(join(s.dir, 'config'));
   try {
     const status = terminal();
     expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
@@ -977,7 +976,7 @@ it('with a key for this session only, status says so and trust will not seal (ro
     expect(trust.err.join('\n')).toContain('Depth Chart is using a key for this session only, so a seal made now would not last');
     expect(trust.text()).not.toContain('Sealed');
   } finally {
-    process.env.XDG_CONFIG_HOME = was;
+    restore();
   }
   // and with the user's own key again: nothing about the key
   const normal = terminal();
@@ -1437,10 +1436,10 @@ it('a failure to write at start-up is said in words, with --dir, and never names
 
 it('warns, in one line naming it, when the folder is the home folder or the top of the file system', () => {
   expect(broadFolderWarning('/home/u', '/home/u')).toBe(
-    'Warning: Depth Chart is recording in /home/u, your home folder: every app pointed at it is recorded into one /home/u/.depthchart. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.',
+    `Warning: Depth Chart is recording in /home/u, your home folder: every app pointed at it is recorded into one ${join('/home/u', '.depthchart')}. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.`,
   );
   expect(broadFolderWarning('/', '/home/u')).toBe(
-    'Warning: Depth Chart is recording in /, the top of the file system: every app pointed at it is recorded into one /.depthchart. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.',
+    `Warning: Depth Chart is recording in /, the top of the file system: every app pointed at it is recorded into one ${join('/', '.depthchart')}. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.`,
   );
   expect(broadFolderWarning('/home/u/project', '/home/u')).toBeNull();
 });

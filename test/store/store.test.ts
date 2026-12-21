@@ -7,7 +7,7 @@ import { casePath, InvalidIdError, isValidId, newRecordingId, recordingPath } fr
 import { DATA_FILE_BYTES } from '../../src/store/safeRead.js';
 import { createSealer, sealerFor } from '../../src/store/seal.js';
 import { createStore, isRecording, keptDigest, READ_BUDGET_BYTES, TooLargeToStoreError, type GroupsFile, type Store } from '../../src/store/store.js';
-import { tmpDir } from '../helpers.js';
+import { configFolderAt, tmpDir } from '../helpers.js';
 
 const rec = (over: Partial<Recording> = {}): Recording => ({
   version: 1,
@@ -216,9 +216,8 @@ it('seals each entry of .depthchart/kept.json with this machine’s key; an entr
 
 it('never vouches for a kept case with a key for this session only', async () => {
   const project = await tmpDir();
-  const was = process.env.XDG_CONFIG_HOME;
-  // a config folder inside the project: a repository could hold a key of its own there
-  process.env.XDG_CONFIG_HOME = join(project, 'config');
+  // a config folder inside the project (XDG_CONFIG_HOME, or APPDATA on Windows): a repository could hold a key of its own there
+  const restore = configFolderAt(join(project, 'config'));
   try {
     const sealer = sealerFor(project);
     expect(sealer.problem()).not.toBeNull();
@@ -229,7 +228,7 @@ it('never vouches for a kept case with a key for this session only', async () =>
     await session.keep(r.id, 'g');
     expect(await session.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
   } finally {
-    process.env.XDG_CONFIG_HOME = was;
+    restore();
   }
 });
 

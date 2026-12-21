@@ -2,13 +2,13 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Recording } from '../../src/shared/types.js';
 import { newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { configDir, createSealer, KEY_FILE, sealerFor } from '../../src/store/seal.js';
 import { createStore } from '../../src/store/store.js';
-import { tmpDir } from '../helpers.js';
+import { configFolderAt, homeAt, tmpDir } from '../helpers.js';
 
 const POSIX = process.platform !== 'win32';
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -94,8 +94,8 @@ it('narrows a key file others can read to the user alone, and says so (review, r
 
 it('will not use a config folder inside the project folder, where a repository could put a key of its own (review, round 2)', async () => {
   const project = await tmpDir();
-  const was = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = join(project, 'config');
+  // XDG_CONFIG_HOME, or APPDATA on Windows
+  const restore = configFolderAt(join(project, 'config'));
   try {
     const sealer = sealerFor(project);
     expect(sealer.problem()).toBe(
@@ -110,42 +110,54 @@ it('will not use a config folder inside the project folder, where a repository c
     // a project elsewhere uses the user's own key
     expect(sealerFor(await tmpDir()).problem()).toBeNull();
   } finally {
-    process.env.XDG_CONFIG_HOME = was;
+    restore();
   }
 });
 
 it('uses the user’s own key when started in the home folder, unless git tracks the key file (round 3, N-3)', async () => {
   const home = await tmpDir();
-  const was = { home: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME };
-  process.env.HOME = home;
-  delete process.env.XDG_CONFIG_HOME;
+  // ~/.config/depthchart, or %USERPROFILE%\AppData\Roaming\depthchart on Windows
+  const { configDir: expected, restore } = homeAt(home);
   try {
-    expect(configDir()).toBe(join(home, '.config', 'depthchart'));
+    expect(configDir()).toBe(expected);
     // the home folder, and the top of the file system, hold the config folder by nature
     expect(sealerFor(home).problem()).toBeNull();
     expect(sealerFor('/').problem()).toBeNull();
     const r = rec();
     expect(sealerFor(home).verify(r, sealerFor(home).seal(r))).toBe(true);
-    expect(existsSync(join(home, '.config', 'depthchart', KEY_FILE))).toBe(true);
+    expect(existsSync(join(expected, KEY_FILE))).toBe(true);
   } finally {
-    process.env.HOME = was.home;
-    process.env.XDG_CONFIG_HOME = was.xdg;
+    restore();
   }
 });
 
 it.skipIf(!(await hasGit()))('uses a key for this session only in a home folder whose git tracks the key file (round 3, N-3)', async () => {
   const home = await tmpDir();
-  const was = { home: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME };
-  process.env.HOME = home;
-  delete process.env.XDG_CONFIG_HOME;
+  const { configDir: dir, restore } = homeAt(home);
   try {
-    createSealer(join(home, '.config', 'depthchart')).seal(rec());
+    createSealer(dir).seal(rec());
     gitIn(home, 'init', '-q');
-    gitIn(home, 'add', '-f', join('.config', 'depthchart', KEY_FILE));
+    gitIn(home, 'add', '-f', relative(home, join(dir, KEY_FILE)));
     expect(sealerFor(home).problem()).toMatch(/^Depth Chart's config folder \(.+\) is inside the project folder, and git tracks its key file there/);
   } finally {
-    process.env.HOME = was.home;
-    process.env.XDG_CONFIG_HOME = was.xdg;
+    restore();
+  }
+});
+
+// The same checks with the paths Windows gives: another case, / for \, a short 8.3 name. The
+// comparisons are unit-tested with Windows-shaped paths in onDisk.test.ts; here, a home folder
+// named in another case and through a link is still the home folder.
+it('takes the home folder for what it is when it is named through a link', async () => {
+  const base = await tmpDir();
+  const home = join(base, 'home');
+  await mkdir(home);
+  await symlink(home, join(base, 'home-link'));
+  const { restore } = homeAt(join(base, 'home-link'));
+  try {
+    // started in the home folder by its real name, the config folder named through the link
+    expect(sealerFor(home).problem()).toBeNull();
+  } finally {
+    restore();
   }
 });
 
