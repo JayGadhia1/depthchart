@@ -157,7 +157,7 @@ it('--help documents every command, and <command> --help prints only that part',
     for (const want of has) expect(text, `${command} --help`).toContain(want);
     for (const unwanted of lacks) expect(text, `${command} --help`).not.toContain(unwanted);
   }
-  // each of these says what its options do, on a line of their own (0.3, test A)
+  // each of these says what its options do, on a line of their own
   for (const command of ['status', 'groups', 'calls']) {
     const t = capture();
     await main([command, '--help'], t.io);
@@ -214,7 +214,7 @@ it('start and run take --google-upstream as replay does: where replays on Google
   expect(parseCliArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
   expect(parseRunArgs(['--', 'node'], '/work').googleUpstream).toBeNull();
   expect(parseRunArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta', '--', 'node'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
-  // an address that does not end in /v1beta, as Google's own does, would send to paths Google does not serve (release review I3)
+  // an address that does not end in /v1beta, as Google's own does, would send to paths Google does not serve
   for (const bad of ['file:///etc/passwd', 'not a url', 'http://127.0.0.1:4962', 'http://127.0.0.1:4962/v1', 'https://gateway.example/v1beta/models']) {
     expect(() => parseCliArgs(['--google-upstream', bad], '/work'), bad).toThrow(CliUsageError);
     expect(() => parseRunArgs(['--google-upstream', bad, '--', 'node'], '/work'), bad).toThrow(CliUsageError);

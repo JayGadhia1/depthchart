@@ -248,7 +248,7 @@ it('gives the reason for counts it assumed, once each, in the fold, and keeps wh
   expect(notes.shown).toContain(ESTIMATE_TILDE_NOTE);
   expect(notes.folded).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
   expect(notes.folded).toContain('3 calls come from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.');
-  // as the CLI says it (round 3)
+  // as the CLI says it
   expect(notes.folded).toContain(
     '2 calls recorded here are written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats them as a kept case.',
   );

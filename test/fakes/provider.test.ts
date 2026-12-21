@@ -291,7 +291,7 @@ describe('the demo models', () => {
     }
   });
 
-  it('fake-flaky answers every third request to a provider and model with a 500, and never fails one call twice (BUG Low 3)', async () => {
+  it('fake-flaky answers every third request to a provider and model with a 500, and never fails one call twice', async () => {
     const auth = { authorization: 'Bearer k', 'x-api-key': 'k' };
     const ask = (model: string, n: number) => post(`${fake.openaiBase}/chat/completions`, { ...chat, model, messages: [{ role: 'user', content: `Question ${n}` }] }, auth);
     const askAnthropic = (model: string, n: number) =>

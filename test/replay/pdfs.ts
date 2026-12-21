@@ -2,7 +2,7 @@ import { deflateSync } from 'node:zlib';
 
 // The same blank PDF of n pages written two ways: its page objects in plain sight (PDF 1.4), or
 // inside a compressed object stream behind an XRef stream (PDF 1.5), as pdfTeX and Ghostscript
-// write them by default. From the round 2 review's gen-pdf.mjs.
+// write them by default.
 
 function objects(n: number): Map<number, string> {
   const objs = new Map<number, string>();

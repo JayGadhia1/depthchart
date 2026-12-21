@@ -237,16 +237,16 @@ it('a recording an older build wrote with a key in it is served and kept without
   expect(cases).not.toContain(APP_KEY);
 });
 
-// ---- a key quoted back in pieces (0.3.0, test F M1) ------------------------------------
+// ---- a key quoted back in pieces (0.3.0) -----------------------------------------------
 
-/** Test F's keys. Halved, the first half holds only 11 characters after its prefix. */
+/** Two keys. Halved, the first half holds only 11 characters after its prefix. */
 const PIECES_ANTHROPIC = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
 const PIECES_OPENAI = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
 /** What must be in no file and no answer: each half's characters after the prefix. */
 const HALVES = ['APPKEYfake0', '123456789ABCDEFGHIJ'];
 
 /**
- * Test F's hostile upstream (test-F/tools/evil-upstream.mjs): it quotes the credential it was
+ * A stand-in for a hostile upstream: it quotes the credential it was
  * sent back in two halves, in the way the prompt's MODE names. Both formats, on one origin.
  */
 async function piecesUpstream(): Promise<string> {
@@ -294,7 +294,7 @@ async function piecesUpstream(): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-it('a key quoted back in two pieces, neither with 12 characters of it, is not written, served or kept (test F M1)', async () => {
+it('a key quoted back in two pieces, neither with 12 characters of it, is not written, served or kept', async () => {
   const dir = await tmpDir();
   const upstream = await piecesUpstream();
   const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
@@ -329,7 +329,7 @@ it('a key quoted back in two pieces, neither with 12 characters of it, is not wr
   for (const half of HALVES) expect(cases).not.toContain(half);
 });
 
-// ---- a key quoted back in pieces the size of tokens (round 2, review L-1) -----------------
+// ---- a key quoted back in pieces the size of tokens ---------------------------------------
 
 /** The key cut into pieces of 3 and 4 characters, as a model streams it token by token. */
 const tokensOf = (key: string) => {
@@ -342,7 +342,7 @@ const tokensOf = (key: string) => {
   return out;
 };
 
-/** The review's hostile upstream (p1rev/tools/evil.mjs): `echo-sse-tokens` with BROKEN, and `echo-blocks-n` with GRP:5. */
+/** A hostile upstream that quotes the key back token by token in a stream that cannot be assembled, or else in 5-character blocks or choices. */
 async function tokensUpstream(): Promise<string> {
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -384,7 +384,7 @@ async function tokensUpstream(): Promise<string> {
 const joined = (value: unknown): string =>
   typeof value === 'string' ? value : Array.isArray(value) ? value.map(joined).join('') : value && typeof value === 'object' ? Object.values(value).map(joined).join('') : '';
 
-it('a key quoted back token by token in a stream that cannot be assembled, or in 5-character blocks and choices, cannot be put back together from what is stored (review L-1)', async () => {
+it('a key quoted back token by token in a stream that cannot be assembled, or in 5-character blocks and choices, cannot be put back together from what is stored', async () => {
   const dir = await tmpDir();
   const upstream = await tokensUpstream();
   const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
@@ -419,7 +419,7 @@ it('a key quoted back token by token in a stream that cannot be assembled, or in
  * Event streams that cannot be assembled, the key in tokens: alternating between JSON events and
  * events that are not JSON; all in events that are not JSON; as JSON scalars (strings, numbers);
  * as JSON that is not an object (arrays); spread across different fields in event order; and in a
- * streamed 400 and 500. (The review's cases, round 2.)
+ * streamed 400 and 500.
  */
 async function mixedEventsUpstream(): Promise<string> {
   const server = http.createServer((req, res) => {
@@ -453,7 +453,7 @@ async function mixedEventsUpstream(): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-it('a stream that cannot be read keeps no raw text: a key in tokens in any arrangement, or in a streamed 4xx or 5xx, never reaches recordings, the API or Keep (review L-1, round 2)', async () => {
+it('a stream that cannot be read keeps no raw text: a key in tokens in any arrangement, or in a streamed 4xx or 5xx, never reaches recordings, the API or Keep', async () => {
   const dir = await tmpDir();
   const upstream = await mixedEventsUpstream();
   const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
@@ -484,7 +484,7 @@ it('a stream that cannot be read keeps no raw text: a key in tokens in any arran
   for (const run of runs) expect(letters(await everything(join(dir, 'depthchart', 'cases')))).not.toContain(run);
 });
 
-it('a gateway’s own credential header quoted back is not written (review L-3)', async () => {
+it('a gateway’s own credential header quoted back is not written', async () => {
   const gatewayHeaders = {
     'helicone-auth': 'Bearer sk-helicone-abcdef123456',
     'cf-aig-authorization': 'Bearer cfaig-token-123456789',
@@ -514,7 +514,7 @@ it('a gateway’s own credential header quoted back is not written (review L-3)'
   for (const value of ['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'org-ABCDEFGH12345678']) expect(onDisk).not.toContain(value);
 });
 
-it('keeps a prompt and a 5,000-line answer as they are when an app sends OpenRouter’s and Helicone’s plain headers (round 3, N-2)', async () => {
+it('keeps a prompt and a 5,000-line answer as they are when an app sends OpenRouter’s and Helicone’s plain headers', async () => {
   const answerText = Array.from(
     { length: 5000 },
     (_, i) => `${i}. The Customer Support Assistant for our production store at https://www.mysite.example says: see https://docs.python.org/3/library/ for help.`,
@@ -553,7 +553,7 @@ it('keeps a prompt and a 5,000-line answer as they are when an app sends OpenRou
   expect(recording.note).toBeUndefined();
 });
 
-it('keeps a prompt that says what Helicone’s session headers, an API version and an idempotency key say, word for word (integration re-check of N-2)', async () => {
+it('keeps a prompt that says what Helicone’s session headers, an API version and an idempotency key say, word for word', async () => {
   const prompt = 'Customer Support Chat for /support/billing as of 2024-10-21. Handle retry-of-order-1234 carefully.';
   const server = http.createServer((req, res) => {
     req.resume();

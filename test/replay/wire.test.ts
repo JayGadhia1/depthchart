@@ -4,8 +4,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { mayResend, newWire, watchedFetch, type Wire } from '../../src/replay/wire.js';
 import { closedPort } from '../helpers.js';
 
-// What becomes of a request on its connection decides whether it may be sent again (0.3, F M2),
-// and Node's HTTP client must never send it again by itself (round 2, M2).
+// What becomes of a request on its connection decides whether it may be sent again,
+// and Node's HTTP client must never send it again by itself.
 
 let server: http.Server;
 let base: string;

@@ -102,7 +102,7 @@ it('a streamed response through the proxy has the same bytes as a direct one', a
   expect(via).toBe(direct);
 });
 
-it('passes compressed bodies through byte for byte (Review Focus 1)', async () => {
+it('passes compressed bodies through byte for byte', async () => {
   const body = { ...chat, model: 'gzip' };
   const headers = { ...auth, 'accept-encoding': 'gzip' };
   const direct = await rawRequest('POST', `${fake.openaiBase}/chat/completions`, { body, headers });
@@ -112,7 +112,7 @@ it('passes compressed bodies through byte for byte (Review Focus 1)', async () =
   expect(via.body.equals(direct.body)).toBe(true);
 });
 
-it('closes the upstream request when the client disconnects (Review Focus 2)', async () => {
+it('closes the upstream request when the client disconnects', async () => {
   const ac = new AbortController();
   const { exchange } = await exchangeOf(harness, async () => {
     const res = await fetch(`${proxy}/openai/v1/chat/completions`, {
@@ -131,7 +131,7 @@ it('closes the upstream request when the client disconnects (Review Focus 2)', a
   expect((await post(`${proxy}/openai/v1/chat/completions`, chat, auth)).status).toBe(200);
 });
 
-it('answers 502 JSON when the upstream is unreachable (Review Focus 4)', async () => {
+it('answers 502 JSON when the upstream is unreachable', async () => {
   const { result: res, exchange } = await exchangeOf(dead, () =>
     post(`${dead.url}/openai/v1/chat/completions`, chat, auth),
   );

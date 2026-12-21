@@ -86,7 +86,7 @@ it('marks such a prompt in the list of prompts with a quiet word after its name'
   expect(html).not.toContain('(not recorded here)');
 });
 
-it('keeps such a prompt’s name readable in a narrow list: the quiet words go to a line of their own (release review L2)', async () => {
+it('keeps such a prompt’s name readable in a narrow list: the quiet words go to a line of their own', async () => {
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../ui/src/styles/components.css', import.meta.url), 'utf8');
   const narrow = /@media \(max-width: 640px\) \{([^@]*?)\n\}/.exec(css)?.[1] ?? '';
@@ -97,7 +97,7 @@ it('keeps such a prompt’s name readable in a narrow list: the quiet words go t
   expect(narrow).toMatch(/td \.named \.not-here \{[^}]*margin-left: 0;/);
 });
 
-it('says on such a prompt’s Models tab that its starter came with the folder, and offers no next step priced on its counts (release review L3)', async () => {
+it('says on such a prompt’s Models tab that its starter came with the folder, and offers no next step priced on its counts', async () => {
   const { ModelsTab, nextStepFor } = await import('../ui/src/pages/Group.tsx' as string);
   const row = boardRow({ groupId: 'r-1', name: theirs.name, calls: 2 });
   const html = draw(ModelsTab, { row, rows: [row], error: '', group: theirs, now, onReplay: () => undefined });
@@ -257,7 +257,7 @@ it('offers to trust them in one notice with the count, or says why it cannot', a
   expect(draw(TrustNotice, { offer: { recordings: 0, refused: null }, keyProblem: null, onTrust: () => undefined })).toBe('');
 });
 
-it('after a refusal, the trust dialog shows the count as it is now and offers nothing more to press (release review L4)', async () => {
+it('after a refusal, the trust dialog shows the count as it is now and offers nothing more to press', async () => {
   const { TrustQuestion, afterRefusal } = await import('../ui/src/pages/Status.tsx' as string);
   // trusted meanwhile from another tab: nothing left, and the button is off
   expect(afterRefusal(2, { recordings: 0, refused: null })).toEqual({ recordings: 0, disabled: true });

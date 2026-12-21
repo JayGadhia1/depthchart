@@ -277,7 +277,7 @@ it('sums the grid up in labelled rows, one figure per cell, the p95 time in the 
   expect(html).toContain('<td title="p95 3.10 s">1.24 s</td>');
   expect(html).toContain('<td title="p95 1.90 s">0.82 s<span class="delta good">−34%</span></td>');
   expect(html).toContain('<tr class="sum last"><td>Same</td><td class="t3">recorded, 1 call</td><td>0 of 1</td></tr>');
-  // "p95" is no longer written out in every cell (test A 12)
+  // "p95" is no longer written out in every cell
   expect(html).not.toMatch(/>p95 /);
 });
 

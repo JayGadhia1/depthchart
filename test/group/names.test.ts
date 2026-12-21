@@ -31,7 +31,7 @@ const chatRec = (system: string, user: string): Recording => {
   };
 };
 
-// test A's prompts, and the demo's
+// prompts from sample apps, and the demo's
 const STORY = 'You narrate a long story about a lantern, one sentence at a time, for a bedtime app.';
 const WEATHER = 'You look up the weather for travelers and answer briefly using the tool provided to you.';
 const BOT = 'You are the Acme Outdoor help bot. Answer briefly and politely.';
@@ -106,7 +106,7 @@ it('runs a first sentence under 30 characters on into the next', () => {
   expect(promptName('Be kind. Be brief.')).toBe('Be kind. Be brief.');
 });
 
-// the review's prompts that 0.3.0's first names gave one name each (namesclash.ts)
+// seven prompts that share their opening, which 0.3.0's first names gave one name each
 const CLASHING: Array<[string, string]> = [
   [
     'You are a helpful assistant. Summarize the support ticket for the billing team in one sentence, naming the customer, the product, the problem and what they want done about it.',
@@ -167,7 +167,7 @@ it('a line of 50,000 characters built to make the tag patterns backtrack is name
   }
 });
 
-it('keeps placeholders and generics that are part of the text (the review\'s names2.ts)', () => {
+it('keeps placeholders and generics that are part of the text', () => {
   expect(promptName('You are <bot_name>, the assistant for <company>. Answer briefly.')).toBe('You are <bot_name>, the assistant for <company>.');
   expect(promptName('Reply to the customer in <language>, kindly and briefly, always.')).toBe('Reply to the customer in <language>, kindly and briefly…');
   expect(promptName('Use List<String> for the output. Be brief.')).toBe('Use List<String> for the output.');
@@ -200,7 +200,7 @@ const reload = async (notice?: (message: string) => void) => {
   return fresh;
 };
 
-it("names test A's prompts after their system prompts, the same after a restart and without a groups file", async () => {
+it("names sample apps' prompts after their system prompts, the same after a restart and without a groups file", async () => {
   await add(chatRec(STORY, 'Continue the story 0'));
   await add(chatRec(WEATHER, 'Weather in Oslo?'));
   await add(chatRec('', 'Summarize this ticket: my card was charged twice for order 123 and the bank wants a letter'));
@@ -218,7 +218,7 @@ it('numbers a name another prompt already has', async () => {
   expect(g.groups().map((x) => x.name).sort()).toEqual(['You narrate a long story about a lantern…', 'You narrate a long story about a lantern… 2']);
 });
 
-it('the review\'s seven prompts that share their opening get seven names, none of them numbered', async () => {
+it('seven prompts that share their opening get seven names, none of them numbered', async () => {
   for (const [system] of CLASHING) for (let i = 0; i < 2; i += 1) await add(chatRec(system, `question ${i} about tents and boots`));
   expect(g.groups().map((x) => x.name).sort()).toEqual(CLASHING.map(([, name]) => name).sort());
 });

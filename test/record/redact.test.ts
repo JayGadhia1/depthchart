@@ -276,7 +276,7 @@ it('collects every credential value a request carried: bearer and other schemes,
   expect(credentialsIn({ authorization: 'Bearer short', 'x-api-key': 'tiny' }, '/x?k=abc')).toEqual([]);
 });
 
-it('collects the value of every header but the few known to hold no secret: a gateway’s own credential headers too (review L-3)', () => {
+it('collects the value of every header but the few known to hold no secret: a gateway’s own credential headers too', () => {
   const found = credentialsIn(
     {
       'helicone-auth': 'Bearer sk-helicone-abcdef123456',
@@ -351,9 +351,9 @@ it('remembers the credentials it is given, in memory and up to a limit, with the
   expect(secrets.values().sort()).toEqual(['app-a-0123456789', 'app-c-0123456789', 'app-d-0123456789', 'replay-key-0123456789']);
 });
 
-// ---- keys echoed in pieces (0.3.0, test F M1) ----------------------------------------
+// ---- keys echoed in pieces (0.3.0) ---------------------------------------------------
 
-/** Test F's key: split in two halves, the first holds only 11 characters after its prefix. */
+/** A key split in two halves: the first holds only 11 characters after its prefix. */
 const SPLIT_KEY = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
 const SPLIT_PROJ = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
 const halves = (key: string) => [key.slice(0, Math.floor(key.length / 2)), key.slice(Math.floor(key.length / 2))];
@@ -414,11 +414,11 @@ it('leaves text that only shares short runs with a key, as the made-up keys of t
   expect(scrubSecrets(value, [key])).toEqual({ value, scrubbed: false });
 });
 
-// ---- round 2: floods a hostile upstream or a planted recording can hold (review M-2) ----
+// ---- floods a hostile upstream or a planted recording can hold --------------------------
 
 const FLOOD_KEY = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
 
-it('scrubs a text that repeats one 12-character piece of a key 150,000 times in well under a second (review M-2)', () => {
+it('scrubs a text that repeats one 12-character piece of a key 150,000 times in well under a second', () => {
   const text = 'APPKEYfake01 '.repeat(150_000);
   const started = performance.now();
   const { value, scrubbed } = scrubSecrets({ content: [{ type: 'text', text }] }, [FLOOD_KEY]);
@@ -428,7 +428,7 @@ it('scrubs a text that repeats one 12-character piece of a key 150,000 times in 
   expect(ms).toBeLessThan(1000);
 });
 
-it('scrubs 12,000 pairs of pieces that each want the other, quickly and in bounded memory, leaving neither (review M-2)', () => {
+it('scrubs 12,000 pairs of pieces that each want the other, quickly and in bounded memory, leaving neither', () => {
   const text = 'APPKEYfake0 1234567 '.repeat(12_000);
   const before = process.memoryUsage().heapUsed;
   const started = performance.now();
@@ -449,7 +449,7 @@ it('still pairs the two pieces of one key split in two, past many other anchors'
   expect(value.b).toContain('tail');
 });
 
-// ---- round 3, N-2: header values that are no secret --------------------------------
+// ---- header values that are no secret ----------------------------------------------
 
 /** OpenRouter's and Helicone's own headers: a site, a title, an environment. */
 const PLAIN_HEADERS = {
@@ -458,7 +458,7 @@ const PLAIN_HEADERS = {
   'helicone-property-environment': 'production',
 };
 
-it('takes a header’s value for a secret only when its name says so or the value looks like a key (round 3, N-2)', () => {
+it('takes a header’s value for a secret only when its name says so or the value looks like a key', () => {
   const found = credentialsIn(
     {
       ...PLAIN_HEADERS,
@@ -476,7 +476,7 @@ it('takes a header’s value for a secret only when its name says so or the valu
   expect(found).toEqual(expect.arrayContaining(['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'sess-01HV5Z', '8f3c2a1b9d7e6f5a4b3c']));
 });
 
-it('never looks for pieces of a secret that is no random key: a 5,000-line answer is left as it is (round 3, N-2)', () => {
+it('never looks for pieces of a secret that is no random key: a 5,000-line answer is left as it is', () => {
   const lines = Array.from(
     { length: 5000 },
     (_, i) => `Line ${i}: as the Customer Support Assistant of our production store at www.mysite.example, see https://docs.python.org/3/ for more.`,
@@ -488,7 +488,7 @@ it('never looks for pieces of a secret that is no random key: a 5,000-line answe
   expect(value).toBe(answer);
 });
 
-// the integration re-check of N-2, as revised by the security review: credential stems anywhere in
+// Helicone's session headers, an API version and an idempotency key: credential stems anywhere in
 // a name still count (deny by default), apart from a few known harmless names, which, like every
 // other header, count only when their value looks like a key
 const REVIEWER_HEADERS = {
@@ -499,7 +499,7 @@ const REVIEWER_HEADERS = {
 };
 const REVIEWER_PROMPT = 'Customer Support Chat for /support/billing as of 2024-10-21. Handle retry-of-order-1234 carefully.';
 
-it('takes a header for a credential by a credential stem in its name, but a few harmless names only by a value that looks like a key (integration)', () => {
+it('takes a header for a credential by a credential stem in its name, but a few harmless names only by a value that looks like a key', () => {
   const found = credentialsIn(
     {
       ...REVIEWER_HEADERS,
@@ -553,7 +553,7 @@ it('takes a header for a credential by a credential stem in its name, but a few 
   // an idempotency key or a Helicone session id that is random is a secret by its value
   const random = credentialsIn({ 'idempotency-key': '3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74', 'helicone-session-id': '9b7d4e21-8a5f-4c6d-a2b9-e1a743f2a6c1' }, '/x');
   expect(random).toEqual(expect.arrayContaining(['3f2a6c1e-9b7d-4e21-8a5f-0c6d2b9e1a74', '9b7d4e21-8a5f-4c6d-a2b9-e1a743f2a6c1']));
-  // the reviewer's prompt, with the app's key known too, is left as it is
+  // a prompt that quotes those headers, with the app's key known too, is left as it is
   const secrets = credentialsIn({ ...REVIEWER_HEADERS, authorization: 'Bearer sk-proj-APPKEYfakeOPENAI0123456789abcdefgh' }, '/chat/completions');
   const prompt = { messages: [{ role: 'user', content: REVIEWER_PROMPT }] };
   expect(scrubSecrets(prompt, secrets)).toMatchObject({ value: prompt, scrubbed: false });

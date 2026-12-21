@@ -46,7 +46,7 @@ describe('the README', () => {
     expect(section('Command line')).toContain('`depthchart feedback [--bug \\| --idea \\| --model]`');
   });
 
-  it('never tells people to run npx inside a project, where a cloned repository’s node_modules would answer (release review L1)', () => {
+  it('never tells people to run npx inside a project, where a cloned repository’s node_modules would answer', () => {
     const install = section('Install');
     expect(install).not.toMatch(/write `npx depthchart-cli` where/);
     expect(install).toContain('cd ~ && npx depthchart-cli@0.3.0 --dir /path/to/your/project');

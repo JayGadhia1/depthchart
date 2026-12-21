@@ -452,7 +452,7 @@ it('three starts racing on a stale lock, in the order that once left the folder 
     await mkdir(join(dir, '.depthchart'), { recursive: true });
     await writeFile(lockFile(dir), JSON.stringify({ pid: await deadPid(), port: await closedPort(), startedAt: new Date().toISOString(), nonce: 'stale', temporary: false }));
     const original = fs.rename.bind(fs);
-    // The reviewer's order: one start moves the stale lock and takes the folder; a second, held,
+    // In this order: one start moves the stale lock and takes the folder; a second, held,
     // then moves that fresh lock aside; a third finds no lock at that moment. Renames that put a
     // new lock in place are held too, so that the others meet a replacement in progress.
     let moves = 0;

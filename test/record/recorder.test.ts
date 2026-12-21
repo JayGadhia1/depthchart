@@ -171,7 +171,7 @@ it('does not change the request to get usage', async () => {
   expect(JSON.parse(fake.seen.at(-1)!.body.toString())).not.toHaveProperty('stream_options');
 });
 
-it('records a decoded body for a compressed response (Review Focus 1)', async () => {
+it('records a decoded body for a compressed response', async () => {
   const r = (await recorder.handle(
     await exchangeFor(cases[0].path, { ...text, model: 'gzip', stream: false }, { ...cases[0].headers, 'accept-encoding': 'gzip' }),
   ))!;
@@ -256,7 +256,7 @@ it('records nothing while paused', async () => {
   expect((await store.loadAll()).calls).toHaveLength(0);
 });
 
-it('does not record a cancelled call, and says so (Review Focus 2)', async () => {
+it('does not record a cancelled call, and says so', async () => {
   const e = await exchangeFor(cases[0].path, text, cases[0].headers);
   expect(await recorder.handle({ ...e, outcome: 'client-aborted', responseBody: null })).toBeNull();
   expect(notices().at(-1)).toMatchObject({ level: 'info' });
@@ -341,7 +341,7 @@ it('still does not record a stream that was cut midway', async () => {
   }
 });
 
-it('reports an unreachable upstream as a notice (Review Focus 4)', async () => {
+it('reports an unreachable upstream as a notice', async () => {
   const e = await exchangeFor(cases[0].path, text, cases[0].headers, dead);
   expect(e.outcome).toBe('upstream-error');
   expect(await recorder.handle(e)).toBeNull();
@@ -383,7 +383,7 @@ it('fails open on a request body that is not JSON', async () => {
   expect(r.note).toBe('request body was not JSON');
 });
 
-it('scrubs a key before it cuts what it keeps, so no part of a key across the cut stays (test F M1)', async () => {
+it('scrubs a key before it cuts what it keeps, so no part of a key across the cut stays', async () => {
   // the app's key, quoted across the 100,000th character of a request and an answer that are not JSON, and the 80th of the prompt's name
   const key = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
   const e = await exchangeFor(cases[0].path, text, { authorization: `Bearer ${key}` });

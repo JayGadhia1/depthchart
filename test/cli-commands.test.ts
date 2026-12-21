@@ -451,7 +451,7 @@ it('run forwards to the address the command already had, so its key goes where i
 
 /**
  * Calls as LangChain JS does: OPENAI_API_BASE before OPENAI_BASE_URL, ANTHROPIC_API_URL before
- * ANTHROPIC_BASE_URL (test B M3). Writes the addresses it read to $REPORT.
+ * ANTHROPIC_BASE_URL. Writes the addresses it read to $REPORT.
  */
 const CALL_LIKE_LANGCHAIN = `
 (async () => {
@@ -465,7 +465,7 @@ const CALL_LIKE_LANGCHAIN = `
   require('node:fs').writeFileSync(process.env.REPORT, JSON.stringify({ openai, anthropic }));
 })();`;
 
-it('run sets the names LangChain reads first too, and forwards to an address the app gave under one of them (M3)', async () => {
+it('run sets the names LangChain reads first too, and forwards to an address the app gave under one of them', async () => {
   const gateway = await fakeProvider();
   const dir = await tmpDir();
   const port = await closedPort();
@@ -481,7 +481,7 @@ it('run sets the names LangChain reads first too, and forwards to an address the
   expect(t.err).toContain('2 calls recorded.');
 });
 
-it('run refuses a provider’s two variables naming different addresses, names both, and runs nothing; the same address twice is no conflict (review L-2)', async () => {
+it('run refuses a provider’s two variables naming different addresses, names both, and runs nothing; the same address twice is no conflict', async () => {
   const dir = await tmpDir();
   const marker = join(await tmpDir(), 'ran');
   const command = ['--', process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`];
@@ -504,7 +504,7 @@ it('run refuses a provider’s two variables naming different addresses, names b
   const same = terminal({ env: { OPENAI_BASE_URL: fake.openaiBase, OPENAI_API_BASE: `${fake.openaiBase}/` } });
   expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), '--anthropic-upstream', fake.anthropicBase, ...command], same.io)).toBe(0);
   expect(same.err).toContain(`OpenAI calls are forwarded to ${fake.openaiBase} (from OPENAI_BASE_URL)`);
-  // nor a host in another case, a default port spelled out, or credentials the forwarding drops anyway (round 3, L-2)
+  // nor a host in another case, a default port spelled out, or credentials the forwarding drops anyway
   for (const [a, b] of [
     ['https://Gateway.Example/v1', 'https://gateway.example:443/v1'],
     ['https://gateway.example/v1', 'https://user:SECRET@gateway.example/v1'],
@@ -782,7 +782,7 @@ function chatRecording(user: string, at: Date, readable = true): Recording {
   };
 }
 
-it('replay says what a cloned repository could fake in the estimate: kept cases, low counts, the worst case and a low price (SEC H1)', async () => {
+it('replay says what a cloned repository could fake in the estimate: kept cases, low counts, the worst case and a low price', async () => {
   const fake = await fakeProvider();
   const dir = await tmpDir();
   const at = new Date(Date.UTC(2026, 11, 1));
@@ -849,7 +849,7 @@ async function plantCopyOf(dir: string, s: Stack): Promise<string> {
   return id;
 }
 
-it('status, groups and replay keep the calls a folder came with apart from this machine’s, and replay them only with --include-repository (test F H1)', async () => {
+it('status, groups and replay keep the calls a folder came with apart from this machine’s, and replay them only with --include-repository', async () => {
   const s = await stack();
   await record(s, 2);
   const planted = await plantCopyOf(s.dir, s);
@@ -945,7 +945,7 @@ it('trust says how many recordings it will seal and asks; only a yes seals them,
   expect(nothing.asked).toEqual([]);
 });
 
-it('trust refuses a folder holding a name Depth Chart never writes, even when no recording there can be read (round 3, N-1)', async () => {
+it('trust refuses a folder holding a name Depth Chart never writes, even when no recording there can be read', async () => {
   const dir = await tmpDir();
   const day = join(dir, '.depthchart', 'recordings', '2026-12-01');
   await mkdir(day, { recursive: true });
@@ -956,7 +956,7 @@ it('trust refuses a folder holding a name Depth Chart never writes, even when no
   expect(t.err.join('\n')).toContain('The recordings are under a name Depth Chart never writes (.depthchart/recordings/2026-12-01/20261201t120000000z-aaaaaaa1.json)');
 });
 
-it('with a key for this session only, status says so and trust will not seal (round 3, N-3)', async () => {
+it('with a key for this session only, status says so and trust will not seal', async () => {
   const s = await stack();
   await record(s, 1);
   await plantCopyOf(s.dir, s);
@@ -1082,7 +1082,7 @@ it('replay shows the estimate, asks, and sends nothing unless the answer is yes'
     expect(t.log.slice(0, question).join('\n')).toMatch(/openai:fake-other +2 +\d+ +\d+ +unknown/);
     expect(t.log.slice(question + 1)).toEqual(['out: Nothing was sent.']);
   }
-  // no answer at all: the input ended, as when nobody is there to type one; a script must be able to tell (0.3, test D)
+  // no answer at all: the input ended, as when nobody is there to type one; a script must be able to tell
   const nobody = terminal({ env: { OPENAI_API_KEY: KEY } });
   expect(await main(argv, nobody.io)).toBe(1);
   // the question's line is ended first: no answer ended it
@@ -1125,7 +1125,7 @@ it('replay with no terminal and no --yes reads no answer and sends nothing', asy
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const code = await new Promise((resolve) => child.once('exit', resolve));
   expect(stderr).toBe('Proceed? [y/N] \nNothing was sent: nobody answered the question. To replay without being asked, pass --yes.\n');
-  // not 0: a script cannot otherwise tell that nothing was done (0.3, test D)
+  // not 0: a script cannot otherwise tell that nothing was done
   expect(code).toBe(1);
   expect(stdout).toMatch(/openai:fake-other +2 +\d+ +\d+ +unknown/);
   expect(sentWith(s, KEY)).toHaveLength(0);
@@ -1157,7 +1157,7 @@ it('replay names where each provider\'s requests will go, before it asks', async
   expect(sentWith(s, KEY)).toHaveLength(0);
 });
 
-it('replay sends Google requests where --google-upstream says, like the other providers (0.3, test B M5)', async () => {
+it('replay sends Google requests where --google-upstream says, like the other providers (0.3)', async () => {
   const s = await stack();
   await record(s, 1);
   const t = terminal({ env: { GOOGLE_GENERATIVE_AI_API_KEY: KEY } });
@@ -1220,7 +1220,7 @@ itPosix('replay prints the folder it saved the run in without the escape sequenc
   expect(t.log.join('\n')).not.toContain('\u001b');
 });
 
-it('replay with a key missing names the variable to set before anything else, prints no estimate, and sends nothing (0.3, tests A, D)', async () => {
+it('replay with a key missing names the variable to set before anything else, prints no estimate, and sends nothing (0.3)', async () => {
   const s = await stack();
   await record(s, 1);
   const before = s.fake.seen.length;
@@ -1276,7 +1276,7 @@ it('replay stops on SIGINT, SIGTERM or SIGHUP: the requests are cancelled, the r
   }
 });
 
-it('replay where every answer failed says why under the chart and exits 1; nothing more went to a model that refused the key (0.3, test D)', async () => {
+it('replay where every answer failed says why under the chart and exits 1; nothing more went to a model that refused the key (0.3)', async () => {
   const s = await stack();
   await record(s, 6);
   const t = terminal({ env: { OPENAI_API_KEY: KEY } });
@@ -1298,7 +1298,7 @@ it('replay where every answer failed says why under the chart and exits 1; nothi
   expect(json.err).toContain('All 6 answers failed.');
 });
 
-it('replay where some answers failed says how many and the first reason for each model, and exits 0 (0.3, test D)', async () => {
+it('replay where some answers failed says how many and the first reason for each model, and exits 0 (0.3)', async () => {
   const s = await stack();
   await record(s, 3);
   const t = terminal({ env: { OPENAI_API_KEY: KEY } });
@@ -1314,7 +1314,7 @@ it('replay where some answers failed says how many and the first reason for each
   expect(under).toContain('3 of 6 answers failed.');
 });
 
-it('replay prints a line about the worst case once when every model has it, and names the models when only some do (0.3, tests A, B M9)', async () => {
+it('replay prints a line about the worst case once when every model has it, and names the models when only some do (0.3)', async () => {
   const s = await stack();
   await record(s, 2);
   const t = terminal({ env: { OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: ANTHROPIC_KEY }, answers: ['n'] });
@@ -1332,7 +1332,7 @@ it('replay prints a line about the worst case once when every model has it, and 
   ]);
 });
 
-it('replay prints under the chart what each model was not given as recorded, as --json and the app do (0.3, test B M8)', async () => {
+it('replay prints under the chart what each model was not given as recorded, as --json and the app do (0.3)', async () => {
   const s = await stack();
   await record(s, 2);
   const t = terminal({ env: { OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: ANTHROPIC_KEY } });
@@ -1366,6 +1366,8 @@ it('start and run take --google-upstream for the app’s replays on Google, warn
   const t = terminal();
   const started = startCommand(['--dir', dir, '--port', String(port), '--no-open', ...(await nowhere()), '--google-upstream', gemini], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
   await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')), 5000);
+  // server.json is written while the server starts; start prints its warnings once it has started
+  await waitFor(() => t.err.includes(warning), 5000);
   expect(t.err).toContain(warning);
   // what the server replays on Google with, as server.json says it (origin and path)
   expect(JSON.parse(await readFile(join(dir, '.depthchart', 'server.json'), 'utf8')).upstreams.google).toBe(gemini);
@@ -1399,7 +1401,7 @@ it('start says where the server already running for the folder is', async () => 
   expect(t.err).toEqual([`A Depth Chart server is already running for this folder at ${s.app.url}.`]);
 });
 
-// ---- what the terminal hears (test D #6, #7, #11) --------------------------------------
+// ---- what the terminal hears -----------------------------------------------------------
 
 const itPosixUser = it.skipIf(process.platform === 'win32' || process.getuid?.() === 0);
 
@@ -1477,6 +1479,8 @@ it('start stops on SIGHUP as on SIGTERM: the server closes and server.json goes'
     const port = await closedPort();
     const started = startCommand(['--dir', dir, '--port', String(port), '--no-open', ...(await nowhere())], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
     await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')), 5000);
+    // server.json is written while the server starts; start listens for the signal once it has started
+    await waitFor(() => t.signals.listenerCount(signal) > 0, 5000);
     t.signals.emit(signal);
     expect(await started, signal).toBe(0);
     // one line: apps still pointed at it, by the variables its banner gave, fail until they are unset
@@ -1489,7 +1493,7 @@ it('start stops on SIGHUP as on SIGTERM: the server closes and server.json goes'
   }
 });
 
-// ---- the command line, after the release review -------------------------------------
+// ---- the command line: folders, damaged files, counts and Ctrl+C --------------------
 
 it('a --dir that does not exist, or is not a folder, is an error for every command: exit 2, and nothing is made', async () => {
   const parent = await tmpDir();
@@ -1545,7 +1549,7 @@ it('run says how many calls it recorded when its command ends, and what to check
   const report = join(await tmpDir(), 'report.json');
   const one = terminal({ env: { REPORT: report, EXIT_CODE: '0' } });
   expect(await main(['run', '--dir', await tmpDir(), '--port', String(await closedPort()), ...upstreams, '--', process.execPath, '-e', CALL_AND_REPORT], one.io)).toBe(0);
-  // and how to name a prompt, said where a first-time user looks (test A, item 1)
+  // and how to name a prompt, said where a first-time user looks
   expect(one.err.slice(-2)).toEqual(['1 call recorded.', 'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.']);
   for (const section of ['start', 'run'] as const) expect(helpFor(section), section).toContain(`  ${'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.'}`);
 
@@ -1782,7 +1786,7 @@ itWindows('on Windows, run refuses to run a .cmd in a network folder, which cmd.
   );
 });
 
-// ---- the independent review's vectors for Windows -----------------------------------
+// ---- .cmd shims and cmd.exe edge cases on Windows -----------------------------------
 
 /** .cmd files in the shapes that hand on their arguments: a plain one, npm's cmd-shim, and pnpm's @zkochan/cmd-shim. */
 const SHIMS: Record<string, (js: string) => string> = {
@@ -2109,7 +2113,7 @@ it('the estimate\'s "~" footnote is printed only when a count carries a "~", and
   expect(undercounted.out).toContain(footnote);
 });
 
-it('replay says when calls continue a conversation kept at the provider, written out from the folder, and replays them (0.3, test B I2)', async () => {
+it('replay says when calls continue a conversation kept at the provider, written out from the folder, and replays them (0.3)', async () => {
   const fake = await fakeProvider();
   const dir = await tmpDir();
   const store = createStore(dir);
@@ -2144,7 +2148,7 @@ it('replay says when calls continue a conversation kept at the provider, written
   expect(t.text()).not.toContain('cannot be replayed');
   expect(fake.seen).toHaveLength(2);
 
-  // the first turn kept as a test case on this machine: the second is still written out, as this machine's own, with no word about a repository (round 3, N1; test A2, N1)
+  // the first turn kept as a test case on this machine: the second is still written out, as this machine's own, with no word about a repository
   const kept = (await readdir(join(dir, '.depthchart', 'recordings'), { recursive: true })).filter((name) => name.endsWith('.json')).sort()[0];
   await store.keep(kept.split(/[\\/]/).at(-1)!.replace(/\.json$/, ''), 'support');
   const again = terminal({ env: { OPENAI_API_KEY: KEY } });

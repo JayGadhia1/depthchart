@@ -124,7 +124,7 @@ describe('changeBetween', () => {
   });
 });
 
-/** The bug report's cases (BUG C1), with the verdict a person gives each. */
+/** Pairs of answers that are easy to misjudge, with the verdict a person gives each. */
 describe('same, differs or flagged, as a person reads them', () => {
   const t = (body: string, finish: Answer['finish'] = 'stop', toolCalls: Answer['toolCalls'] = []): Answer => ({ text: body, toolCalls, finish });
   const long = Array.from({ length: 2500 }, (_, i) => `word${i}`).join(' ');

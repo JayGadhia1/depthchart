@@ -8,7 +8,7 @@ const pdf = (body: string) => Buffer.from(`%PDF-1.7\n${body}\n%%EOF`);
 describe('pdfPages', () => {
   it('counts page objects, written with or without a space, and not the page tree', () => {
     expect(pdfPages(pdf('1 0 obj << /Type /Pages /Kids [2 0 R 3 0 R] >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj'))).toBe(2);
-    // the tree's /Count, when it says more, is the count (round 3, N2)
+    // the tree's /Count, when it says more, is the count
     expect(pdfPages(pdf('1 0 obj << /Type /Pages /Count 9 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page/Parent 1 0 R>> endobj'))).toBe(9);
   });
 
@@ -17,7 +17,7 @@ describe('pdfPages', () => {
     expect(pdfPages(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 >> stream x endstream endobj'))).toBe(1);
   });
 
-  it('counts the pages inside compressed object streams, as PDF 1.5 writers put them (round 2, M1)', () => {
+  it('counts the pages inside compressed object streams, as PDF 1.5 writers put them', () => {
     expect(pdfPages(plainPdf(50))).toBe(50);
     expect(pdfPages(objectStreamPdf(50))).toBe(50);
     // a /Length given by reference: the stream ends at endstream
@@ -25,7 +25,7 @@ describe('pdfPages', () => {
     expect(pdfPageCount(objectStreamPdf(50))).toEqual({ pages: 50, known: true });
   });
 
-  it('has no count for a PDF that shows no page, or whose object streams cannot be read (round 2, M1)', () => {
+  it('has no count for a PDF that shows no page, or whose object streams cannot be read', () => {
     expect(pdfPageCount(pdf('1 0 obj << /Type /Pages /Kids [] >> endobj')).known).toBe(false);
     // an object stream that is not what its filter says
     expect(pdfPageCount(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 /Filter /FlateDecode /Length 3 >> stream\nxyz\nendstream endobj'))).toEqual({ pages: 1, known: false });
@@ -40,7 +40,7 @@ describe('pdfPages', () => {
     return { value, ms: performance.now() - started };
   };
 
-  it('stays linear and bounded however many object streams a planted PDF holds (round 2, security review)', () => {
+  it('stays linear and bounded however many object streams a planted PDF holds', () => {
     // tens of thousands of object streams that are each fine to read: past a few thousand, no count
     const many = pdf(Array.from({ length: 40_000 }, (_, i) => `${i + 1} 0 obj << /Type /ObjStm /N 1 >> stream\nx\nendstream endobj`).join('\n'));
     const fine = timed(() => pdfPageCount(many));
@@ -59,7 +59,7 @@ describe('pdfPages', () => {
     }
   });
 
-  it('stops inflating at the first stream that passes the limit, and has no count (round 2, security review)', () => {
+  it('stops inflating at the first stream that passes the limit, and has no count', () => {
     const bomb = deflateSync(Buffer.alloc(17 * 1024 * 1024));
     const streams = Array.from({ length: 100 }, (_, i) =>
       Buffer.concat([Buffer.from(`${i + 1} 0 obj << /Type /ObjStm /N 1 /Filter /FlateDecode /Length ${bomb.length} >> stream\n`, 'latin1'), bomb, Buffer.from('\nendstream endobj\n', 'latin1')]),
@@ -76,7 +76,7 @@ describe('pdfPages', () => {
     expect(pdfPageCount(objectStreamPdf(50))).toEqual({ pages: 50, known: true });
   });
 
-  it('never skips later object streams on a declared /Length: a length that does not end at endstream leaves no count (round 2, security review)', () => {
+  it('never skips later object streams on a declared /Length: a length that does not end at endstream leaves no count', () => {
     const stream = (num: number, pages: number, declared?: (data: Buffer) => number) => {
       const data = deflateSync(Buffer.from('<< /Type /Page >>\n'.repeat(pages), 'latin1'));
       const length = declared ? declared(data) : data.length;
@@ -96,7 +96,7 @@ describe('pdfPages', () => {
     expect(pdfPageCount(Buffer.concat([head, stream(1, 5, (data) => data.length + 40), stream(2, 7), tail])).known).toBe(false);
   });
 
-  describe('crafted to read as one page (round 3, N2)', () => {
+  describe('crafted to read as one page', () => {
     const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>';
     /** An object stream holding n objects written as `dict`, compressed. */
     const objstm = (num: number, n: number, { marker = '/Type /ObjStm', dict = page } = {}) => {
@@ -169,7 +169,7 @@ const b64 = (bytes: string | Buffer) => Buffer.from(bytes).toString('base64');
 const inChat = (file: Record<string, unknown>) => ({ messages: [{ role: 'user', content: [{ type: 'file', file }, { type: 'text', text: 'Sum it up' }] }] });
 const inClaude = (source: Record<string, unknown>) => ({ messages: [{ role: 'user', content: [{ type: 'document', source }] }] });
 
-describe('a PDF’s ceiling does not depend on reading it (re-review 3)', () => {
+describe('a PDF’s ceiling does not depend on reading it', () => {
   const visible = '%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF';
   const cases: Array<[string, Record<string, unknown>]> = [
     ['a page named with an escape', inChat({ file_data: `data:application/pdf;base64,${b64('%PDF-1.7\n1 0 obj << /Type /#50age >> endobj\n%%EOF')}` })],

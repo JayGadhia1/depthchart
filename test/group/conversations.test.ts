@@ -40,7 +40,7 @@ const rnd = () => {
 };
 const randomWords = (n: number) => Array.from({ length: n }, () => VOCAB[Math.floor(rnd() * VOCAB.length)] + Math.floor(rnd() * 1000)).join(' ');
 
-/** The bug report's chatbot: each conversation is three calls, each resending the turns before it. */
+/** A chatbot: each conversation is three calls, each resending the turns before it. */
 function chatbot(calls: number, system: string): Recording[] {
   const out: Recording[] = [];
   let opener = '';

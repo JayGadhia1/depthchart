@@ -307,7 +307,7 @@ describe('loadPriceOverrides', () => {
     expect(await loadPriceOverrides(dir)).toEqual({ 'openai:gpt-x': { inputPerMTok: 1.5, outputPerMTok: 6, asOf: '2026-12-01' } });
   });
 
-  it('keeps a note that says what a price includes, as text of at most 500 characters (round 2, L7)', async () => {
+  it('keeps a note that says what a price includes, as text of at most 500 characters', async () => {
     const dir = await tmpDir();
     const price = { inputPerMTok: 2.5, outputPerMTok: 10, asOf: '2026-12-01' };
     await write(
@@ -354,7 +354,7 @@ describe('loadPriceOverrides', () => {
 
   it('drops fields an entry should not have', async () => {
     const dir = await tmpDir();
-    // what only bundled prices have, and anything else; a note is kept since round 2 (L7), as text
+    // what only bundled prices have, and anything else; a note is kept, as text
     await write(
       dir,
       JSON.stringify({ 'openai:x': { inputPerMTok: 1, outputPerMTok: 2, asOf: '2026-12-01', cacheHit: 0, fast: { inputPerMTok: 0, outputPerMTok: 0 }, source: 'bundled', extra: '<b>hi</b>' } }),
