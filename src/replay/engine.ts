@@ -373,10 +373,11 @@ function rescaledNote({ calls, images, tools }: { calls: number; images: boolean
     ...(images ? ['each image and PDF page again at the most this model counts for one'] : []),
     ...(tools ? [`${TOOLS_OVERHEAD_TOKENS.toLocaleString('en-US')} tokens for this model’s instructions for tools, which another provider’s count leaves out`] : []),
   ];
+  // worded for any change of model: replaying on OpenAI or Google, Anthropic's own figure (the README gives it) means nothing
+  const allowance = `${Math.round((OTHER_MODEL_TOKENS - 1) * 100)}%`;
   return (
-    `The most it can cost counts the input of ${calls === 1 ? '1 call' : `${calls} calls`} recorded on another model at ${OTHER_MODEL_TOKENS}x the count reported for that model` +
-    `${extras.length > 0 ? `, adding ${extras.join(' and ')}` : ''}: ` +
-    'Anthropic says its newer tokenizers count about 30% more tokens for the same text than its earlier ones, and Depth Chart allows 35% for any change of model.'
+    `A different model can count more tokens for the same text; the most it can cost allows ${allowance} more input for ${calls === 1 ? 'the call' : `the ${calls} calls`} recorded on another model` +
+    `${extras.length > 0 ? `, and adds ${extras.join(' and ')}` : ''}.`
   );
 }
 

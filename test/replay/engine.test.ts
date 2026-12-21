@@ -1482,10 +1482,10 @@ const SCALED_NOTE = (n: number, adds: { images?: boolean; tools?: boolean } = {}
     ...(adds.images ? ['each image and PDF page again at the most this model counts for one'] : []),
     ...(adds.tools ? ['1,000 tokens for this model’s instructions for tools, which another provider’s count leaves out'] : []),
   ];
+  // worded for any change of model: replaying on OpenAI or Google, Anthropic's own figure means nothing
   return (
-    `The most it can cost counts the input of ${n === 1 ? '1 call' : `${n} calls`} recorded on another model at 1.35x the count reported for that model` +
-    `${extras.length > 0 ? `, adding ${extras.join(' and ')}` : ''}: ` +
-    'Anthropic says its newer tokenizers count about 30% more tokens for the same text than its earlier ones, and Depth Chart allows 35% for any change of model.'
+    `A different model can count more tokens for the same text; the most it can cost allows 35% more input for ${n === 1 ? 'the call' : `the ${n} calls`} recorded on another model` +
+    `${extras.length > 0 ? `, and adds ${extras.join(' and ')}` : ''}.`
   );
 };
 

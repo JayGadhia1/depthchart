@@ -1319,15 +1319,16 @@ it('replay prints a line about the worst case once when every model has it, and 
   await record(s, 2);
   const t = terminal({ env: { OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: ANTHROPIC_KEY }, answers: ['n'] });
   expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'anthropic:fake-claude', ...upstreamsOf(s)], t.io)).toBe(0);
-  const scaled = t.out.filter((line) => line.includes('recorded on another model at 1.35x'));
+  const scaled = t.out.filter((line) => line.includes('recorded on another model'));
   expect(scaled).toHaveLength(1);
-  expect(scaled[0]).toMatch(/^The most it can cost counts the input of 2 calls recorded on another model/);
+  expect(scaled[0]).toBe('A different model can count more tokens for the same text; the most it can cost allows 35% more input for the 2 calls recorded on another model.');
+  expect(t.out.join('\n')).not.toContain('Anthropic says');
 
   // on the recorded model itself there is no other tokenizer to allow for: the line names the model it is for
   const some = terminal({ env: { OPENAI_API_KEY: KEY }, answers: ['n'] });
   expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-small', '--on', 'openai:fake-other', ...upstreamsOf(s)], some.io)).toBe(0);
   expect(some.out.filter((line) => line.includes('recorded on another model'))).toEqual([
-    expect.stringMatching(/^openai:fake-other: The most it can cost counts the input of 2 calls recorded on another model/),
+    'openai:fake-other: A different model can count more tokens for the same text; the most it can cost allows 35% more input for the 2 calls recorded on another model.',
   ]);
 });
 
