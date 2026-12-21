@@ -520,6 +520,11 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
         return void res.end('<html>bad gateway</html>');
       }
 
+      if (model.includes('vanish')) {
+        // the whole request was read, then the connection closes with no answer at all: the
+        // provider has the request and may be working on it (and billing it)
+        return void res.socket?.destroy();
+      }
       if (model.includes('drop')) {
         if (kind === 'google.generateContent') {
           res.writeHead(200, { 'content-type': 'application/json' });

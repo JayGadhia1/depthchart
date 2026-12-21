@@ -180,9 +180,15 @@ it('names the provider of two models with one id, in the estimate’s table and 
   expect(html).toContain('>fake-terse</td>');
 });
 
+it('says by the cap that it counts retries too (0.3)', async () => {
+  const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
+  expect(src).toContain('`at most ${formatCount(DEFAULT_CAP)} requests per run, retries included`');
+  expect(src).toContain('`at most ${formatCount(cap)} requests for this run, retries included`');
+});
+
 it('says how many requests the run can send with its retries', () => {
   expect(estimateNotes(estimate([{ model: 'a' }]))).toContain(
-    'With retries, at most 72 requests in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.',
+    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap allows.',
   );
 });
 
@@ -212,7 +218,7 @@ it('says nothing it has no reason to: no ~, no assumed counts, no kept cases', (
   expect(notes).toEqual([
     'Prices from Depth Chart’s table, 3 Nov 2026.',
     'Up to $0.05 if every answer runs to its output limit.',
-    'With retries, at most 72 requests in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.',
+    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap allows.',
   ]);
 });
 

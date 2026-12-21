@@ -30,7 +30,7 @@ const ESTIMATED_COUNTS =
 const nameOf = (target: Target) => `${target.provider}:${shown(target.model)}`;
 const count = (n: number, estimated: boolean) => `${estimated ? '~' : ''}${n}`;
 
-function printEstimate(say: Say, group: GroupSummary, calls: number, estimate: Estimate): void {
+function printEstimate(say: Say, group: GroupSummary, calls: number, estimate: Estimate, cap: number): void {
   const models = estimate.perTarget.length;
   say(`Replay ${plural(calls, 'call')} from "${shown(group.name)}" on ${plural(models, 'model')}: ${plural(estimate.requests, 'request')} in all.`);
   say('');
@@ -49,7 +49,7 @@ function printEstimate(say: Say, group: GroupSummary, calls: number, estimate: E
   say('Token counts come from the recorded calls; each model counts its own way, so counts and costs are approximate.');
   // printed only when a cell above carries a "~", which every estimated count and its cost do
   if (estimate.perTarget.some((t) => t.estimated)) say(ESTIMATED_COUNTS);
-  printSpendNotes(say, estimate);
+  printSpendNotes(say, estimate, cap);
   if (estimate.cannotReplay.length > 0) {
     say(`${plural(estimate.cannotReplay.length, 'call')} cannot be replayed and will not be sent:`);
     for (const { callId, reason } of estimate.cannotReplay.slice(0, LISTED)) say(`  ${shown(callId)}  ${shown(reason)}`);
@@ -65,11 +65,13 @@ function priceLabel(t: Estimate['perTarget'][number]): string {
 }
 
 /** What could make the run cost more than the estimate says: the worst case, a low project price, and counts a repository supplied. */
-function printSpendNotes(say: Say, estimate: Estimate): void {
+function printSpendNotes(say: Say, estimate: Estimate, cap: number): void {
   if (estimate.maxRequests > estimate.requests) {
     say(
-      `A request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more: at most ${plural(estimate.maxRequests, 'request')} in all.`,
+      `At most ${plural(estimate.maxRequests, 'request')}, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap of ${cap} allows.`,
     );
+  } else if (estimate.requests > 0 && !estimate.overCap) {
+    say(`At most ${plural(estimate.maxRequests, 'request')}, retries included: the cap of ${cap} leaves no room to try a failed request again.`);
   }
   for (const t of estimate.perTarget) {
     if (t.noOutputLimit > 0) {
@@ -225,7 +227,7 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
   const reach = callIds.length === 0 ? members.length : members.indexOf(callIds[callIds.length - 1]) + 1;
   const passedOver = members.slice(0, reach).flatMap((callId) => (cannot.has(callId) ? [{ callId, reason: cannot.get(callId)! }] : []));
   const estimate = callIds.length === 0 ? { ...survey, cannotReplay: [] } : await engine.estimate(group.id, callIds, opts.targets, opts.cap);
-  printEstimate(say, group, callIds.length, { ...estimate, cannotReplay: [...passedOver, ...estimate.cannotReplay] });
+  printEstimate(say, group, callIds.length, { ...estimate, cannotReplay: [...passedOver, ...estimate.cannotReplay] }, opts.cap);
   printDestinations(say, opts, io.env ?? process.env, google);
 
   if (estimate.requests === 0) {

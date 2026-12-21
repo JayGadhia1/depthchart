@@ -864,7 +864,9 @@ describe('estimate', () => {
     const two = [target('openai'), target('anthropic')];
     const estimate = (n: number, cap?: number) => w.engine.estimate('g-memory', ids.slice(0, n), two, cap);
 
-    expect(await estimate(100)).toMatchObject({ requests: 200, maxRequests: 600, overCap: false });
+    // the cap counts retries too (0.3): 200 first attempts fill a cap of 200, leaving no room for a retry
+    expect(await estimate(100)).toMatchObject({ requests: 200, maxRequests: 200, overCap: false });
+    expect(await estimate(100, 1000)).toMatchObject({ requests: 200, maxRequests: 600 });
     expect((await estimate(101)).overCap).toBe(true);
     expect((await estimate(101, 202)).overCap).toBe(false);
     expect((await estimate(2500, 1_000_000)).overCap).toBe(false);
@@ -1548,6 +1550,70 @@ describe('retries', () => {
     expect(results[0].reason).toBeTruthy();
     expect(fake.seen.length).toBe(before);
     expect(w.sleeps).toEqual([]);
+  });
+});
+
+describe('the cap (0.3: F M2, test D)', () => {
+  async function replayCapped(w: World, targets: Target[], cap: number) {
+    const estimate = await w.engine.estimate(w.groupId, w.ids, targets, cap);
+    const run = await w.engine.start(estimate.confirm);
+    const final = await finished(w, run.id);
+    return { estimate, run, final, file: await readRunFile(w, run.id), results: await readResults(w, run.id) };
+  }
+
+  it('says the most the run can send, retries included, and that is never more than the cap', async () => {
+    const w = await world(chats(6));
+    expect(await w.engine.estimate(w.groupId, w.ids, [target('openai')])).toMatchObject({ requests: 6, maxRequests: 18 });
+    expect(await w.engine.estimate(w.groupId, w.ids, [target('openai')], 6)).toMatchObject({ requests: 6, maxRequests: 6, overCap: false });
+    expect(await w.engine.estimate(w.groupId, w.ids, [target('openai')], 8)).toMatchObject({ requests: 6, maxRequests: 8 });
+  });
+
+  it('never resends a request whose connection closed after the whole request was sent: the provider may be working on it (test F, cap 1)', async () => {
+    const w = await world(chats(1));
+    const targets = [target('openai', 'fake-vanish-same'), target('anthropic', 'fake-vanish-conv'), target('google', 'fake-vanish-g')];
+    const { file, results } = await replayCapped(w, targets, 3);
+    for (const t of targets) expect(sentFor(fake, t.model), t.model).toHaveLength(1);
+    expect(file.counts).toMatchObject({ ok: 0, error: 3, sent: 3 });
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 'error', attempts: 1 });
+      expect(result.reason).toMatch(/network error/);
+      expect(result.reason).toMatch(/after the whole request was sent/);
+      expect(result.reason).toMatch(/not tried again/);
+    }
+    expect(w.sleeps).toEqual([]);
+  });
+
+  it('sends no more requests than the cap, retries included: 6 calls on a failing model with a cap of 6 send 6 (test D)', async () => {
+    const w = await world(chats(6));
+    const before = sentFor(fake, 'fail-500').length;
+    const { file, results } = await replayCapped(w, [target('openai', 'fail-500')], 6);
+    expect(sentFor(fake, 'fail-500').length - before).toBe(6);
+    expect(file.counts).toMatchObject({ total: 6, error: 6, sent: 6 });
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 'error', httpStatus: 500, attempts: 1 });
+      expect(result.reason).toContain('fake failure');
+      expect(result.reason).toMatch(/not tried again: .*cap of 6 requests/);
+    }
+  });
+
+  it('spends only the room the cap leaves on retries, so every call is still sent once', async () => {
+    const w = await world(chats(6));
+    const before = sentFor(fake, 'fail-500').length;
+    const { file, results } = await replayCapped(w, [target('anthropic', 'fail-500')], 8);
+    expect(sentFor(fake, 'fail-500').length - before).toBe(8);
+    expect(file.counts.sent).toBe(8);
+    expect(results).toHaveLength(6);
+    expect(results.every((r) => r.status === 'error' && r.attempts! >= 1)).toBe(true);
+    expect(results.reduce((sum, r) => sum + r.attempts!, 0)).toBe(8);
+  });
+
+  it('still retries a connection refused before anything was sent, within the cap', async () => {
+    const closed = new URL(`http://127.0.0.1:${await closedPort()}/v1`);
+    const w = await world(chats(1), { deps: { upstreams: { openai: closed, anthropic: closed } } });
+    const { file, results } = await replayCapped(w, [target('openai')], 2);
+    expect(results[0]).toMatchObject({ status: 'error', attempts: 2 });
+    expect(results[0].reason).toMatch(/network error/);
+    expect(file.counts.sent).toBe(2);
   });
 });
 

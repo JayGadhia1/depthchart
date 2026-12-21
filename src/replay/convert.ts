@@ -21,6 +21,7 @@ import {
 import type { Recording, Usage } from '../shared/types.js';
 import { imageMediaType, parseDataUrl } from './count.js';
 import type { Answer, Target } from './types.js';
+import { newWire, watchedFetch, type Wire } from './wire.js';
 
 // ---- the provider-neutral request ------------------------------------------
 
@@ -608,14 +609,14 @@ const isRedirectRefusal = (err: unknown) => err instanceof TypeError && err.caus
  * redirect to another origin. Both refusals are plain errors, so the engine
  * does not retry them as network failures.
  */
-export function fetchOnlyTo(origin: string, onSend?: () => void): typeof fetch {
+export function fetchOnlyTo(origin: string, onSend?: () => void, wire: Wire = newWire()): typeof fetch {
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.origin !== origin) throw new Error(`refused to send a key to ${url.origin}; it goes only to ${origin}`);
     // counted as it leaves: a request is sent, and may be billed, whatever happens to it next
     onSend?.();
     try {
-      return await globalThis.fetch(input, { ...init, redirect: 'error' });
+      return await watchedFetch(wire, input, { ...init, redirect: 'error' });
     } catch (err) {
       if (isRedirectRefusal(err)) throw new Error(`${origin} answered with a redirect, which is not followed with a key`);
       throw err;
@@ -628,7 +629,7 @@ export function fetchOnlyTo(origin: string, onSend?: () => void): typeof fetch {
  * Anthropic: that default reads OPENAI_BASE_URL / ANTHROPIC_BASE_URL, and the
  * key may only go to the upstream the server was started with.
  */
-function languageModel(target: Target, key: string, baseUrl: string | undefined, onSend?: () => void): LanguageModel {
+function languageModel(target: Target, key: string, baseUrl: string | undefined, onSend?: () => void, wire?: Wire): LanguageModel {
   const required = (name: string) => {
     if (!baseUrl) throw new Error(`a converted call to ${name} needs the base URL of the configured upstream`);
     return baseUrl.replace(/\/+$/, '');
@@ -638,12 +639,12 @@ function languageModel(target: Target, key: string, baseUrl: string | undefined,
       // The configured upstream already ends in /v1, as the package expects. Chat Completions,
       // because an OpenAI-compatible upstream may have nothing else.
       const base = required('OpenAI');
-      return createOpenAI({ apiKey: key, baseURL: base, fetch: fetchOnlyTo(new URL(base).origin, onSend) }).chat(target.model);
+      return createOpenAI({ apiKey: key, baseURL: base, fetch: fetchOnlyTo(new URL(base).origin, onSend, wire) }).chat(target.model);
     }
     case 'anthropic': {
       // The configured upstream is the host (https://api.anthropic.com); the package wants .../v1.
       const base = required('Anthropic');
-      return createAnthropic({ apiKey: key, baseURL: `${base}/v1`, fetch: fetchOnlyTo(new URL(base).origin, onSend) })(target.model);
+      return createAnthropic({ apiKey: key, baseURL: `${base}/v1`, fetch: fetchOnlyTo(new URL(base).origin, onSend, wire) })(target.model);
     }
     case 'google':
       // Ends in /v1beta. Omitted in production: the package then uses Google's own address and reads no
@@ -651,7 +652,7 @@ function languageModel(target: Target, key: string, baseUrl: string | undefined,
       return createGoogleGenerativeAI({
         apiKey: key,
         baseURL: baseUrl,
-        fetch: fetchOnlyTo(baseUrl ? new URL(baseUrl).origin : GOOGLE_ORIGIN, onSend),
+        fetch: fetchOnlyTo(baseUrl ? new URL(baseUrl).origin : GOOGLE_ORIGIN, onSend, wire),
       })(target.model);
   }
 }
@@ -781,6 +782,16 @@ function describeWarning(warning: CallWarning): string | null {
   return w.feature ? `${w.feature}: ${detail}` : detail;
 }
 
+export interface SendOptions {
+  key: string;
+  baseUrl?: string;
+  signal: AbortSignal;
+  /** Called as the request leaves; a throw stops it from being sent. */
+  onSend?: () => void;
+  /** Where what became of the request on its connection is noted. */
+  wire?: Wire;
+}
+
 /**
  * Sends a neutral request to the target with the provider's own package.
  * One attempt (the engine retries); errors from the provider are thrown as the
@@ -789,7 +800,7 @@ function describeWarning(warning: CallWarning): string | null {
 export async function sendConverted(
   neutral: Neutral,
   target: Target,
-  opts: { key: string; baseUrl?: string; signal: AbortSignal; onSend?: () => void },
+  opts: SendOptions,
 ): Promise<SdkResult> {
   try {
     return await generate(neutral, target, opts);
@@ -805,10 +816,10 @@ export async function sendConverted(
   }
 }
 
-async function generate(neutral: Neutral, target: Target, opts: { key: string; baseUrl?: string; signal: AbortSignal; onSend?: () => void }): Promise<SdkResult> {
+async function generate(neutral: Neutral, target: Target, opts: SendOptions): Promise<SdkResult> {
   const tools = neutral.tools.length > 0 ? toolSet(neutral.tools) : undefined;
   const result = await generateText({
-    model: languageModel(target, opts.key, opts.baseUrl, opts.onSend),
+    model: languageModel(target, opts.key, opts.baseUrl, opts.onSend, opts.wire),
     instructions: neutral.system === '' ? undefined : neutral.system,
     messages: neutral.messages.map(toModelMessage),
     tools,

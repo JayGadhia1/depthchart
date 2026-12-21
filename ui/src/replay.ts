@@ -352,7 +352,7 @@ export function estimateNotes(estimate: Estimate): string[] {
     ...worstCase(perTarget),
     ...(estimate.maxRequests > estimate.requests
       ? [
-          `With retries, at most ${plural(estimate.maxRequests, 'request')} in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.`,
+          `At most ${plural(estimate.maxRequests, 'request')}, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap allows.`,
         ]
       : []),
     ...(perTarget.some((t) => t.estimated && t.costUsd !== null) ? [ESTIMATE_TILDE_NOTE] : []),

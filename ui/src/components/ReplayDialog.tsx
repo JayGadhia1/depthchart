@@ -157,7 +157,7 @@ export function ReplayDialog({
             ))}
           </Select>
           <span className="t3 cap">
-            {cap === null ? `at most ${formatCount(DEFAULT_CAP)} requests per run` : `at most ${formatCount(cap)} requests for this run`}
+            {cap === null ? `at most ${formatCount(DEFAULT_CAP)} requests per run, retries included` : `at most ${formatCount(cap)} requests for this run, retries included`}
           </span>
         </FieldBox>
         {sources.length > 0 && (

@@ -16,13 +16,15 @@ import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOver
 import { createRunStore } from './runs.js';
 import { pathFor, replayable, replayAsks, sameFormatRequest } from './sameFormat.js';
 import { makeTarget, type Answer, type HttpRequest, type ReplayResult, type RunFile, type Target, type TargetProvider } from './types.js';
+import { mayResend, newWire, watchedFetch, type Wire } from './wire.js';
 
 export interface Estimate {
-  /** Replayable calls × targets: what the run would send. The cap counts these. */
+  /** Replayable calls × targets: what the run would send first. The cap must hold these. */
   requests: number;
   /**
-   * The most requests the run can send: a request that gets a 429, 500, 502, 503 or 529, or
-   * whose connection fails before any answer, is tried up to twice more.
+   * The most requests the run can send, retries included: a request that gets a 429, 500, 502,
+   * 503 or 529, or whose connection fails before the whole request was sent, is tried up to
+   * twice more while the cap leaves room. Never more than the cap.
    */
   maxRequests: number;
   cannotReplay: Array<{ callId: string; reason: string }>;
@@ -397,16 +399,32 @@ interface ActiveRun {
   keys: Map<TargetProvider, string>;
   confirmed: Pending['confirmed'];
   reasons: Pending['reasons'];
-  /** Requests sent so far, retries included. */
+  /** Requests sent so far, retries included. Never more than `cap`. */
   sent: number;
+  /** The most requests the run may send, retries included. */
+  cap: number;
+  /** What the cap leaves for retries once every call has been sent once; each retry takes one. */
+  spare: number;
   /** Requests sent whose answer has not finished arriving. */
   inFlight: number;
   /** `inFlight` at the moment the run was stopped. */
   inFlightAtStop?: number;
 }
 
-/** Called as each request leaves; the function it returns, once that request's answer is in or abandoned. */
+/**
+ * Called as each request leaves; the function it returns, once that request's answer is in or
+ * abandoned. Throws CapReachedError, and the request is not sent, when the run has sent all its
+ * cap allows.
+ */
 type Track = () => () => void;
+
+/** The run has sent as many requests as its cap allows. Never expected: retries only take the room the cap leaves. */
+class CapReachedError extends Error {
+  name = 'CapReachedError';
+}
+
+/** One attempt: `onSend` is called as its request leaves, and `wire` notes what became of the request. */
+type Attempt<T> = (onSend: () => void, wire: Wire) => Promise<T | Failure>;
 
 type Failure = { kind: 'failure'; retry: boolean; reason: string; httpStatus?: number; retryAfter?: string | null };
 
@@ -462,19 +480,26 @@ export function createEngine(deps: EngineDeps): Engine {
    * is cancelled. `attempt` calls `onSend` as each request leaves, so that every request is
    * counted, and known to be waiting for its answer, whatever then happens to it.
    */
-  async function withRetries<T extends { kind: string }>(attempt: (onSend: () => void) => Promise<T | Failure>, signal: AbortSignal, track: Track) {
+  async function withRetries<T extends { kind: string }>(attempt: Attempt<T>, signal: AbortSignal, run: ActiveRun, track: Track) {
     for (let n = 1; ; n += 1) {
       signal.throwIfAborted();
       const started = performance.now();
       const answered: Array<() => void> = [];
       let outcome: T | Failure;
       try {
-        outcome = await attempt(() => void answered.push(track()));
+        outcome = await attempt(() => void answered.push(track()), newWire());
       } finally {
         for (const done of answered) done();
       }
       const totalMs = Math.round(performance.now() - started);
       if (outcome.kind !== 'failure' || !(outcome as Failure).retry || n >= MAX_ATTEMPTS) return { outcome, totalMs };
+      // The cap counts every request. A retry takes only the room the first attempts leave, so
+      // every call the user confirmed is still sent once.
+      if (run.spare <= 0) {
+        const failure = outcome as Failure;
+        return { outcome: { ...failure, retry: false, reason: `${failure.reason}; not tried again: a retry would pass the run's cap of ${run.cap} requests` }, totalMs };
+      }
+      run.spare -= 1;
       await sleep(retryDelay(n, (outcome as Failure).retryAfter, now().getTime()), signal);
       signal.throwIfAborted();
     }
@@ -506,22 +531,34 @@ export function createEngine(deps: EngineDeps): Engine {
     httpStatus,
   });
 
-  async function fetchOnce(req: HttpRequest, runSignal: AbortSignal, onSend: () => void): Promise<{ kind: 'body'; body: unknown; httpStatus: number } | Failure> {
+  /** A request that got no answer at all, not even a status line: sent again only when it never left whole. */
+  function noAnswer(err: unknown, wire: Wire): Failure {
+    const detail = `network error: ${causeOf(err)}`;
+    if (mayResend(wire, err)) return { kind: 'failure', retry: true, reason: reasonOf(detail) };
+    const when = wire.whole ? 'the connection closed after the whole request was sent' : 'the request may have reached the provider';
+    return { kind: 'failure', retry: false, reason: reasonOf(`${detail}; ${when}, so it was not tried again: the provider may already be doing the work`) };
+  }
+
+  async function fetchOnce(req: HttpRequest, runSignal: AbortSignal, onSend: () => void, wire: Wire): Promise<{ kind: 'body'; body: unknown; httpStatus: number } | Failure> {
+    try {
+      onSend();
+    } catch (err) {
+      if (err instanceof CapReachedError) return { kind: 'failure', retry: false, reason: err.message };
+      throw err;
+    }
     const attempt = attemptSignal(runSignal);
     try {
       let res: Response;
       try {
-        onSend();
         // a redirect is never followed: a key in x-api-key would go wherever it pointed
-        res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, redirect: 'error', signal: attempt.signal });
+        res = await watchedFetch(wire, req.url, { method: req.method, headers: req.headers, body: req.body, redirect: 'error', signal: attempt.signal });
       } catch (err) {
         if (runSignal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
         if (causeOf(err) === 'unexpected redirect') {
           return { kind: 'failure', retry: false, reason: 'the upstream answered with a redirect, which Depth Chart does not follow with a key attached' };
         }
-        // no answer at all, not even a status line
-        return { kind: 'failure', retry: true, reason: reasonOf(`network error: ${causeOf(err)}`) };
+        return noAnswer(err, wire);
       }
       let text: string;
       try {
@@ -551,7 +588,8 @@ export function createEngine(deps: EngineDeps): Engine {
     }
   }
 
-  async function sendSameFormat(rec: Recording, target: Target, key: string, signal: AbortSignal, track: Track): Promise<Sent> {
+  async function sendSameFormat(rec: Recording, target: Target, key: string, run: ActiveRun, track: Track): Promise<Sent> {
+    const { signal } = run.controller;
     const upstream = target.provider === 'anthropic' ? deps.upstreams.anthropic : deps.upstreams.openai;
     let req: HttpRequest;
     try {
@@ -562,7 +600,7 @@ export function createEngine(deps: EngineDeps): Engine {
     // sameFormatRequest guarantees this too; checked again because the key depends on it
     if (req.url.origin !== upstream.origin) return { status: 'cannot-replay', reason: 'the request would not go to the configured upstream' };
     const notCarriedOver = req.adjusted ?? [];
-    const { outcome, totalMs } = await withRetries((onSend) => fetchOnce(req, signal, onSend), signal, track);
+    const { outcome, totalMs } = await withRetries((onSend, wire) => fetchOnce(req, signal, onSend, wire), signal, run, track);
     if (outcome.kind === 'failure') return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
     const { body, httpStatus } = outcome;
     let answer: Answer | null = null;
@@ -577,7 +615,7 @@ export function createEngine(deps: EngineDeps): Engine {
     return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
   }
 
-  function sdkFailure(err: unknown): Failure {
+  function sdkFailure(err: unknown, wire: Wire): Failure {
     if (!APICallError.isInstance(err)) return { kind: 'failure', retry: false, reason: reasonOf(messageOf(err)) };
     const status = err.statusCode;
     const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message) || reasonOf(err.message);
@@ -587,11 +625,12 @@ export function createEngine(deps: EngineDeps): Engine {
     // a 2xx that could not be read whole: the provider did the work
     if (status !== undefined) return err.isRetryable ? cutOff(causeOf(err), status) : { kind: 'failure', retry: false, reason: said, httpStatus: status };
     // no status: the connection failed before any answer
-    if (err.isRetryable) return { kind: 'failure', retry: true, reason: reasonOf(`network error: ${err.message}`) };
+    if (err.isRetryable) return noAnswer(err, wire);
     return { kind: 'failure', retry: false, reason: said };
   }
 
-  async function sendConvertedCall(rec: Recording, target: Target, key: string, signal: AbortSignal, track: Track): Promise<Sent> {
+  async function sendConvertedCall(rec: Recording, target: Target, key: string, run: ActiveRun, track: Track): Promise<Sent> {
+    const { signal } = run.controller;
     let neutral: Neutral;
     try {
       neutral = forTarget(toNeutral(rec), target);
@@ -607,18 +646,18 @@ export function createEngine(deps: EngineDeps): Engine {
     // the TARGET's upstream: a key goes only where its own provider was configured
     const baseUrl =
       target.provider === 'openai' ? deps.upstreams.openai.href : target.provider === 'anthropic' ? deps.upstreams.anthropic.href : deps.googleBaseUrl;
-    const { outcome, totalMs } = await withRetries(async (onSend): Promise<{ kind: 'sdk'; result: SdkResult } | Failure> => {
+    const { outcome, totalMs } = await withRetries(async (onSend, wire): Promise<{ kind: 'sdk'; result: SdkResult } | Failure> => {
       const attempt = attemptSignal(signal);
       try {
-        return { kind: 'sdk', result: await sendConverted(neutral, target, { key, baseUrl, signal: attempt.signal, onSend }) };
+        return { kind: 'sdk', result: await sendConverted(neutral, target, { key, baseUrl, signal: attempt.signal, onSend, wire }) };
       } catch (err) {
         if (signal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
-        return sdkFailure(err);
+        return sdkFailure(err, wire);
       } finally {
         attempt.done();
       }
-    }, signal, track);
+    }, signal, run, track);
     if (outcome.kind === 'failure') {
       return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
     }
@@ -671,6 +710,8 @@ export function createEngine(deps: EngineDeps): Engine {
     if (!release) return null;
     let attempts = 0;
     const track: Track = () => {
+      // the last word on the cap, whatever decided to send: a request past it is not sent
+      if (run.sent >= run.cap) throw new CapReachedError(`not sent: the run had sent the ${run.cap} requests its cap allows`);
       attempts += 1;
       run.sent += 1;
       run.inFlight += 1;
@@ -679,7 +720,7 @@ export function createEngine(deps: EngineDeps): Engine {
     let sent: Sent;
     try {
       const key = run.keys.get(target.provider)!;
-      sent = head.path === 'same-format' ? await sendSameFormat(rec, target, key, signal, track) : await sendConvertedCall(rec, target, key, signal, track);
+      sent = head.path === 'same-format' ? await sendSameFormat(rec, target, key, run, track) : await sendConvertedCall(rec, target, key, run, track);
     } catch (err) {
       if (signal.aborted) return null;
       sent = { status: 'error', reason: reasonOf(`unexpected error: ${messageOf(err)}`), notCarriedOver: [], totalMs: 0 };
@@ -967,7 +1008,8 @@ export function createEngine(deps: EngineDeps): Engine {
       });
       return {
         requests,
-        maxRequests: requests * MAX_ATTEMPTS,
+        // retries count against the cap: the run sends no more than it, whatever fails
+        maxRequests: Math.max(requests, Math.min(requests * MAX_ATTEMPTS, limit)),
         cannotReplay,
         fromCases,
         undercounted,
@@ -1013,6 +1055,8 @@ export function createEngine(deps: EngineDeps): Engine {
         reasons: entry.reasons,
         sent: 0,
         inFlight: 0,
+        cap: entry.cap,
+        spare: entry.cap - entry.requests,
       };
       // taken as the run stops, before the requests it abandons settle and leave the count
       run.controller.signal.addEventListener('abort', () => void (run.inFlightAtStop = run.inFlight), { once: true });

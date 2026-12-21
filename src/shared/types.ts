@@ -168,9 +168,13 @@ export interface ListedRun extends RunFile {
 
 /** POST /api/runs/estimate. */
 export interface Estimate {
-  /** First attempts: what the cap counts. */
+  /** First attempts: the cap must hold these. */
   requests: number;
-  /** The most requests the run can send, retries included (a 429, 500, 502, 503 or 529 is tried up to twice more). */
+  /**
+   * The most requests the run can send, retries included (a 429, 500, 502, 503 or 529, or a
+   * connection that fails before the whole request is sent, is tried up to twice more while the
+   * cap leaves room). Never more than the cap.
+   */
   maxRequests: number;
   cannotReplay: Array<{ callId: string; reason: string }>;
   /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */

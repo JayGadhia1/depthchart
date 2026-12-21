@@ -615,7 +615,9 @@ it('replay --yes prints the estimate, runs, prints the depth chart with the reco
   expect(t.out[estimate + 2]).toMatch(/^openai:fake-other +3 +\d+ +\d+ +unknown$/);
   // the recorded calls set no output limit, so there is no worst case to give
   expect(t.out).toContain('openai:fake-small: 3 calls set no output limit, so the cost has no upper bound short of the model’s own maximum.');
-  expect(t.out).toContain('A request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more: at most 18 requests in all.');
+  expect(t.out).toContain(
+    'At most 18 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before the whole request is sent, is tried up to twice more while the cap of 200 allows.',
+  );
 
   // progress, then the depth chart
   const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS +MEDIAN TIME +SAME +DIFFERS +FLAGGED +FAILED$/.test(line));
@@ -923,6 +925,8 @@ it('replay over the cap stops before asking; --limit replays the newest calls on
   const newest = (await readJson(await s.api(`/api/groups/${(await groupsOf(s))[0].id}/calls`))).slice(0, 2).map((c: any) => c.id);
   expect(view.run.callIds).toEqual(newest);
   expect(sentWith(s, KEY)).toHaveLength(2);
+  // the cap counts retries too, and here leaves no room for one (0.3)
+  expect(limited.err).toContain('At most 2 requests, retries included: the cap of 2 leaves no room to try a failed request again.');
 });
 
 // SIGHUP: the terminal closed or the ssh session dropped
