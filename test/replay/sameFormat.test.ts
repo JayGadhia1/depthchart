@@ -74,6 +74,31 @@ describe('replayable', () => {
   });
 });
 
+describe('billed features Depth Chart does not price (0.3, F L4)', () => {
+  const no = (r: Recording, part: string) => {
+    const result = replayable(r);
+    expect(result.ok).toBe(false);
+    expect((result as { reason: string }).reason).toContain(part);
+  };
+
+  it('refuses audio output, web search and predicted outputs on OpenAI, naming the field', () => {
+    no(rec({}, { modalities: ['text', 'audio'], audio: { voice: 'alloy', format: 'wav' } }), 'modalities');
+    no(rec({}, { audio: { voice: 'alloy', format: 'wav' } }), 'audio');
+    no(rec({}, { web_search_options: {} }), 'web_search_options');
+    no(rec({}, { prediction: { type: 'content', content: 'the old file' } }), 'prediction');
+    no(rec({ kind: 'openai.responses', path: '/responses' }, { modalities: ['audio'] }), 'modalities');
+    for (const field of ['modalities', 'audio', 'web_search_options', 'prediction']) {
+      const result = replayable(rec({}, { [field]: field === 'modalities' ? ['audio'] : {} }));
+      expect((result as { reason: string }).reason, field).toMatch(/Depth Chart cannot price/);
+    }
+  });
+
+  it('accepts text-only modalities and fields set to null', () => {
+    expect(replayable(rec({}, { modalities: ['text'] }))).toEqual({ ok: true });
+    expect(replayable(rec({}, { audio: null, web_search_options: null, prediction: null }))).toEqual({ ok: true });
+  });
+});
+
 describe('calls that depend on what the provider keeps (FR M5)', () => {
   const responses = (body: unknown) => rec({ kind: 'openai.responses', path: '/responses' }, body);
   const no = (r: Recording, part: string) => {

@@ -130,6 +130,28 @@ function keptProblem(rec: Recording, body: Record<string, unknown>): string | nu
   return null;
 }
 
+/**
+ * OpenAI request fields that turn on a feature billed beyond the text tokens the estimate prices:
+ * audio output (priced at audio rates, far above text), web search (a fee for each search), and
+ * predicted outputs (rejected prediction tokens are billed as output). A call that sets one is
+ * not replayed: its cost could not be bounded. Null means not set; text-only modalities ask for nothing.
+ */
+const UNPRICED_FIELDS: Array<{ field: string; asks: (value: unknown) => boolean; what: string }> = [
+  { field: 'modalities', asks: (v) => !(Array.isArray(v) && v.every((m) => m === 'text')), what: 'audio output' },
+  { field: 'audio', asks: () => true, what: 'audio output' },
+  { field: 'web_search_options', asks: () => true, what: 'web search, billed for each search' },
+  { field: 'prediction', asks: () => true, what: 'predicted outputs, whose rejected tokens are billed' },
+];
+
+/** Why an OpenAI call asks for a billed feature Depth Chart cannot price, or null. */
+function unpriced(rec: Recording, body: Record<string, unknown>): string | null {
+  if (rec.provider !== 'openai') return null;
+  for (const { field, asks, what } of UNPRICED_FIELDS) {
+    if (body[field] != null && asks(body[field])) return `it asks for ${what} (${field}), which Depth Chart cannot price`;
+  }
+  return null;
+}
+
 /** Why a call holds content Depth Chart cannot cost before sending, or null. */
 function uncostable(kind: EndpointKind, body: Record<string, unknown>): string | null {
   if (kind === 'openai.responses' && Array.isArray(body.input)) {
@@ -205,7 +227,7 @@ export function replayable(rec: Recording, opts: { kept?: boolean } = {}): Repla
   const stored = storedAtProvider([body.messages, body.input, body.system, body.instructions]);
   if (stored) return { ok: false, reason: stored };
   // on both paths, before any conversion: nothing is sent that the estimate did not cost
-  const problem = uncostable(rec.kind, body);
+  const problem = uncostable(rec.kind, body) ?? unpriced(rec, body);
   if (problem) return { ok: false, reason: problem };
   const kept = opts.kept ? keptProblem(rec, body) : null;
   if (kept) return { ok: false, reason: kept };

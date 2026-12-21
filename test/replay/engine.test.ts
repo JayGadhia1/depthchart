@@ -917,6 +917,19 @@ describe('estimate', () => {
     expect(estimate.perTarget.map((t) => t.target.id)).toEqual([ids[0], 'openai-a-b']);
   });
 
+  it('refuses a call that asks for audio output or web search, which it cannot price, on every model (0.3, F L4)', async () => {
+    const audio = recording('openai.chat', 'Say it aloud', {}, { modalities: ['text', 'audio'], audio: { voice: 'alloy', format: 'wav' } });
+    const search = recording('openai.chat', 'Look it up', {}, { web_search_options: {} });
+    const plain = recording('openai.chat', 'Just text');
+    const w = await world([audio, search, plain]);
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('anthropic')]);
+    expect(estimate.requests).toBe(2);
+    expect(estimate.cannotReplay).toEqual([
+      { callId: audio.id, reason: 'it asks for audio output (modalities), which Depth Chart cannot price' },
+      { callId: search.id, reason: 'it asks for web search, billed for each search (web_search_options), which Depth Chart cannot price' },
+    ]);
+  });
+
   it('counts a call chosen twice once', async () => {
     const w = await world(chats(2));
     const estimate = await w.engine.estimate(w.groupId, [w.ids[0], w.ids[0], w.ids[1]], [target('openai')]);
