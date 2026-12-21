@@ -8,9 +8,10 @@
 // just wrote, so a recording without a seal stays "from the repository" until the user says
 // otherwise: `depthchart trust`, or the page, seals the folder's recordings as this machine's.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { isWithin, onDisk } from './onDisk.js';
 import { fileTrackedSync } from './tracked.js';
 
 /** The file in the config folder that holds the key. */
@@ -216,24 +217,6 @@ function sessionSealer(problem: string): Sealer {
   );
 }
 
-/** A path as it is on disk: its real path, or, for a path not made yet, its nearest folder's real path and the rest. */
-function onDisk(p: string): string {
-  const resolved = path.resolve(p);
-  let head = resolved;
-  const rest: string[] = [];
-  for (;;) {
-    try {
-      // the native call: it gives the names as the disk spells them (their case, on macOS)
-      return path.join(realpathSync.native(head), ...rest.reverse());
-    } catch {
-      const parent = path.dirname(head);
-      if (parent === head) return resolved;
-      rest.push(path.basename(head));
-      head = parent;
-    }
-  }
-}
-
 const sealers = new Map<string, Sealer>();
 
 /** This user's sealer: one per config folder in a process, so the key is read once. */
@@ -253,15 +236,15 @@ export function sealerFor(projectDir: string): Sealer {
   const dir = configDir();
   const config = onDisk(dir);
   const project = onDisk(projectDir);
-  const holds = (outer: string, inner: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
-  if (!holds(project, config)) return machineSealer();
+  // both as the disk has them (a link, another case, a Windows short name), compared as the system does
+  if (!isWithin(project, config)) return machineSealer();
   const id = `inside\0${dir}\0${project}`;
   const known = sealers.get(id);
   if (known) return known;
   // Started in the home folder, or above it: the config folder is inside by nature, and the key
   // is the user's own unless a repository there (dotfiles, say) tracks the file.
   let problem: string | null = null;
-  if (holds(project, onDisk(homedir()))) {
+  if (isWithin(project, onDisk(homedir()))) {
     const tracked = fileTrackedSync(projectDir, path.join(dir, KEY_FILE));
     if (tracked === false) {
       sealers.set(id, machineSealer());

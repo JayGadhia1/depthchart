@@ -1,11 +1,11 @@
-import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, parse, resolve } from 'node:path';
+import { join, parse } from 'node:path';
 import { createGrouper, type Grouper } from '../group/grouper.js';
 import { runningServer, serverFor, waitForClose, type InstanceFile } from '../server/instance.js';
 import { writeProblem } from '../server/problems.js';
 import type { GroupSummary } from '../shared/types.js';
+import { onDisk, samePath } from '../store/onDisk.js';
 import { CASES_DIR, DEPTHCHART_DIR, RECORDINGS_DIR } from '../store/paths.js';
 import { createStore, groupsFileProblem, pricesFileNotice, refuseSymlink, type Store, type StoreOptions } from '../store/store.js';
 import { shown, type CliIo } from './io.js';
@@ -92,21 +92,14 @@ export function startupProblem(err: unknown, dir: string): string | null {
   return null;
 }
 
-const realOrAsIs = (path: string) => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
-};
-
 /**
  * One line when Depth Chart records in a folder that is not a project's, the home folder or the top
  * of the file system: every app pointed at it lands in one .depthchart there. Null otherwise.
  */
 export function broadFolderWarning(dir: string, home = homedir()): string | null {
-  const real = realOrAsIs(dir);
-  const what = real === realOrAsIs(home) ? 'your home folder' : parse(real).root === real ? 'the top of the file system' : null;
+  // as the disk has them: on Windows the home folder can be spelt in another case or by its short name
+  const real = onDisk(dir);
+  const what = samePath(real, onDisk(home)) ? 'your home folder' : samePath(parse(real).root, real) ? 'the top of the file system' : null;
   if (!what) return null;
   return (
     `Warning: Depth Chart is recording in ${dir}, ${what}: every app pointed at it is recorded into one ${join(dir, DEPTHCHART_DIR)}. ` +
