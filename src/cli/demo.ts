@@ -13,7 +13,7 @@ import { PortInUseError, startServer, type RunningServer } from '../server/serve
 import { holdsData, upgradeNotice } from '../store/legacy.js';
 import { DEPTHCHART_DIR } from '../store/paths.js';
 import { safeRead, SMALL_FILE_BYTES } from '../store/safeRead.js';
-import { recordedSince } from '../store/store.js';
+import { recordedSince, refuseSymlink, writeAtomic } from '../store/store.js';
 import { parseDemoArgs, requireFolder } from './args.js';
 import { openBrowser } from './browser.js';
 import { serverAfterClose, startupProblem } from './folder.js';
@@ -62,13 +62,19 @@ async function isTheDemos(dir: string): Promise<boolean> {
   return made !== null && (await recordedSince(dir, new Date(0))) <= made;
 }
 
-/** Says, in the folder, that the demo recorded its calls there, all of them: --dir then opens it again. */
+/**
+ * Says, in the folder, that the demo recorded its calls there, all of them: --dir then opens it
+ * again. Written as the store writes: the folder may have come from someone else, with a link in
+ * place of .depthchart or of the mark, and a write must never go where a link points. A link at
+ * the mark is replaced by the rename, not followed.
+ */
 async function markTheDemos(dir: string): Promise<void> {
   const mark = {
     note: 'Made by depthchart demo: the recordings here are a sample app’s calls, answered by a fake provider. Open them again with depthchart demo --dir and this folder.',
     calls: SAMPLE_CALLS,
   };
-  await fs.writeFile(join(dir, DEMO_MARK), `${JSON.stringify(mark, null, 2)}\n`);
+  await refuseSymlink(join(dir, DEPTHCHART_DIR), '.depthchart');
+  await writeAtomic(join(dir, DEMO_MARK), `${JSON.stringify(mark, null, 2)}\n`);
 }
 
 /** A folder as a command line takes it: in double quotes when it holds anything but plain characters. */

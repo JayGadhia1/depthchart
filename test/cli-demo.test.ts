@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import dc from 'node:diagnostics_channel';
 import { EventEmitter } from 'node:events';
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -397,6 +397,34 @@ it('stops at Ctrl+C while its calls are still being sent, and never offers the h
   expect(await recordedSince(dir, new Date(0))).toBeLessThan(19);
   await expect(readFile(join(dir, DEMO_MARK))).rejects.toThrow();
 }, 20_000);
+
+// a folder someone else prepared (a cloned repository) can hold links where the demo writes
+it.skipIf(process.platform === 'win32')('writes its mark over a link planted in its place, never through it', async () => {
+  const dir = await tmpDir();
+  const outside = join(await tmpDir(), 'sentinel.txt');
+  await writeFile(outside, 'the user’s own file\n');
+  await mkdir(join(dir, '.depthchart'));
+  await symlink(outside, join(dir, DEMO_MARK));
+  const t = terminal();
+  const at = await started(t, demoCommand(['--no-open', '--dir', dir], t.io, dir, settings().settings));
+  t.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+  expect(await readFile(outside, 'utf8')).toBe('the user’s own file\n');
+  // the mark is a file of its own now, and the folder opens again
+  expect((await lstat(join(dir, DEMO_MARK))).isFile()).toBe(true);
+  expect(JSON.parse(await readFile(join(dir, DEMO_MARK), 'utf8')).calls).toBe(19);
+}, 30_000);
+
+it('refuses a .depthchart that is a link, writing nothing through it', async () => {
+  const dir = await tmpDir();
+  const elsewhere = await tmpDir();
+  await symlink(elsewhere, join(dir, '.depthchart'));
+  const t = terminal();
+  const s = settings();
+  expect(await demoCommand(['--no-open', '--dir', dir], t.io, dir, s.settings)).toBe(1);
+  expect(t.err.join('\n')).toContain('.depthchart is a symbolic link');
+  expect(await readdir(elsewhere)).toEqual([]);
+});
 
 it('gives its server none of the environment, only the demo’s made-up key', async () => {
   const src = await readFile('src/cli/demo.ts', 'utf8');
