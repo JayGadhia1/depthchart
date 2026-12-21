@@ -10,6 +10,7 @@ import { buildRunView } from '../replay/view.js';
 import type { AppState, ListedRun, Recording, ServerEvent } from '../shared/types.js';
 import { isValidId } from '../store/paths.js';
 import { FromRepositoryError, type Store } from '../store/store.js';
+import { sessionKeyRefusal } from '../store/seal.js';
 import { trustRefusal } from '../store/tracked.js';
 import type { Board } from './board.js';
 import type { EventHub } from './events.js';
@@ -38,6 +39,8 @@ export interface ApiContext {
   takePendingNotices(): ServerEvent[];
   /** Open /api/events responses, so the server can end them on close. */
   streams: Set<ServerResponse>;
+  /** Why the recording key is for this session only, or null when it is the user's own. */
+  keyProblem(): string | null;
 }
 
 class HttpError extends Error {
@@ -319,8 +322,13 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
 
   // The recordings the folder came with, which this machine did not seal: how many, and whether
   // they may be trusted (sealed as recorded here) at all. The user must say so, with that count.
+  /** A key for this session only seals nothing that lasts; otherwise what the folder says. */
+  const refusal = async () => {
+    const problem = ctx.keyProblem();
+    return problem ? sessionKeyRefusal(problem) : trustRefusal(ctx.dir);
+  };
   if (is('GET', 'trust')) {
-    const refused = await trustRefusal(ctx.dir);
+    const refused = await refusal();
     return sendJson(res, 200, { recordings: grouper.fromRepository().length, refused });
   }
   if (is('POST', 'trust')) {
@@ -329,7 +337,7 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
     if (typeof asked !== 'number' || !Number.isSafeInteger(asked) || asked < 0) {
       throw new HttpError(400, '"recordings" must be the number of recordings to trust, as GET /api/trust said it');
     }
-    const refused = await trustRefusal(ctx.dir);
+    const refused = await refusal();
     if (refused) throw new HttpError(409, refused);
     const ids = grouper.fromRepository();
     if (ids.length !== asked) {

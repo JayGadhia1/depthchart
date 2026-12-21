@@ -394,6 +394,7 @@ async function serveFolder(
     board: createBoard({ dir: opts.dir, grouper, runs }),
     state,
     streams,
+    keyProblem: () => sealer.problem(),
     takePendingNotices() {
       const out = pending;
       pending = [];

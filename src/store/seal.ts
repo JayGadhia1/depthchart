@@ -11,6 +11,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileTrackedSync } from './tracked.js';
 
 /** The file in the config folder that holds the key. */
 export const KEY_FILE = 'recording-key.json';
@@ -203,7 +204,8 @@ function onDisk(p: string): string {
   const rest: string[] = [];
   for (;;) {
     try {
-      return path.join(realpathSync(head), ...rest.reverse());
+      // the native call: it gives the names as the disk spells them (their case, on macOS)
+      return path.join(realpathSync.native(head), ...rest.reverse());
     } catch {
       const parent = path.dirname(head);
       if (parent === head) return resolved;
@@ -232,19 +234,38 @@ export function sealerFor(projectDir: string): Sealer {
   const dir = configDir();
   const config = onDisk(dir);
   const project = onDisk(projectDir);
-  if (config !== project && !config.startsWith(project.endsWith(path.sep) ? project : project + path.sep)) return machineSealer();
-  const id = `inside\0${dir}`;
-  let sealer = sealers.get(id);
-  if (!sealer) {
-    sealer = sessionSealer(
+  const holds = (outer: string, inner: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+  if (!holds(project, config)) return machineSealer();
+  const id = `inside\0${dir}\0${project}`;
+  const known = sealers.get(id);
+  if (known) return known;
+  // Started in the home folder, or above it: the config folder is inside by nature, and the key
+  // is the user's own unless a repository there (dotfiles, say) tracks the file.
+  let problem: string | null = null;
+  if (holds(project, onDisk(homedir()))) {
+    const tracked = fileTrackedSync(projectDir, path.join(dir, KEY_FILE));
+    if (tracked === false) {
+      sealers.set(id, machineSealer());
+      return machineSealer();
+    }
+    problem =
+      tracked === true
+        ? `Depth Chart's config folder (${dir}) is inside the project folder, and git tracks its key file there, so a key for this session only is used`
+        : `Depth Chart's config folder (${dir}) is inside the project folder, and git could not say whether it tracks the key file there (${tracked.unknown}), so a key for this session only is used`;
+    problem += ', and the calls recorded now will count as not recorded on this machine once it restarts. Stop git tracking the key file, or start Depth Chart in a project folder.';
+  }
+  const sealer = sessionSealer(
+    problem ??
       `Depth Chart's config folder (${dir}) is inside the project folder, where a repository could put a key of its own, ` +
         'so a key for this session only is used, and the calls recorded now will count as not recorded on this machine once it restarts. ' +
         'Set XDG_CONFIG_HOME (or APPDATA on Windows) to a folder outside the project.',
-    );
-    sealers.set(id, sealer);
-  }
+  );
+  sealers.set(id, sealer);
   return sealer;
 }
+
+/** Why `trust` will not seal while the key is for this session only: the seal would not outlast it. */
+export const sessionKeyRefusal = (problem: string) => `Depth Chart is using a key for this session only, so a seal made now would not last: ${problem}`;
 
 /**
  * What the app, the terminal and `status` say about the recordings the folder came with; null when

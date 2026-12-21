@@ -1,4 +1,5 @@
 import { createStore } from '../store/store.js';
+import { sealerFor, sessionKeyRefusal } from '../store/seal.js';
 import { trustRefusal } from '../store/tracked.js';
 import { parseTrustArgs, requireFolder } from './args.js';
 import { nothingRecorded, readFolder, runningAt } from './folder.js';
@@ -34,6 +35,12 @@ export async function trustCommand(argv: string[], io: CliIo, cwd: string): Prom
   if (ids.length === 0) {
     io.out('Every recording in .depthchart/recordings is sealed as this machine’s own: there is nothing to trust.');
     return 0;
+  }
+  // a seal made with a key for this session only would not outlast it
+  const keyProblem = sealerFor(opts.dir).problem();
+  if (keyProblem) {
+    io.err(sessionKeyRefusal(keyProblem));
+    return 1;
   }
   // the version control program is found and run as Depth Chart itself is, whatever the command's own environment
   const refused = await trustRefusal(opts.dir);

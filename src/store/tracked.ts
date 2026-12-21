@@ -2,7 +2,7 @@
 // recording git tracks was committed on purpose (`git add -f`): it came with the repository, and
 // `trust` will not seal it as this machine's own. The folder is untrusted while this is asked:
 // it decides nothing about where git looks, and anything git cannot answer plainly fails closed.
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DEPTHCHART_DIR, RECORDINGS_DIR } from './paths.js';
@@ -86,11 +86,29 @@ interface GitRun {
 }
 
 /** Runs git with a cleaned environment: none of the GIT_* variables (GIT_DIR, GIT_CEILING_DIRECTORIES, …), and English messages. */
-function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<GitRun> {
+/** The environment git runs in: none of the GIT_* variables (GIT_DIR, GIT_CEILING_DIRECTORIES, …), and English messages. */
+function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) if (!name.toUpperCase().startsWith('GIT_')) clean[name] = value;
   clean.LC_ALL = 'C';
   clean.LANGUAGE = 'C';
+  return clean;
+}
+
+/** runGit, waiting for it: for the one question asked where nothing can wait (which key to use). */
+function runGitSync(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): GitRun {
+  const run = spawnSync(git, [...HARDENED, ...args], { cwd, env: cleanEnv(env), timeout: GIT_WAIT_MS, maxBuffer: 1024 * 1024, windowsHide: true, encoding: 'utf8' });
+  const out = { stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
+  const failure = run.error as (NodeJS.ErrnoException & { code?: string }) | undefined;
+  if (failure?.code === 'ENOENT') return { code: 'missing', ...out };
+  if (failure?.code === 'ETIMEDOUT' || run.signal) return { code: 'timeout', ...out };
+  if (failure?.code === 'ENOBUFS') return { code: 'too much output', ...out };
+  if (failure) return { code: String(failure.code), ...out };
+  return { code: run.status ?? 'no exit code', ...out };
+}
+
+function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<GitRun> {
+  const clean = cleanEnv(env);
   return new Promise((resolve) => {
     execFile(git, [...HARDENED, ...args], { cwd, env: clean, timeout: GIT_WAIT_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       const out = { stdout: String(stdout), stderr: String(stderr) };
@@ -118,6 +136,28 @@ function reasonOf(run: GitRun): string {
   if (run.code === 'timeout') return `git did not answer within ${GIT_WAIT_MS / 1000} s`;
   const first = run.stderr.split('\n').find((line) => line.trim() !== '') ?? `git exited with ${String(run.code)}`;
   return first.replace(/^(fatal|error): /i, '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, SHOWN_REASON_CHARS);
+}
+
+/**
+ * Whether git tracks `file`, a file in the folder `dir` or under it: true or false, or why git
+ * could not say. Asked as for the recordings: the repository found from `dir`, the file listed
+ * from its top, in any case of its name. Not in a repository, or no git: false.
+ */
+export function fileTrackedSync(dir: string, file: string, env: NodeJS.ProcessEnv = process.env): boolean | { unknown: string } {
+  const git = findGit(dir, env);
+  if (!git) return false;
+  const top = runGitSync(git, ['rev-parse', '--show-toplevel'], dir, env);
+  if (gitSaysNoRepository(top) || top.code === 'missing') return false;
+  if (top.code !== 0) return { unknown: reasonOf(top) };
+  const lines = top.stdout.split('\n').filter((line) => line !== '');
+  if (lines.length !== 1) return { unknown: 'git named no single top folder for the repository' };
+  const root = real(lines[0]);
+  const relative = path.relative(root, real(file));
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  const listed = runGitSync(git, ['ls-files', '-z', '--', `:(icase)${relative.split(path.sep).join('/')}`], root, env);
+  if (listed.code === 'too much output') return true;
+  if (listed.code !== 0) return { unknown: reasonOf(listed) };
+  return listed.stdout.length > 0;
 }
 
 /**

@@ -1,4 +1,5 @@
 // The seal on each recording, and the key it is made with, kept in the user's own config folder.
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -11,6 +12,12 @@ import { tmpDir } from '../helpers.js';
 
 const POSIX = process.platform !== 'win32';
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const hasGit = async () => spawnSync('git', ['--version']).status === 0;
+/** git in `dir`, as the user's own dotfiles repository would be. */
+const gitIn = (dir: string, ...args: string[]) => {
+  const run = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: dir });
+  if (run.status !== 0) throw new Error(`git ${args.join(' ')} exited ${run.status}`);
+};
 
 const rec = (at = new Date(), over: Partial<Recording> = {}): Recording => ({
   version: 1,
@@ -104,6 +111,41 @@ it('will not use a config folder inside the project folder, where a repository c
     expect(sealerFor(await tmpDir()).problem()).toBeNull();
   } finally {
     process.env.XDG_CONFIG_HOME = was;
+  }
+});
+
+it('uses the user’s own key when started in the home folder, unless git tracks the key file (round 3, N-3)', async () => {
+  const home = await tmpDir();
+  const was = { home: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME };
+  process.env.HOME = home;
+  delete process.env.XDG_CONFIG_HOME;
+  try {
+    expect(configDir()).toBe(join(home, '.config', 'depthchart'));
+    // the home folder, and the top of the file system, hold the config folder by nature
+    expect(sealerFor(home).problem()).toBeNull();
+    expect(sealerFor('/').problem()).toBeNull();
+    const r = rec();
+    expect(sealerFor(home).verify(r, sealerFor(home).seal(r))).toBe(true);
+    expect(existsSync(join(home, '.config', 'depthchart', KEY_FILE))).toBe(true);
+  } finally {
+    process.env.HOME = was.home;
+    process.env.XDG_CONFIG_HOME = was.xdg;
+  }
+});
+
+it.skipIf(!(await hasGit()))('uses a key for this session only in a home folder whose git tracks the key file (round 3, N-3)', async () => {
+  const home = await tmpDir();
+  const was = { home: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME };
+  process.env.HOME = home;
+  delete process.env.XDG_CONFIG_HOME;
+  try {
+    createSealer(join(home, '.config', 'depthchart')).seal(rec());
+    gitIn(home, 'init', '-q');
+    gitIn(home, 'add', '-f', join('.config', 'depthchart', KEY_FILE));
+    expect(sealerFor(home).problem()).toMatch(/^Depth Chart's config folder \(.+\) is inside the project folder, and git tracks its key file there/);
+  } finally {
+    process.env.HOME = was.home;
+    process.env.XDG_CONFIG_HOME = was.xdg;
   }
 });
 

@@ -135,6 +135,24 @@ it('keeps a recording the folder came with out of a replay unless it is included
   expect(beta.cannotReplay).toEqual([{ callId: OWN_BETA, reason: 'uses a beta feature Depth Chart cannot cost: made-up-costly-beta-2026-01-01' }]);
 });
 
+it('will not trust with a key for this session only, and says why (round 3, N-3)', async () => {
+  const dir = await tmpDir();
+  await plantRepository(dir);
+  const was = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(dir, 'config');
+  try {
+    s = await startStack({ dir });
+    const offer = await get('/api/trust');
+    expect(offer.recordings).toBe(2);
+    expect(offer.refused).toMatch(/^Depth Chart is using a key for this session only, so a seal made now would not last: /);
+    const res = await s.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 2 }) });
+    expect(res.status).toBe(409);
+    expect((await get('/api/state')).fromRepository).toBe(2);
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
+});
+
 it('says how many recordings the folder came with, in the state, the status and a notice', async () => {
   await cloned();
   expect((await get('/api/state')).fromRepository).toBe(2);

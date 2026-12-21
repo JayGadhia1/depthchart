@@ -140,6 +140,7 @@ it('status --json reads a folder with recordings while no server runs', async ()
     url: null,
     storage: { recordings: 3, kept: 1, fromRepository: 0, groups: 1, runs: 0, bytes: expect.any(Number) },
     skipped: 0,
+    keyProblem: null,
   });
   expect(status.storage.bytes).toBeGreaterThan(0);
   expect(t.err).toEqual([]);
@@ -875,6 +876,35 @@ it('trust says how many recordings it will seal and asks; only a yes seals them,
   expect(await main(['trust', '--dir', s.dir, '--yes'], nothing.io)).toBe(0);
   expect(nothing.text()).toContain('nothing to trust');
   expect(nothing.asked).toEqual([]);
+});
+
+it('with a key for this session only, status says so and trust will not seal (round 3, N-3)', async () => {
+  const s = await stack();
+  await record(s, 1);
+  await plantCopyOf(s.dir, s);
+  await s.close();
+  const was = process.env.XDG_CONFIG_HOME;
+  // the config folder inside the project: its key is not used
+  process.env.XDG_CONFIG_HOME = join(s.dir, 'config');
+  try {
+    const status = terminal();
+    expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
+    expect(status.text()).toMatch(/Key: +for this session only/);
+    expect(status.text()).toContain(`Depth Chart's config folder (${join(s.dir, 'config', 'depthchart')}) is inside the project folder`);
+    const json = terminal();
+    expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);
+    expect(JSON.parse(json.text()).keyProblem).toContain('a key for this session only is used');
+    const trust = terminal({ answers: ['y'] });
+    expect(await main(['trust', '--dir', s.dir, '--yes'], trust.io)).toBe(1);
+    expect(trust.err.join('\n')).toContain('Depth Chart is using a key for this session only, so a seal made now would not last');
+    expect(trust.text()).not.toContain('Sealed');
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
+  // and with the user's own key again: nothing about the key
+  const normal = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], normal.io)).toBe(0);
+  expect(JSON.parse(normal.text()).keyProblem).toBeNull();
 });
 
 it.skipIf(!hasGit)('trust will not seal recordings git tracks: they came with the repository', async () => {
