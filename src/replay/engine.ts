@@ -12,6 +12,7 @@ import { changeBetween } from './change.js';
 import { convertedOutputLimit, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
 import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TOOLS_OVERHEAD_TOKENS, type RequestCount } from './count.js';
 import type { Keys } from './keys.js';
+import { ANSWER_TOO_LARGE, isAnswerTooLarge, readAnswer } from './limit.js';
 import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOverrides, priceFactors, priceFor, ratesFor, type Price } from './prices.js';
 import { createRunStore } from './runs.js';
 import { pathFor, replayable, replayAsks, sameFormatRequest } from './sameFormat.js';
@@ -543,10 +544,12 @@ export function createEngine(deps: EngineDeps): Engine {
       }
       let text: string;
       try {
-        text = await res.text();
+        // never more than a recording may hold: an endless answer would take all the memory there is
+        text = await readAnswer(res);
       } catch (err) {
         if (runSignal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
+        if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, httpStatus: res.status };
         if (res.ok) return cutOff(causeOf(err), res.status);
         return { kind: 'failure', retry: RETRIED_STATUSES.has(res.status), reason: reasonOf(`network error: the answer was cut off (${causeOf(err)})`), httpStatus: res.status };
       }
@@ -596,6 +599,8 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   function sdkFailure(err: unknown): Failure {
+    // the package's read of the answer hit the cap (limitedResponse): the provider had answered
+    if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, ...(APICallError.isInstance(err) && err.statusCode !== undefined && { httpStatus: err.statusCode }) };
     if (!APICallError.isInstance(err)) return { kind: 'failure', retry: false, reason: reasonOf(messageOf(err)) };
     const status = err.statusCode;
     const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message) || reasonOf(err.message);

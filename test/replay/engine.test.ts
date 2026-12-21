@@ -1922,6 +1922,107 @@ describe('where a key goes', () => {
   });
 });
 
+// ---- answers too large to read ----------------------------------------------------------------
+
+/**
+ * An upstream on this machine whose every answer is a 200 JSON body of `totalMb` MB (or one that
+ * says so in its Content-Length), written 1 MB at a time as the reader takes it. Counts the bytes
+ * it managed to write before the reader hung up, and the requests it was sent.
+ */
+async function hugeUpstream(totalMb: number, opts: { declare?: boolean } = {}) {
+  const stats = { requests: 0, bytesWritten: 0 };
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', async () => {
+      stats.requests += 1;
+      const head = Buffer.from('{"id":"huge","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"');
+      const tail = Buffer.from('"}}]}');
+      const chunk = Buffer.alloc(1024 * 1024, 'a');
+      res.writeHead(200, { 'content-type': 'application/json', ...(opts.declare && { 'content-length': String(head.length + totalMb * chunk.length + tail.length) }) });
+      let closed = false;
+      res.on('close', () => void (closed = true));
+      const write = (buf: Buffer) =>
+        new Promise<void>((resolve) => {
+          if (closed) return resolve();
+          stats.bytesWritten += buf.length;
+          if (res.write(buf)) resolve();
+          else {
+            res.once('drain', resolve);
+            res.once('close', resolve);
+          }
+        });
+      await write(head);
+      for (let i = 0; i < totalMb && !closed; i += 1) await write(chunk);
+      if (!closed) res.end(tail);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    stats,
+    upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) },
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('an answer larger than 25 MB (F L1)', () => {
+  const MB = 1024 * 1024;
+
+  it('stops reading it, on the same-format and the converted path, fails that answer with the reason, and sends it once', async () => {
+    const huge = await hugeUpstream(64);
+    try {
+      const w = await world(chats(1), { deps: { upstreams: huge.upstreams } });
+      // the converted path reads through the provider's own package; this upstream answers it as OpenAI would, so the read is what fails
+      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge')]) {
+        const before = huge.stats.bytesWritten;
+        const requests = huge.stats.requests;
+        const { results } = await replay(w, [t]);
+        const [result] = results;
+        expect(result.status, t.id).toBe('error');
+        expect(result.reason, t.id).toBe('the answer was larger than 25 MB, so it was not read; it was not tried again, because the provider had already answered');
+        expect(result.attempts, t.id).toBe(1);
+        expect(huge.stats.requests - requests, t.id).toBe(1);
+        // the reader hung up just past the cap, not at the end of the 64 MB
+        expect(huge.stats.bytesWritten - before, t.id).toBeLessThan(40 * MB);
+        expect(huge.stats.bytesWritten - before, t.id).toBeGreaterThan(25 * MB);
+      }
+    } finally {
+      await huge.close();
+    }
+  }, 30_000);
+
+  it('does not start reading one whose Content-Length says it is over the cap', async () => {
+    const huge = await hugeUpstream(64, { declare: true });
+    try {
+      const w = await world(chats(1), { deps: { upstreams: huge.upstreams } });
+      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge')]) {
+        const before = huge.stats.bytesWritten;
+        const { results } = await replay(w, [t]);
+        expect(results[0].status, t.id).toBe('error');
+        expect(results[0].reason, t.id).toMatch(/^the answer was larger than 25 MB/);
+        expect(huge.stats.bytesWritten - before, t.id).toBeLessThan(16 * MB);
+      }
+    } finally {
+      await huge.close();
+    }
+  }, 30_000);
+
+  it('still reads an answer just under the cap', async () => {
+    const big = await hugeUpstream(20);
+    try {
+      const w = await world(chats(1), { deps: { upstreams: big.upstreams } });
+      const { results } = await replay(w, [target('openai', 'gpt-big')]);
+      expect(results[0].status).toBe('ok');
+      expect(results[0].answer!.text).toHaveLength(20 * MB);
+    } finally {
+      await big.close();
+    }
+  }, 30_000);
+});
+
 // ---- run files ----------------------------------------------------------------------------
 
 describe('run files', () => {
