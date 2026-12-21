@@ -605,14 +605,16 @@ export function createEngine(deps: EngineDeps): Engine {
 
   /** A request that got no answer at all, not even a status line: sent again only when none of it was written. */
   function noAnswer(err: unknown, wire: Wire): Failure {
+    // the client's own second try after a 421, stopped before any of it was written
+    if (wire.resendRefused) {
+      const status = wire.status ?? undefined;
+      const said = status === 421 ? '421 (misdirected request)' : String(status ?? 'with an error');
+      return { kind: 'failure', retry: false, reason: `the upstream answered ${said}; the request was not sent again`, ...(status !== undefined && { httpStatus: status }) };
+    }
     const detail = `network error: ${causeOf(err)}`;
     if (mayResend(wire, err)) return { kind: 'failure', retry: true, reason: reasonOf(detail) };
-    const why = wire.whole
-      ? 'the connection closed after the whole request was sent, so it was not tried again: the provider may already be doing the work'
-      : wire.started
-        ? 'the connection failed while the request was being sent, so it was not tried again'
-        : 'the request may have reached the provider, so it was not tried again';
-    return { kind: 'failure', retry: false, reason: reasonOf(`${detail}; ${why}`) };
+    // what reached the provider cannot be known from here, so it is not claimed either way
+    return { kind: 'failure', retry: false, reason: reasonOf(`${detail}; Depth Chart could not tell whether this request reached the provider, so it was not sent again`) };
   }
 
   async function fetchOnce(req: HttpRequest, runSignal: AbortSignal, onSend: () => void, wire: Wire): Promise<{ kind: 'body'; body: unknown; httpStatus: number } | Failure> {

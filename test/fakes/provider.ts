@@ -509,6 +509,10 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
         const status = Number(flaky[1]);
         return json(res, status, errorBody(kind, status, 'fake flaky failure', 'server_error'), status === 429 ? { 'retry-after': '1' } : {});
       }
+      if (model.includes('misdirected')) {
+        // Node's fetch sends a request again by itself after a 421
+        return json(res, 421, errorBody(kind, 421, 'fake misdirected request', 'misdirected_request'));
+      }
       if (model.includes('forbidden')) {
         return json(res, 403, errorBody(kind, 403, 'fake permission error', 'permission_error'));
       }

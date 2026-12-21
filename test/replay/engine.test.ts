@@ -1635,10 +1635,33 @@ describe('the cap (0.3: F M2, test D)', () => {
     for (const result of results) {
       expect(result).toMatchObject({ status: 'error', attempts: 1 });
       expect(result.reason).toMatch(/network error/);
-      expect(result.reason).toMatch(/after the whole request was sent/);
-      expect(result.reason).toMatch(/not tried again/);
+      // what was received cannot be known, so it is not claimed (round 2, L1)
+      expect(result.reason).toMatch(/Depth Chart could not tell whether this request reached the provider, so it was not sent again$/);
+      expect(result.reason).not.toMatch(/whole request/);
     }
     expect(w.sleeps).toEqual([]);
+  });
+
+  it('never lets Node’s HTTP client send a request again by itself after a 421: one request per call reaches the wire, as many as were counted (round 2, M2)', async () => {
+    const w = await world(chats(3));
+    const targets = [target('openai', 'fake-misdirected-same'), target('anthropic', 'fake-misdirected-conv'), target('google', 'fake-misdirected-g')];
+    const { file, results } = await replayCapped(w, targets, 9);
+    for (const t of targets) expect(sentFor(fake, t.model), t.model).toHaveLength(3);
+    expect(file.counts).toMatchObject({ ok: 0, error: 9, sent: 9 });
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 'error', httpStatus: 421, attempts: 1 });
+      expect(result.reason).toBe('the upstream answered 421 (misdirected request); the request was not sent again');
+    }
+    expect(w.sleeps).toEqual([]);
+  });
+
+  it('sends a call once to an upstream that answers 421 and would answer the same request again (round 2, M2)', async () => {
+    const w = await world(chats(1));
+    const before = sentFor(fake, 'flaky-421-once').length;
+    const { file, results } = await replayCapped(w, [target('openai', 'flaky-421-once')], 1);
+    expect(sentFor(fake, 'flaky-421-once').length - before).toBe(1);
+    expect(file.counts).toMatchObject({ error: 1, sent: 1 });
+    expect(results[0]).toMatchObject({ status: 'error', httpStatus: 421, attempts: 1 });
   });
 
   it('sends no more requests than the cap, retries included: 6 calls on a failing model with a cap of 6 send 6 (test D)', async () => {
