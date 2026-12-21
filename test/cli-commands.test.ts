@@ -1155,7 +1155,7 @@ itPosix('a Ctrl+C from the terminal reaches a command that shuts down gracefully
 // command included. Windows has no way to pass one on: it can only end the command outright.
 itWindows('on Windows, Ctrl+C, Ctrl+Break and closing the window are left to the console: run waits for its command, keeps recording, and returns the command\'s own exit code', async () => {
   const fake = await fakeProvider();
-  for (const foreground of [true, false]) {
+  for (const [press, foreground] of [['SIGINT', true], ['SIGBREAK', false]] as const) {
     const dir = await tmpDir();
     const scratch = await tmpDir();
     const ready = join(scratch, 'ready');
@@ -1170,22 +1170,49 @@ itWindows('on Windows, Ctrl+C, Ctrl+Break and closing the window are left to the
       ended = true;
     });
     await waitFor(() => existsSync(ready), 5000);
-    t.signals.emit('SIGINT');
+    // caught, or Node would end run at once and lose what is still being recorded
+    for (const signal of ['SIGINT', 'SIGHUP', 'SIGBREAK']) expect(t.signals.listenerCount(signal), signal).toBe(1);
+    t.signals.emit(press);
     // longer than run waits before passing on a SIGINT a terminal did not give the command
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(ended, `SIGINT, foreground: ${foreground}`).toBe(false);
-    // caught, or Node would end run at once and lose what is still being recorded
-    for (const signal of ['SIGHUP', 'SIGBREAK']) {
-      expect(t.signals.listenerCount(signal), signal).toBe(1);
-      t.signals.emit(signal);
-    }
+    expect(ended, `${press}, foreground: ${foreground}`).toBe(false);
+    t.signals.emit('SIGHUP');
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(ended, 'SIGHUP, SIGBREAK').toBe(false);
+    expect(ended, 'SIGHUP').toBe(false);
     // the command's own shutdown, which still calls the model
     await writeFile(stop, '');
     expect(await running).toBe(42);
     expect(t.err.at(-1)).toBe('2 calls recorded.');
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) expect(t.signals.listenerCount(signal), signal).toBe(0);
+    expect(existsSync(join(dir, '.depthchart', 'server.json'))).toBe(false);
+  }
+}, 30_000);
+
+itWindows('on Windows, a second Ctrl+C or Ctrl+Break while the command still runs ends it: run says so, keeps what was recorded, and exits 130', async () => {
+  const fake = await fakeProvider();
+  for (const presses of [['SIGINT', 'SIGINT'], ['SIGINT', 'SIGBREAK'], ['SIGBREAK', 'SIGBREAK']]) {
+    const dir = await tmpDir();
+    const scratch = await tmpDir();
+    const ready = join(scratch, 'ready');
+    // never written: a command that does not stop on Ctrl+C
+    const t = terminal({ env: { READY: ready, STOP: join(scratch, 'stop') } });
+    t.io.foreground = true;
+    let ended = false;
+    const running = main(
+      ['run', '--dir', dir, '--port', String(await closedPort()), '--openai-upstream', fake.openaiBase, '--anthropic-upstream', fake.anthropicBase, '--', process.execPath, '-e', CALL_THEN_SHUT_DOWN_ON_STOP],
+      t.io,
+    ).finally(() => {
+      ended = true;
+    });
+    await waitFor(() => existsSync(ready), 5000);
+    t.signals.emit(presses[0]);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(ended, presses.join(', ')).toBe(false);
+    t.signals.emit(presses[1]);
+    expect(await running, presses.join(', ')).toBe(130);
+    expect(t.err).toContain('The command was still running at a second Ctrl+C or Ctrl+Break, so Depth Chart ended it.');
+    expect(t.err.at(-1)).toBe('1 call recorded.');
+    expect(t.err.join('\n')).not.toContain('The command was ended by');
     expect(existsSync(join(dir, '.depthchart', 'server.json'))).toBe(false);
   }
 }, 30_000);
@@ -1277,6 +1304,175 @@ itWindows('on Windows, a bare command name is looked for on PATH only, never fir
   expect(existsSync(marker)).toBe(false);
   expect((await readFile(report, 'utf8')).toLowerCase()).not.toContain(repo.toLowerCase());
 }, 60_000);
+
+itWindows('on Windows, run refuses to run a .cmd in a network folder, which cmd.exe cannot work in, and says what to do instead', async () => {
+  const folder = '\\\\localhost\\no-such-share\\app';
+  const t = terminal({ env: realEnv() });
+  t.io.cwd = folder;
+  expect(await main(['run', '--dir', await tmpDir(), '--port', String(await closedPort()), ...(await nowhere()), '--', 'npm', '--version'], t.io)).toBe(1);
+  expect(t.err).toContain(
+    `Could not run npm: cmd.exe, which runs .cmd and .bat programs, cannot work in a network folder (${folder}): map it to a drive letter, or run the program's own .exe or node directly, as in \`depthchart run -- node server.js\``,
+  );
+});
+
+// ---- the independent review's vectors for Windows -----------------------------------
+
+/** .cmd files in the shapes that hand on their arguments: a plain one, npm's cmd-shim, and pnpm's @zkochan/cmd-shim. */
+const SHIMS: Record<string, (js: string) => string> = {
+  plain: (js) => `@"${process.execPath}" "%~dp0${js}" %*\r\n`,
+  // npm's cmd-shim: %* after a goto that fails on purpose
+  npm: (js) =>
+    [
+      '@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', '',
+      'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"', '  SET PATHEXT=%PATHEXT:;.JS;=;%', ')', '',
+      `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${js}" %*`, '',
+    ].join('\r\n'),
+  // pnpm's @zkochan/cmd-shim: %* inside a block in parentheses
+  pnpm: (js) =>
+    ['@SETLOCAL', '@IF EXIST "%~dp0\\node.exe" (', `  "%~dp0\\node.exe"  "%~dp0\\${js}" %*`, ') ELSE (', '  @SET PATHEXT=%PATHEXT:;.JS;=;%', `  node  "%~dp0\\${js}" %*`, ')', ''].join('\r\n'),
+};
+const ECHO_JS = `require('node:fs').writeFileSync(process.env.REPORT, JSON.stringify(process.argv.slice(2)))`;
+const runArgs = async (program: string, args: string[]) => ['run', '--dir', await tmpDir(), '--port', String(await closedPort()), ...(await nowhere()), '--', program, ...args];
+
+itWindows('on Windows, npm\'s and pnpm\'s own shim shapes, in a folder named with cmd.exe syntax, hand every argument on unchanged and run nothing else', async () => {
+  const scratch = await tmpDir();
+  const marker = join(scratch, 'injected');
+  const report = join(scratch, 'args.json');
+  const bin = join(await tmpDir(), 'a&b (x) ^ %PATH% !PATH! ,= é');
+  await mkdir(bin);
+  await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+  const args = [
+    '%DC_EVIL%', '%dc_evil%', '!DC_EVIL!', '%DC_EVIL:~0%', '%DC_EVIL:a=b%', '%%DC_EVIL%%', '%DC_EVIL%%DC_EVIL%', '^%DC_EVIL^%',
+    '%cd:~,%', '%=C:%', '%*', '%0', '%1', '%random%', '%CMDCMDLINE%', '%__CD__%', '100%', '%%%', '%:%', '%~%',
+    'x^', '^^', '^"', '"^', '\\\\"', 'a\\\\', '\\\\server\\share\\', '/?', '/C', '/K', '-?', '@', ':eof', '+', '&&', '||', '>', '<', '>>', '2>&1', '|', '(', ')', 'a)b', ',', ';', '=',
+    `") & echo injected> "${marker}" & ("`, `)& echo injected> "${marker}"`, ' ', 'ÿ', '＂ --evil', ' ', '‮', '中文', '😀',
+  ];
+  for (const [kind, shim] of Object.entries(SHIMS)) {
+    await writeFile(join(bin, `echo-${kind}.cmd`), shim('echo-args.js'));
+    for (const program of [join(bin, `echo-${kind}.cmd`), `echo-${kind}`]) {
+      await rm(report, { force: true });
+      const t = terminal({ env: realEnv({ REPORT: report, DC_EVIL: `" & echo injected> "${marker}" & "`, ...pathFirst(bin) }) });
+      const code = await main(await runArgs(program, args), t.io);
+      expect(t.err.join('\n'), program).not.toContain('Could not run');
+      expect(code, program).toBe(0);
+      expect(JSON.parse(await readFile(report, 'utf8')), program).toEqual(args);
+      expect(existsSync(marker), program).toBe(false);
+    }
+  }
+}, 120_000);
+
+itWindows('on Windows, every control character but a line break reaches a .cmd unchanged; NUL and line breaks are refused before anything runs', async () => {
+  const bin = await tmpDir();
+  const report = join(await tmpDir(), 'args.json');
+  await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+  await writeFile(join(bin, 'echo-args.cmd'), SHIMS.plain('echo-args.js'));
+  // \x1a (Ctrl+Z) ends a line cmd.exe reads from a batch file: it must not end this one
+  const args = [...Array(32).keys()]
+    .map((i) => String.fromCharCode(i))
+    .filter((c) => !'\0\n\r'.includes(c))
+    .concat('\x7f')
+    .map((c) => `a${c}b`);
+  const t = terminal({ env: realEnv({ REPORT: report }) });
+  expect(await main(await runArgs(join(bin, 'echo-args.cmd'), args), t.io)).toBe(0);
+  expect(JSON.parse(await readFile(report, 'utf8'))).toEqual(args);
+  for (const bad of ['a\0b', 'a\nb', 'a\rb']) {
+    await rm(report, { force: true });
+    const u = terminal({ env: realEnv({ REPORT: report }) });
+    expect(await main(await runArgs(join(bin, 'echo-args.cmd'), [bad]), u.io), JSON.stringify(bad)).toBe(1);
+    expect(u.err.join('\n')).toContain('Could not run');
+    expect(existsSync(report)).toBe(false);
+  }
+}, 60_000);
+
+itWindows('on Windows, a .cmd command line around cmd.exe\'s 8191-character limit is passed whole or refused with a reason, never cut short', async () => {
+  const bin = await tmpDir();
+  const scratch = await tmpDir();
+  const report = join(scratch, 'args.json');
+  const marker = join(scratch, 'injected');
+  await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+  await writeFile(join(bin, 'echo-args.cmd'), SHIMS.plain('echo-args.js'));
+  const program = join(bin, 'echo-args.cmd');
+  const payload = `" & echo injected> "${marker}" & "`;
+  for (const args of [['a'.repeat(7000)], ['%'.repeat(800)], ['a'.repeat(9000)], ['%'.repeat(1100)], ['a'.repeat(8160 - payload.length) + payload], ['b'.repeat(8100), payload]]) {
+    await rm(report, { force: true });
+    const t = terminal({ env: realEnv({ REPORT: report }) });
+    const code = await main(await runArgs(program, args), t.io);
+    expect(existsSync(marker)).toBe(false);
+    if (code === 0) expect(JSON.parse(await readFile(report, 'utf8'))).toEqual(args);
+    else {
+      expect(code).toBe(1);
+      expect(existsSync(report)).toBe(false);
+      expect(t.err).toContain(`Could not run ${program}: the command is too long for cmd.exe (8,191 characters).`);
+    }
+  }
+  // well past the limit: refused, never cut short
+  const t = terminal({ env: realEnv({ REPORT: report }) });
+  expect(await main(await runArgs(program, ['a'.repeat(9000)]), t.io)).toBe(1);
+}, 60_000);
+
+itWindows('on Windows, a batch file named with a trailing dot or space, or as its ::$DATA stream, is refused, never handed to CreateProcess (CVE-2024-36138)', async () => {
+  const bin = await tmpDir();
+  const scratch = await tmpDir();
+  const report = join(scratch, 'args.json');
+  const marker = join(scratch, 'injected');
+  await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+  await writeFile(join(bin, 'echo-args.cmd'), SHIMS.plain('echo-args.js'));
+  const full = join(bin, 'echo-args.cmd');
+  for (const program of [`${full}.`, `${full} `, `${full}. .`, `${full}::$DATA`, 'echo-args.cmd.', 'echo-args.cmd ', 'echo-args.CMD.']) {
+    const t = terminal({ env: realEnv({ REPORT: report, ...pathFirst(bin) }) });
+    const code = await main(await runArgs(program, [`x" & echo injected> "${marker}" & "`]), t.io);
+    expect(code, program).not.toBe(0);
+    expect(t.err.join('\n'), program).toContain('Could not run');
+    expect(existsSync(marker), program).toBe(false);
+    expect(existsSync(report), program).toBe(false);
+  }
+}, 60_000);
+
+itWindows('on Windows, the cmd.exe that runs a .cmd is System32\'s, whatever ComSpec says or the folder holds; relative PATH entries are skipped', async () => {
+  const repo = await tmpDir();
+  const bin = await tmpDir();
+  const scratch = await tmpDir();
+  const report = join(scratch, 'args.json');
+  const marker = join(scratch, 'planted');
+  await writeFile(join(bin, 'echo-args.js'), ECHO_JS);
+  await writeFile(join(bin, 'echo-args.cmd'), SHIMS.plain('echo-args.js'));
+  // node, as cmd.exe, would fail on /D
+  await copyFile(process.execPath, join(repo, 'cmd.exe'));
+  await mkdir(join(repo, 'bin'));
+  for (const dir of [repo, join(repo, 'bin')]) await writeFile(join(dir, 'npm.cmd'), `@echo planted> "${marker}"\r\n`);
+  const key = (name: string) => Object.keys(process.env).find((k) => k.toUpperCase() === name) ?? name;
+  const t = terminal({ env: realEnv({ REPORT: report, [key('COMSPEC')]: join(repo, 'cmd.exe'), [key('PATH')]: `.;bin;;.\\bin;${bin};${process.env[key('PATH')]}` }) });
+  t.io.cwd = repo;
+  expect(await main(await runArgs('echo-args', ['ok']), t.io)).toBe(0);
+  expect(JSON.parse(await readFile(report, 'utf8'))).toEqual(['ok']);
+  const u = terminal({ env: realEnv({ [key('PATH')]: `.;bin;;${process.env[key('PATH')]}` }) });
+  u.io.cwd = repo;
+  expect(await main(await runArgs('npm', ['--version']), u.io)).toBe(0);
+  expect(existsSync(marker)).toBe(false);
+}, 60_000);
+
+// Skipped, as a record of what Depth Chart cannot change: a shim that falls back to a bare `node`
+// (npm-global pnpm.cmd and yarn.cmd, node_modules\.bin\*.cmd with no node.exe beside it) has
+// cmd.exe look that name up itself, and cmd.exe looks in the current folder first, as it does
+// without Depth Chart. Turning that off (NoDefaultCurrentDirectoryInExePath) would change the
+// environment of the user's whole process tree, so run does not. Red on Windows if un-skipped.
+it.skip('on Windows, a shim that falls back to a bare `node` does not start a node planted in the project folder', async () => {
+  const repo = await tmpDir();
+  const bin = await tmpDir();
+  const marker = join(await tmpDir(), 'planted');
+  for (const name of ['node.bat', 'node.cmd']) await writeFile(join(repo, name), `@echo planted> "${marker}"\r\n`);
+  await writeFile(join(bin, 'tool.cmd'), '@node -e "process.exit(0)" %*\r\n');
+  const t = terminal({ env: realEnv(pathFirst(bin)) });
+  t.io.cwd = repo;
+  expect(await main(await runArgs('tool', []), t.io)).toBe(0);
+  expect(existsSync(marker)).toBe(false);
+}, 60_000);
+
+itWindows('on Windows, run returns the code a cmd-shim passes on after its goto trick', async () => {
+  const bin = await tmpDir();
+  await writeFile(join(bin, 'exit-3.cmd'), `@endLocal & goto #_undefined_# 2>NUL || "${process.execPath}" -e "process.exit(3)" %*\r\n`);
+  expect(await main(await runArgs(join(bin, 'exit-3.cmd'), []), terminal({ env: realEnv() }).io)).toBe(3);
+});
 
 it('a key that is set but cannot be used is reported as set, with why, and never shown', async () => {
   const s = await stack();
