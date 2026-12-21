@@ -591,9 +591,9 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const existing = names.get(caseGroup);
       if (existing) return existing.id;
       // No such group yet (a fresh clone): rebuild it from the case itself, so
-      // new calls of the same prompt join it instead of forming a twin. Under a
-      // short system prompt that says which prompt it is, that is its catch-all.
-      if (specific) return catchAllOf(parts, caseGroup).id;
+      // new calls of the same prompt join it instead of forming a twin. Each case
+      // gets the group its name says, so a clone shows the cases as the machine
+      // that kept them does.
       const canMatch = parts.source === 'system' || joinKeys(parts).length > 0;
       return (canMatch ? createAutoGroup(parts, caseGroup) : createGroup({ type: 'named' }, 'n', caseGroup, caseGroup)).id;
     }

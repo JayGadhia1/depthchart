@@ -240,7 +240,30 @@ it('a system prompt under 10 words keeps the catch-all rules; numbers and dates 
   expect(sizes(g)).toEqual([3]);
 });
 
-it('on a clone, a kept case from such a prompt rebuilds it under its name, and new calls join it', async () => {
+it('on a fresh clone, kept cases under one such prompt each land in the group their saved name says, as on 0.2.4', async () => {
+  // the review's up/ folder: cases kept on 0.2.4 from three groups, two of them under one system prompt
+  const AGENT = "You are a helpful assistant that follows the user's instructions carefully.";
+  const cases: Array<[string, Recording]> = [
+    ['Continue the story 0', chatRec(STORY, 'Continue the story 0')],
+    ['French translator', chatRec(AGENT, 'Translate to French: jacket39 order0 jacket39')],
+    ['Classify the sentiment of this review', chatRec(AGENT, 'Classify the sentiment of this review as positive or negative:\nThe tent leaked')],
+  ];
+  for (const [name, rec] of cases) {
+    await store.saveRecording(rec);
+    await store.keep(rec.id, name);
+  }
+  // no groups.json and no recordings: what a clone of the repository holds
+  const clone = await reload();
+  const holder = (rec: Recording) => clone.groups().find((x) => x.id === clone.call(rec.id)!.groupId)!;
+  for (const [name, rec] of cases) expect(holder(rec), name).toMatchObject({ name, calls: 1, kept: 1 });
+  // new calls of a template join the kept case's prompt; the story's go to the story's prompt
+  const french = await clone.assign(chatRec(AGENT, 'Translate to French: boots12 tent4'));
+  expect(french.groupId).toBe(clone.call(cases[1][1].id)!.groupId);
+  const story = await clone.assign(chatRec(STORY, 'Continue the story 5'));
+  expect(clone.groups().find((x) => x.id === story.groupId)!.name).toBe('You narrate a long story about a lantern…');
+});
+
+it('on a fresh clone, a case kept from a renamed prompt is in a group of that name', async () => {
   const first = await add(chatRec(STORY, 'Continue the story 0'));
   await g.rename(first.groupId, 'Bedtime story');
   await store.keep(first.id, 'Bedtime story');
@@ -248,8 +271,7 @@ it('on a clone, a kept case from such a prompt rebuilds it under its name, and n
   await rm(join(dir, '.depthchart/groups.json'), { force: true });
   await rm(join(dir, '.depthchart/recordings'), { recursive: true, force: true });
   const clone = await reload();
-  const fresh = await clone.assign(chatRec(STORY, 'Continue the story 5'));
-  expect(clone.groups()).toMatchObject([{ id: fresh.groupId, name: 'Bedtime story', calls: 2, kept: 1 }]);
+  expect(clone.groups()).toMatchObject([{ name: 'Bedtime story', calls: 1, kept: 1 }]);
 });
 
 it('a kept case named after its own prompt waits there on a clone, with the calls that come after it', async () => {
