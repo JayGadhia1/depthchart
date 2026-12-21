@@ -19,14 +19,21 @@ import {
   type ToolSet,
 } from 'ai';
 import type { Recording, Usage } from '../shared/types.js';
-import { imageMediaType, parseDataUrl } from './count.js';
+import { imageMediaType, inlineFile, parseDataUrl } from './count.js';
 import type { Answer, Target } from './types.js';
 import { newWire, watchedFetch, type Wire } from './wire.js';
 
 // ---- the provider-neutral request ------------------------------------------
 
-/** An image is a base64 data URL or an http(s) URL, as recorded. */
-export type NeutralPart = { type: 'text'; text: string } | { type: 'image'; url: string };
+/**
+ * An image is a base64 data URL or an http(s) URL, as recorded. A file is an inline PDF, its
+ * bytes in base64: every target takes one (Anthropic as a document, OpenAI as a file, Google as
+ * inline data), and the estimate counts its pages.
+ */
+export type NeutralPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; url: string }
+  | { type: 'file'; mediaType: 'application/pdf'; data: string; filename?: string };
 
 export interface NeutralToolCall {
   type: 'tool-call';
@@ -121,6 +128,13 @@ function parseArguments(raw: unknown): unknown {
 function imageUrl(url: unknown): string | undefined {
   if (!isString(url)) return undefined;
   return /^data:[^;,]+;base64,/i.test(url) || (/^https?:\/\//i.test(url) && URL.canParse(url)) ? url : undefined;
+}
+
+/** An inline PDF as a neutral part, or undefined when the data is not one. */
+function pdfPart(data: unknown, mediaType: unknown, filename: unknown): NeutralPart | undefined {
+  const file = inlineFile(data, mediaType, filename);
+  if (file?.kind !== 'pdf') return undefined;
+  return { type: 'file', mediaType: 'application/pdf', data: file.bytes.toString('base64'), ...(isString(filename) && filename !== '' && { filename }) };
 }
 
 class Reader {
@@ -242,7 +256,8 @@ class Reader {
 
 // ---- OpenAI Chat Completions -------------------------------------------------
 
-function chatParts(r: Reader, content: unknown): NeutralPart[] {
+/** `files`: a user's message, where an inline PDF is carried; anywhere else it is named as not carried. */
+function chatParts(r: Reader, content: unknown, files = false): NeutralPart[] {
   if (isString(content)) return content === '' ? [] : [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [];
   const parts: NeutralPart[] = [];
@@ -258,6 +273,8 @@ function chatParts(r: Reader, content: unknown): NeutralPart[] {
       if (url) parts.push({ type: 'image', url });
       else r.lostContent('messages', 'image_url');
       if (image.detail != null && image.detail !== 'auto') r.note('messages: image detail');
+    } else if (files && part.type === 'file' && isObject(part.file) && pdfPart(part.file.file_data, undefined, part.file.filename)) {
+      parts.push(pdfPart(part.file.file_data, undefined, part.file.filename)!);
     } else {
       r.lostContent('messages', part.type === 'text' ? undefined : part.type);
     }
@@ -279,7 +296,7 @@ function chatMessages(r: Reader, value: unknown) {
         r.addSystem('messages', chatParts(r, message.content).map((p) => (p.type === 'text' ? p.text : '')).join('\n'));
         break;
       case 'user':
-        r.addUser(chatParts(r, message.content));
+        r.addUser(chatParts(r, message.content, true));
         break;
       case 'assistant': {
         const content: Array<{ type: 'text'; text: string } | NeutralToolCall> = [];
@@ -349,7 +366,8 @@ function readChat(r: Reader, body: Record<string, unknown>) {
 
 // ---- OpenAI Responses --------------------------------------------------------
 
-function responsesParts(r: Reader, content: unknown): NeutralPart[] {
+/** `files`: a user's message, where an inline PDF is carried; anywhere else it is named as not carried. */
+function responsesParts(r: Reader, content: unknown, files = false): NeutralPart[] {
   if (isString(content)) return content === '' ? [] : [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [];
   const parts: NeutralPart[] = [];
@@ -365,6 +383,8 @@ function responsesParts(r: Reader, content: unknown): NeutralPart[] {
       if (url) parts.push({ type: 'image', url });
       else r.lostContent('input', 'input_image');
       if (part.detail != null && part.detail !== 'auto') r.note('input: image detail');
+    } else if (files && part.type === 'input_file' && pdfPart(part.file_data, undefined, part.filename)) {
+      parts.push(pdfPart(part.file_data, undefined, part.filename)!);
     } else {
       r.lostContent('input', part.type);
     }
@@ -379,7 +399,7 @@ function responsesInput(r: Reader, value: unknown) {
     if (!isObject(item)) {
       r.note('input: an unreadable item');
     } else if (item.type === undefined || item.type === 'message') {
-      const parts = responsesParts(r, item.content);
+      const parts = responsesParts(r, item.content, item.role === 'user');
       if (item.role === 'system' || item.role === 'developer') {
         r.addSystem('input', parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n'));
       } else if (item.role === 'user') {
@@ -456,8 +476,18 @@ function anthropicImage(r: Reader, block: Record<string, unknown>): NeutralPart 
   return undefined;
 }
 
-/** Text and images; anything else is named. Used for user content and for tool results. */
-function anthropicParts(r: Reader, content: unknown): NeutralPart[] {
+/** What a document block carries besides its file that a target is not given. */
+const DOCUMENT_EXTRAS: Array<[string, (value: unknown) => boolean]> = [
+  ['title', (value) => isString(value) && value !== ''],
+  ['context', (value) => isString(value) && value !== ''],
+  ['citations', (value) => isObject(value) && value.enabled === true],
+];
+
+/**
+ * Text and images, and in a user's message (`files`) an inline PDF; anything else is named. Used
+ * for user content and for tool results.
+ */
+function anthropicParts(r: Reader, content: unknown, files = false): NeutralPart[] {
   if (isString(content)) return content === '' ? [] : [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [];
   const parts: NeutralPart[] = [];
@@ -468,6 +498,9 @@ function anthropicParts(r: Reader, content: unknown): NeutralPart[] {
     } else if (block.type === 'image') {
       const image = anthropicImage(r, block);
       if (image) parts.push(image);
+    } else if (files && block.type === 'document' && isObject(block.source) && block.source.type === 'base64' && pdfPart(block.source.data, block.source.media_type, undefined)) {
+      parts.push(pdfPart(block.source.data, block.source.media_type, undefined)!);
+      for (const [key, set] of DOCUMENT_EXTRAS) if (set(block[key])) r.note(`messages: document ${key}`);
     } else r.lostContent('messages', block.type);
   }
   return parts;
@@ -489,7 +522,7 @@ function anthropicMessages(r: Reader, value: unknown) {
           r.addToolResult(block.tool_use_id, anthropicParts(r, block.content), block.is_error === true);
         } else rest.push(block);
       }
-      r.addUser(anthropicParts(r, rest));
+      r.addUser(anthropicParts(r, rest, true));
     } else if (message.role === 'assistant') {
       const content: Array<{ type: 'text'; text: string } | NeutralToolCall> = [];
       for (const block of blocks) {
@@ -758,7 +791,7 @@ function imageFile(url: string): { data: { type: 'data'; data: string } | { type
 
 function toolOutput(result: NeutralToolResult): ToolResultPart['output'] {
   const [first, ...more] = result.content;
-  if (more.length === 0 && first?.type !== 'image') {
+  if (more.length === 0 && (first === undefined || first.type === 'text')) {
     const value = first ? first.text : '';
     return result.isError ? { type: 'error-text', value } : { type: 'text', value };
   }
@@ -766,6 +799,7 @@ function toolOutput(result: NeutralToolResult): ToolResultPart['output'] {
     type: 'content',
     value: result.content.map((part) => {
       if (part.type === 'text') return { type: 'text' as const, text: part.text };
+      if (part.type === 'file') return { type: 'file-data' as const, data: part.data, mediaType: part.mediaType };
       const { data, mediaType } = imageFile(part.url);
       return data.type === 'data'
         ? { type: 'file-data' as const, data: data.data, mediaType }
@@ -779,7 +813,11 @@ function toModelMessage(message: NeutralMessage): ModelMessage {
     case 'user':
       return {
         role: 'user',
-        content: message.content.map((part) => (part.type === 'text' ? part : { type: 'file' as const, ...imageFile(part.url) })),
+        content: message.content.map((part) => {
+          if (part.type === 'text') return part;
+          if (part.type === 'image') return { type: 'file' as const, ...imageFile(part.url) };
+          return { type: 'file' as const, data: { type: 'data' as const, data: part.data }, mediaType: part.mediaType, ...(part.filename && { filename: part.filename }) };
+        }),
       };
     case 'assistant':
       return {

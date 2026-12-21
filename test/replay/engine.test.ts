@@ -504,14 +504,36 @@ describe('estimate', () => {
     expect(fromCase.pdfAllowanceUsd).toBeCloseTo((600 * 4600 * 4) / 1e6, 9);
     expect(fromCase.documentNote).toContain('600 pages');
 
-    // a converted call carries no document, so a Google replay neither sends nor counts it
+    // a converted call carries the PDF too (0.3, test B I4), so a Google replay counts it at the most Google takes
     const [onGoogle] = (await w.engine.estimate(w.groupId, [kept.id], [target('google', 'gemini-x')])).perTarget;
-    expect(onGoogle).toMatchObject({ pdfDocuments: 0, pdfAllowanceUsd: null });
+    expect(onGoogle).toMatchObject({ pdfDocuments: 1 });
+    expect(onGoogle.pdfAllowanceUsd).toBeCloseTo((1000 * 4600 * 1) / 1e6, 9);
 
     // a recording made here keeps the count its provider reported
     const [fromHere] = (await w.engine.estimate(w.groupId, [own.id], [opus])).perTarget;
     expect(fromHere).toMatchObject({ pdfDocuments: 0, pdfAllowanceUsd: null });
     expect(fromHere.upToUsd).toBeCloseTo((9000 * 4 + 200 * 20) / 1e6, 12);
+  });
+
+  it('carries an inline PDF to another provider and counts it there (0.3, test B I4)', async () => {
+    const anthropic = recording('anthropic.messages', 'unused', {}, {
+      messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf(3) } }, { type: 'text', text: 'Sum it up' }] }],
+    });
+    const chat = recording('openai.chat', 'unused', {}, {
+      messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'a.pdf', file_data: `data:application/pdf;base64,${pdf(2)}` } }, { type: 'text', text: 'Sum it up' }] }],
+    });
+    const w = await world([anthropic, chat]);
+    const onOpenai = (await w.engine.estimate(w.groupId, [anthropic.id], [target('openai')])).perTarget[0];
+    expect(onOpenai.inputTokens).toBeGreaterThanOrEqual(3 * 4600);
+    const onGoogle = (await w.engine.estimate(w.groupId, [chat.id], [target('google')])).perTarget[0];
+    expect(onGoogle.inputTokens).toBeGreaterThanOrEqual(2 * 4600);
+
+    const { results } = await replay(w, [target('openai', 'fake-pdf-o'), target('google', 'fake-pdf-g')], [anthropic.id]);
+    expect(results.every((r) => r.status === 'ok' && !r.notCarriedOver.some((note) => /document|file/.test(note)))).toBe(true);
+    const toOpenai = JSON.parse(sentFor(fake, 'fake-pdf-o')[0].body.toString('utf8'));
+    expect(JSON.stringify(toOpenai.messages)).toContain(`data:application/pdf;base64,${pdf(3)}`);
+    const toGoogle = JSON.parse(sentFor(fake, 'fake-pdf-g')[0].body.toString('utf8'));
+    expect(toGoogle.contents[0].parts).toContainEqual({ inlineData: { mimeType: 'application/pdf', data: pdf(3) } });
   });
 
   it('refuses an inline file that is neither a PDF nor text: it cannot be costed before sending (round 4)', async () => {

@@ -227,6 +227,10 @@ export function requestTokens(body: Record<string, unknown>, imageTokens: number
       const source = value.source;
       return withoutFile(value, inlineFile(source.data, source.media_type, undefined), () => ({ ...value, source: { ...source, data: '' } }));
     }
+    // a converted request's PDF: its bytes in base64 beside its media type
+    if (value.type === 'file' && !isObject(value.file) && typeof value.data === 'string') {
+      return withoutFile(value, inlineFile(value.data, value.mediaType, value.filename), () => ({ ...value, data: '' }));
+    }
     if (value.type === 'file' && isObject(value.file)) {
       const file = value.file;
       return withoutFile(value, inlineFile(file.file_data, undefined, file.filename), () => ({ ...value, file: { ...file, file_data: '' } }));

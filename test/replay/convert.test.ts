@@ -389,6 +389,58 @@ describe('toNeutral', () => {
     expect(anthropic.notCarriedOver).toEqual(['messages: document content', 'messages: thinking content']);
   });
 
+  it('carries an inline PDF from each format, and names a document it cannot carry (0.3, test B I4)', () => {
+    const pdf = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF').toString('base64');
+    const file = { type: 'file', mediaType: 'application/pdf', data: pdf };
+    const chat = toNeutral(
+      recording('openai.chat', {
+        model: 'gpt-x',
+        messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'a.pdf', file_data: `data:application/pdf;base64,${pdf}` } }, { type: 'text', text: 'Sum it up' }] }],
+      }),
+    );
+    expect(chat.messages).toEqual([{ role: 'user', content: [{ ...file, filename: 'a.pdf' }, { type: 'text', text: 'Sum it up' }] }]);
+    expect(chat.notCarriedOver).toEqual([]);
+    const responses = toNeutral(
+      recording('openai.responses', {
+        model: 'gpt-x',
+        input: [{ role: 'user', content: [{ type: 'input_file', filename: 'b.pdf', file_data: `data:application/pdf;base64,${pdf}` }, { type: 'input_text', text: 'Sum it up' }] }],
+      }),
+    );
+    expect(responses.messages).toEqual([{ role: 'user', content: [{ ...file, filename: 'b.pdf' }, { type: 'text', text: 'Sum it up' }] }]);
+    expect(responses.notCarriedOver).toEqual([]);
+    const anthropic = toNeutral(
+      recording('anthropic.messages', {
+        model: 'claude-x',
+        max_tokens: 10,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf }, title: 'Invoice', citations: { enabled: true } },
+              { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'plain' } },
+              { type: 'text', text: 'Sum it up' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(anthropic.messages).toEqual([{ role: 'user', content: [file, { type: 'text', text: 'Sum it up' }] }]);
+    expect(anthropic.notCarriedOver).toEqual(['messages: document title', 'messages: document citations', 'messages: document content']);
+    // a PDF in a tool result is not carried
+    const inResult = toNeutral(
+      recording('anthropic.messages', {
+        model: 'claude-x',
+        max_tokens: 10,
+        messages: [
+          { role: 'user', content: 'Fetch it' },
+          { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'fetch', input: {} }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf } }] }] },
+        ],
+      }),
+    );
+    expect(inResult.notCarriedOver).toEqual(['messages: document content']);
+  });
+
   it('does not change the recording', () => {
     const rec = recording('anthropic.messages', { ...simple['anthropic.messages'], tools: toolsFor['anthropic.messages'] });
     const before = JSON.stringify(rec);
@@ -619,6 +671,21 @@ describe('sendConverted', () => {
     expect(result.warnings).toEqual([
       'JSON schema: sent to this model as a tool the answer must call, which the target’s library does for a model it does not know to take a schema directly',
     ]);
+  });
+
+  it('sends a PDF as each target takes one: an Anthropic document, an OpenAI file, Google inline data (0.3, test B I4)', async () => {
+    const pdf = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n%%EOF').toString('base64');
+    const neutral: Neutral = {
+      ...NEUTRAL_SIMPLE,
+      maxTokens: 50,
+      messages: [{ role: 'user', content: [{ type: 'file', mediaType: 'application/pdf', data: pdf, filename: 'a.pdf' }, { type: 'text', text: 'Sum it up' }] }],
+    };
+    await send(neutral, 'anthropic');
+    expect(lastSeen().json.messages[0].content).toContainEqual(expect.objectContaining({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf } }));
+    await send(neutral, 'openai');
+    expect(lastSeen().json.messages.find((m: any) => m.role === 'user').content).toContainEqual({ type: 'file', file: { filename: 'a.pdf', file_data: `data:application/pdf;base64,${pdf}` } });
+    await send(neutral, 'google');
+    expect(lastSeen().json.contents[0].parts).toContainEqual({ inlineData: { mimeType: 'application/pdf', data: pdf } });
   });
 
   it('labels a .jpg image as image/jpeg for the target (round 5)', async () => {
