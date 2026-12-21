@@ -15,6 +15,7 @@ import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TO
 import type { Keys } from './keys.js';
 import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOverrides, priceFactors, priceFor, ratesFor, type Price } from './prices.js';
 import { createRunStore } from './runs.js';
+import { refusesKey } from './refusal.js';
 import { pathFor, replayable, replayAsks, sameFormatRequest } from './sameFormat.js';
 import { makeTarget, type Answer, type HttpRequest, type ReplayResult, type RunFile, type Target, type TargetProvider } from './types.js';
 import { mayResend, newWire, watchedFetch, type Wire } from './wire.js';
@@ -449,9 +450,6 @@ type Prepared =
     }
   | { reason: string };
 
-/** The answers that say the key is not good for this model: every request after one would be refused the same way. */
-const REFUSED_KEY = new Set([401, 403]);
-
 /**
  * Called as each request leaves; the function it returns, once that request's answer is in or
  * abandoned. Throws CapReachedError, and the request is not sent, when the run has sent all its
@@ -467,12 +465,16 @@ class CapReachedError extends Error {
 /** One attempt: `onSend` is called as its request leaves, and `wire` notes what became of the request. */
 type Attempt<T> = (onSend: () => void, wire: Wire) => Promise<T | Failure>;
 
-type Failure = { kind: 'failure'; retry: boolean; reason: string; httpStatus?: number; retryAfter?: string | null };
+/**
+ * `keyRefused`: the provider said the key, the account or the region cannot be used with this
+ * model, so nothing more is sent to it (see refusal.ts).
+ */
+type Failure = { kind: 'failure'; retry: boolean; reason: string; httpStatus?: number; retryAfter?: string | null; keyRefused?: boolean };
 
 /** What sending one call to one target came to, before it is scored and written. */
 type Sent =
   | { status: 'ok'; answer: Answer; usage: Usage | null; raw?: unknown; httpStatus?: number; notCarriedOver: string[]; libraryWarnings: string[]; totalMs: number }
-  | { status: 'error'; reason: string; httpStatus?: number; notCarriedOver: string[]; totalMs: number }
+  | { status: 'error'; reason: string; httpStatus?: number; keyRefused?: boolean; notCarriedOver: string[]; totalMs: number }
   | { status: 'cannot-replay'; reason: string };
 
 /** The models a run stopped sending to, as run.json lists them. */
@@ -658,12 +660,15 @@ export function createEngine(deps: EngineDeps): Engine {
         return { kind: 'failure', retry: RETRIED_STATUSES.has(res.status), reason: reasonOf(`network error: the answer was cut off (${causeOf(err)})`), httpStatus: res.status };
       }
       if (!res.ok) {
+        // a refused key is refused again: not tried again, and the model gets nothing more
+        const keyRefused = refusesKey(res.status, text);
         return {
           kind: 'failure',
-          retry: RETRIED_STATUSES.has(res.status),
+          retry: RETRIED_STATUSES.has(res.status) && !keyRefused,
           reason: reasonOf(providerMessage(text)) || `the provider answered ${res.status}`,
           httpStatus: res.status,
           retryAfter: res.headers.get('retry-after'),
+          keyRefused,
         };
       }
       try {
@@ -689,7 +694,7 @@ export function createEngine(deps: EngineDeps): Engine {
     if (req.url.origin !== upstream.origin) return { status: 'cannot-replay', reason: 'the request would not go to the configured upstream' };
     const notCarriedOver = req.adjusted ?? [];
     const { outcome, totalMs } = await withRetries((onSend, wire) => fetchOnce(req, signal, onSend, wire), signal, run, track, target);
-    if (outcome.kind === 'failure') return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
+    if (outcome.kind === 'failure') return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, keyRefused: outcome.keyRefused, notCarriedOver, totalMs };
     const { body, httpStatus } = outcome;
     let answer: Answer | null = null;
     let usage: Usage | null = null;
@@ -708,7 +713,8 @@ export function createEngine(deps: EngineDeps): Engine {
     const status = err.statusCode;
     const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message) || reasonOf(err.message);
     if (status !== undefined && (status < 200 || status >= 300)) {
-      return { kind: 'failure', retry: RETRIED_STATUSES.has(status), reason: said, httpStatus: status, retryAfter: err.responseHeaders?.['retry-after'] };
+      const keyRefused = refusesKey(status, err.responseBody);
+      return { kind: 'failure', retry: RETRIED_STATUSES.has(status) && !keyRefused, reason: said, httpStatus: status, retryAfter: err.responseHeaders?.['retry-after'], keyRefused };
     }
     // a 2xx that could not be read whole: the provider did the work
     if (status !== undefined) return err.isRetryable ? cutOff(causeOf(err), status) : { kind: 'failure', retry: false, reason: said, httpStatus: status };
@@ -747,7 +753,7 @@ export function createEngine(deps: EngineDeps): Engine {
       }
     }, signal, run, track, target);
     if (outcome.kind === 'failure') {
-      return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
+      return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, keyRefused: outcome.keyRefused, notCarriedOver, totalMs };
     }
     const { answer, usage, warnings } = outcome.result;
     // kept apart: what Depth Chart could not carry, and what the target's library then changed
@@ -846,7 +852,7 @@ export function createEngine(deps: EngineDeps): Engine {
     }
 
     if (sent.status === 'cannot-replay') return notSent(sent.reason);
-    if (sent.status === 'error' && sent.httpStatus !== undefined && REFUSED_KEY.has(sent.httpStatus) && !run.stopped.has(target.id)) {
+    if (sent.status === 'error' && sent.keyRefused && sent.httpStatus !== undefined && !run.stopped.has(target.id)) {
       run.stopped.set(target.id, { httpStatus: sent.httpStatus, reason: sent.reason });
     }
     const { change, note } = score(rec, sent.status === 'ok' ? sent.answer : null);

@@ -1946,6 +1946,52 @@ describe('a target that refuses the key (0.3, test D)', () => {
     }
   });
 
+  /** An upstream for these tests: `answer` decides each request's status and body. */
+  async function upstream(answer: (body: string) => { status: number; body: unknown }) {
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        hits += 1;
+        const { status, body } = answer(Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    cleanups.push(() => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))));
+    return { base, hits: () => hits };
+  }
+  const cleanups: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    while (cleanups.length > 0) await cleanups.pop()!();
+  });
+
+  it('stops for a 403 that refuses the account or key, by the provider’s error type, not for one call’s content (round 2, L5)', async () => {
+    const recs = [recording('openai.chat', 'My card number is 4111 1111 1111 1111'), ...chats(7)];
+    const ok = (body: string) => fakeNonStreamBody(JSON.parse(body), 'openai.chat');
+    const blocked = await upstream((body) =>
+      body.includes('card number') ? { status: 403, body: { error: { message: 'Request blocked by content policy' } } } : { status: 200, body: ok(body) },
+    );
+    const w = await world(recs, { deps: { upstreams: { openai: new URL(`${blocked.base}/v1`), anthropic: new URL(blocked.base) } } });
+    const { file } = await replay(w, [target('openai', 'gpt-x')]);
+    expect(file.stopped).toBeUndefined();
+    expect(file.counts).toMatchObject({ ok: 7, error: 1, sent: 8 });
+    expect(blocked.hits()).toBe(8);
+  });
+
+  it('stops a Google model that answers 400 API_KEY_INVALID, its answer to a bad key (round 2, L4)', async () => {
+    const google = await upstream(() => ({
+      status: 400,
+      body: { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } },
+    }));
+    const w = await world(chats(10), { deps: { googleBaseUrl: `${google.base}/v1beta` } });
+    const { file } = await replay(w, [target('google', 'gemini-x')]);
+    expect(file.stopped).toEqual([{ targetId: target('google', 'gemini-x').id, httpStatus: 400, reason: 'API key not valid. Please pass a valid API key.' }]);
+    expect(google.hits()).toBeLessThanOrEqual(4);
+    expect(file.counts).toMatchObject({ error: 10, sent: google.hits() });
+  });
+
   it('does not stop for other failures: each call is still sent', async () => {
     const w = await world(chats(6));
     const before = sentFor(fake, 'fail-500').length;
