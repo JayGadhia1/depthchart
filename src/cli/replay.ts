@@ -50,10 +50,17 @@ function printEstimate(say: Say, group: GroupSummary, calls: number, estimate: E
   // printed only when a cell above carries a "~", which every estimated count and its cost do
   if (estimate.perTarget.some((t) => t.estimated)) say(ESTIMATED_COUNTS);
   printSpendNotes(say, estimate);
-  if (estimate.cannotReplay.length > 0) {
-    say(`${plural(estimate.cannotReplay.length, 'call')} cannot be replayed and will not be sent:`);
-    for (const { callId, reason } of estimate.cannotReplay.slice(0, LISTED)) say(`  ${shown(callId)}  ${shown(reason)}`);
-    if (estimate.cannotReplay.length > LISTED) say(`  and ${estimate.cannotReplay.length - LISTED} more`);
+  // the calls left out only because the folder came with them, said apart from those that cannot be sent at all
+  const leftOut = estimate.cannotReplay.filter((call) => call.fromRepository).length;
+  const cannot = estimate.cannotReplay.filter((call) => !call.fromRepository);
+  if (leftOut > 0) {
+    const were = leftOut === 1 ? 'was' : 'were';
+    say(`${plural(leftOut, 'call')} ${were} left out: the folder came with ${leftOut === 1 ? 'it' : 'them'}, and ${were} not recorded on this machine. To replay ${leftOut === 1 ? 'it' : 'them'} too, pass --include-repository.`);
+  }
+  if (cannot.length > 0) {
+    say(`${plural(cannot.length, 'call')} cannot be replayed and will not be sent:`);
+    for (const { callId, reason } of cannot.slice(0, LISTED)) say(`  ${shown(callId)}  ${shown(reason)}`);
+    if (cannot.length > LISTED) say(`  and ${cannot.length - LISTED} more`);
   }
 }
 
@@ -86,6 +93,13 @@ function printSpendNotes(say: Say, estimate: Estimate): void {
   if (estimate.fromCases > 0) {
     const verb = estimate.fromCases === 1 ? 'comes' : 'come';
     say(`${plural(estimate.fromCases, 'call')} ${verb} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`);
+  }
+  if (estimate.fromRepository > 0) {
+    const [verb, was] = estimate.fromRepository === 1 ? ['came', 'was'] : ['came', 'were'];
+    say(
+      `${plural(estimate.fromRepository, 'call')} ${verb} with the folder in .depthchart/recordings and ${was} not recorded on this machine; ` +
+        'the estimate costs them as it costs kept cases.',
+    );
   }
   if (estimate.undercounted > 0) {
     const [its, holds] = estimate.undercounted === 1 ? ['its', 'holds'] : ['their', 'hold'];
@@ -217,14 +231,15 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
   const members = folder.grouper.callsIn(group.id).map((call) => call.id);
   // Which calls can be replayed, as the engine judges them. Only those are sent: --limit then
   // counts the newest n that can be, and the run's progress counts what the estimate counted.
-  const survey = await engine.estimate(group.id, members, opts.targets, opts.cap);
-  const cannot = new Map(survey.cannotReplay.map(({ callId, reason }) => [callId, reason]));
+  const options = { includeRepository: opts.includeRepository };
+  const survey = await engine.estimate(group.id, members, opts.targets, opts.cap, options);
+  const cannot = new Map(survey.cannotReplay.map((entry) => [entry.callId, entry]));
   const replayable = members.filter((id) => !cannot.has(id));
   const callIds = opts.limit === null ? replayable : replayable.slice(0, opts.limit);
   // the calls that cannot be replayed among those passed over to reach the chosen ones
   const reach = callIds.length === 0 ? members.length : members.indexOf(callIds[callIds.length - 1]) + 1;
-  const passedOver = members.slice(0, reach).flatMap((callId) => (cannot.has(callId) ? [{ callId, reason: cannot.get(callId)! }] : []));
-  const estimate = callIds.length === 0 ? { ...survey, cannotReplay: [] } : await engine.estimate(group.id, callIds, opts.targets, opts.cap);
+  const passedOver = members.slice(0, reach).flatMap((callId) => (cannot.has(callId) ? [cannot.get(callId)!] : []));
+  const estimate = callIds.length === 0 ? { ...survey, cannotReplay: [] } : await engine.estimate(group.id, callIds, opts.targets, opts.cap, options);
   printEstimate(say, group, callIds.length, { ...estimate, cannotReplay: [...passedOver, ...estimate.cannotReplay] });
   printDestinations(say, opts, io.env ?? process.env, google);
 

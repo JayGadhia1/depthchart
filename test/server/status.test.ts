@@ -167,7 +167,7 @@ it('the size on disk counts the runs folder, in the status and in the state alik
 
   const app = await server({ dir });
   const status = await statusOf(app);
-  expect(status.storage).toEqual({ recordings: 0, kept: 0, groups: 0, runs: 1, bytes: expected });
+  expect(status.storage).toEqual({ recordings: 0, kept: 0, fromRepository: 0, groups: 0, runs: 1, bytes: expected });
   const state = await readJson(await fetch(`${app.url}/api/state`, { headers: { 'x-depthchart-token': app.token } }));
   expect(state.bytes).toBe(expected);
 });

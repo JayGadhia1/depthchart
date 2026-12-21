@@ -9,7 +9,7 @@ import type { RunFile, Target, TargetProvider } from '../replay/types.js';
 import { buildRunView } from '../replay/view.js';
 import type { AppState, ListedRun, Recording, ServerEvent } from '../shared/types.js';
 import { isValidId } from '../store/paths.js';
-import type { Store } from '../store/store.js';
+import { FromRepositoryError, type Store } from '../store/store.js';
 import type { Board } from './board.js';
 import type { EventHub } from './events.js';
 import type { Status } from './status.js';
@@ -299,13 +299,15 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
         const stored = await store.readCall(b);
         const summary = grouper.call(b);
         if (!stored || !summary) throw notFound();
-        return sendJson(res, 200, { recording: stored.recording, groupId: summary.groupId, kept: stored.kept });
+        return sendJson(res, 200, { recording: stored.recording, groupId: summary.groupId, kept: stored.kept, fromRepository: stored.fromRepository === true });
       }
       if (is('POST', 'calls', b, 'keep')) {
         const summary = grouper.call(b);
         const group = summary && groupSummary(summary.groupId);
         if (!summary || !group) throw notFound();
-        await store.keep(b, group.name);
+        await store.keep(b, group.name).catch((err) => {
+          throw err instanceof FromRepositoryError ? new HttpError(409, `${err.message.charAt(0).toUpperCase()}${err.message.slice(1)}.`) : err;
+        });
         grouper.markKept(b);
         events.emit({ type: 'groups' });
         return sendJson(res, 200, { ok: true });
@@ -336,9 +338,13 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
       if (!Array.isArray(callIds) || !callIds.every((id) => typeof id === 'string')) {
         throw new HttpError(400, '"callIds" must be a list of call ids');
       }
+      if (body.includeRepository !== undefined && typeof body.includeRepository !== 'boolean') {
+        throw new HttpError(400, '"includeRepository" must be true or false');
+      }
       try {
         // the engine checks the targets and the cap itself
-        return sendJson(res, 200, await engine.estimate(body.groupId, callIds, body.targets as Target[], body.cap as number | undefined));
+        const options = { includeRepository: body.includeRepository === true };
+        return sendJson(res, 200, await engine.estimate(body.groupId, callIds, body.targets as Target[], body.cap as number | undefined, options));
       } catch (err) {
         if (err instanceof InvalidRunRequestError) throw new HttpError(400, err.message);
         throw err;

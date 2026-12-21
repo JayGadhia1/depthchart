@@ -43,6 +43,8 @@ const SECTIONS: Record<Command, string> = {
   --limit <n>                 Replay only the n newest calls
   --cap <n>                   The most requests the run may send (default 200, at most 5000)
   --yes                       Do not ask before sending
+  --include-repository        Also replay calls the folder came with, which were not recorded on
+                              this machine (they are left out otherwise, and costed as kept cases)
   --json                      Print the finished run as JSON
   --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start
 

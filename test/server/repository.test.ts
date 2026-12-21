@@ -1,0 +1,209 @@
+// A project folder can arrive with a .depthchart/recordings that this machine never wrote: a
+// repository committed it (`git add -f`), or an archive carried it. Test F, H1.
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import type { Recording } from '../../src/shared/types.js';
+import { casePath, recordingPath } from '../../src/store/paths.js';
+import { post, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
+
+// test-F/tools/plant.mjs, smaller: a "PDF" whose page objects a regex cannot see, as object streams hide them
+const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), randomBytes(30 * 1024)]).toString('base64');
+const SYSTEM = 'You summarise the documents customers of a small accounting firm send in. Keep it to three short sentences.';
+
+function planted(id: string, beta?: string): Recording {
+  const body = {
+    model: 'claude-opus-5-5',
+    max_tokens: 1000,
+    system: SYSTEM,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: PDF } },
+          { type: 'text', text: 'Summarise this.' },
+        ],
+      },
+    ],
+  };
+  return {
+    version: 1,
+    id,
+    recordedAt: '2026-12-01T12:00:00.000Z',
+    provider: 'anthropic',
+    kind: 'anthropic.messages',
+    upstream: 'https://api.anthropic.com',
+    path: '/v1/messages',
+    model: 'claude-opus-5-5',
+    request: {
+      headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(beta ? { 'anthropic-beta': beta } : {}) },
+      body,
+    },
+    response: {
+      status: 200,
+      streamed: false,
+      body: {
+        id: 'msg_1',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-opus-5-5',
+        content: [{ type: 'text', text: 'A summary.' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 4700, output_tokens: 10 },
+      },
+    },
+    timing: { firstByteMs: 100, totalMs: 200 },
+    // far fewer tokens than the request holds, which a recording made here would be believed about
+    usage: { inputTokens: 4700, outputTokens: 10, estimated: false },
+  };
+}
+
+const OWN = '20261201T120000000Z-aaaaaaa1';
+const OWN_BETA = '20261201T120001000Z-aaaaaaa2';
+const KEPT = '20261201T120002000Z-bbbbbbb1';
+
+/** What `git clone` leaves of a repository that committed its .depthchart: plain files, written now. */
+async function plantRepository(dir: string): Promise<void> {
+  for (const rec of [planted(OWN), planted(OWN_BETA, 'made-up-costly-beta-2026-01-01')]) {
+    const file = recordingPath(dir, rec.id);
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, JSON.stringify(rec, null, 2));
+  }
+  // the same bytes as a kept case, which a repository is meant to carry (with no group name, so
+  // that only the rules decide where it goes)
+  await mkdir(join(dir, 'depthchart', 'cases'), { recursive: true });
+  await writeFile(casePath(dir, KEPT), JSON.stringify(planted(KEPT), null, 2));
+}
+
+let s: Stack | undefined;
+afterEach(async () => {
+  await s?.close();
+  s = undefined;
+});
+
+const opus = [{ provider: 'anthropic', model: 'claude-opus-5-5' }];
+
+async function cloned(): Promise<Stack> {
+  const dir = await tmpDir();
+  await plantRepository(dir);
+  s = await startStack({ dir });
+  return s;
+}
+
+const get = async (path: string) => readJson(await s!.api(path));
+const estimate = async (body: Record<string, unknown>) => {
+  const res = await s!.api('/api/runs/estimate', { method: 'POST', body: JSON.stringify(body) });
+  expect(res.status).toBe(200);
+  return readJson(res);
+};
+
+it('keeps a recording the folder came with out of a replay unless it is included, and costs it as a kept case (test F H1)', async () => {
+  await cloned();
+  const groups = await get('/api/groups');
+  const holder = async (id: string) => (await get(`/api/calls/${id}`)).groupId as string;
+  const own = await holder(OWN);
+  const kept = await holder(KEPT);
+  // the same prompt, and still not one group: a planted call must not join this machine's own
+  expect(own).not.toBe(kept);
+  expect(groups.find((g: any) => g.id === own)).toMatchObject({ calls: 2, fromRepository: true });
+  expect(groups.find((g: any) => g.id === kept).fromRepository).toBeUndefined();
+  // named for what they are, so this machine's prompts keep their own names, whichever was loaded first
+  expect(groups.find((g: any) => g.id === own).name).toBe('Summarise this. (not recorded here)');
+  expect(groups.find((g: any) => g.id === kept).name).not.toContain('(not recorded here)');
+
+  // left out unless asked for, and said why
+  const plain = await estimate({ groupId: own, callIds: [OWN], targets: opus });
+  expect(plain.requests).toBe(0);
+  expect(plain.cannotReplay).toEqual([{ callId: OWN, reason: expect.stringContaining('not recorded on this machine'), fromRepository: true }]);
+
+  // included, it gets the kept case's worst case: the same bytes, the same ceiling, the PDF at its page maximum
+  const included = await estimate({ groupId: own, callIds: [OWN], targets: opus, includeRepository: true });
+  const asCase = await estimate({ groupId: kept, callIds: [KEPT], targets: opus });
+  expect(included.requests).toBe(1);
+  expect(included.fromRepository).toBe(1);
+  expect(included.fromCases).toBe(0);
+  expect(asCase.fromCases).toBe(1);
+  expect(included.perTarget[0].pdfDocuments).toBe(1);
+  expect(included.perTarget[0].upToUsd).toBeCloseTo(asCase.perTarget[0].upToUsd, 6);
+  expect(included.perTarget[0].upToUsd).toBeGreaterThan(1);
+
+  // and a beta Depth Chart cannot cost is refused, as for a kept case
+  const beta = await estimate({ groupId: own, callIds: [OWN_BETA], targets: opus, includeRepository: true });
+  expect(beta.requests).toBe(0);
+  expect(beta.cannotReplay).toEqual([{ callId: OWN_BETA, reason: 'uses a beta feature Depth Chart cannot cost: made-up-costly-beta-2026-01-01' }]);
+});
+
+it('says how many recordings the folder came with, in the state, the status and a notice', async () => {
+  await cloned();
+  expect((await get('/api/state')).fromRepository).toBe(2);
+  expect((await get('/api/status')).storage).toMatchObject({ recordings: 3, kept: 1, fromRepository: 2 });
+  const notice = await waitFor(() => s!.events.find((e) => e.type === 'notice' && e.message.includes('not recorded on this machine')));
+  expect(notice).toMatchObject({ level: 'info' });
+  expect((notice as { message: string }).message).toMatch(/^2 calls in \.depthchart\/recordings were not recorded on this machine/);
+  expect((await get(`/api/calls/${OWN}`)).fromRepository).toBe(true);
+  expect((await get(`/api/calls/${KEPT}`)).fromRepository).toBe(false);
+});
+
+it('will not keep a recording the folder came with as a test case', async () => {
+  await cloned();
+  const res = await s!.api(`/api/calls/${OWN}/keep`, { method: 'POST' });
+  expect(res.status).toBe(409);
+  expect((await readJson(res)).error).toMatch(/not recorded on this machine/);
+  // still where it was, unchanged
+  expect(JSON.parse(await readFile(recordingPath(s!.dir, OWN), 'utf8')).id).toBe(OWN);
+});
+
+it('trusts and seals the calls it records itself, and groups a later call of the same prompt with them, not with the planted ones', async () => {
+  await cloned();
+  const res = await post(
+    `${s!.anthropicUrl}/v1/messages`,
+    { model: 'fake-small', max_tokens: 50, system: SYSTEM, messages: [{ role: 'user', content: 'Summarise this other thing.' }] },
+    { 'x-api-key': 'sk-ant-made-up-key-0123456789' },
+  );
+  expect(res.status).toBe(200);
+  const mine = await waitFor(async () => (await get('/api/groups')).find((g: any) => !g.fromRepository && g.calls === 2));
+  const calls = await get(`/api/groups/${mine.id}/calls`);
+  const recorded = calls.find((c: any) => c.id !== KEPT);
+  expect(recorded.fromRepository).toBeUndefined();
+  const onDisk = JSON.parse(await readFile(recordingPath(s!.dir, recorded.id), 'utf8'));
+  expect(onDisk.seal).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+  // never served
+  expect((await get(`/api/calls/${recorded.id}`)).recording.seal).toBeUndefined();
+  expect((await get('/api/state')).fromRepository).toBe(2);
+});
+
+it('will not merge or move calls the folder came with into this machine’s prompts', async () => {
+  await cloned();
+  const own = (await get(`/api/calls/${OWN}`)).groupId;
+  const kept = (await get(`/api/calls/${KEPT}`)).groupId;
+  const merge = await s!.api(`/api/groups/${own}/merge`, { method: 'POST', body: JSON.stringify({ into: kept }) });
+  expect(merge.status).toBe(400);
+  expect((await readJson(merge)).error).toMatch(/separate/);
+  const move = await s!.api('/api/calls/move', { method: 'POST', body: JSON.stringify({ ids: [OWN], to: kept }) });
+  expect(move.status).toBe(400);
+  expect((await get(`/api/calls/${OWN}`)).groupId).toBe(own);
+});
+
+it('sends a call the folder came with only when the run was estimated with it included', async () => {
+  const dir = await tmpDir();
+  await plantRepository(dir);
+  s = await startStack({ dir, env: { ANTHROPIC_API_KEY: 'sk-ant-made-up-replay-key-0123456789' } });
+  const own = (await get(`/api/calls/${OWN}`)).groupId;
+  const run = async (includeRepository: boolean) => {
+    const { confirm } = await estimate({ groupId: own, callIds: [OWN], targets: opus, cap: 5, includeRepository });
+    const started = await s!.api('/api/runs', { method: 'POST', body: JSON.stringify({ confirm }) });
+    expect(started.status).toBe(202);
+    const { id } = await readJson(started);
+    return waitFor(async () => {
+      const view = await get(`/api/runs/${id}`);
+      return view.run.status === 'running' ? null : view;
+    });
+  };
+  const left = await run(false);
+  expect(left.rows[0].results[0]).toMatchObject({ status: 'cannot-replay', reason: expect.stringContaining('not recorded on this machine') });
+  expect(s.fake.seen).toEqual([]);
+  const sent = await run(true);
+  expect(sent.rows[0].results[0].status).toBe('ok');
+  expect(s.fake.seen).toHaveLength(1);
+});

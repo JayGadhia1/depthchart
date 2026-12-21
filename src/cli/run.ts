@@ -205,6 +205,7 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
     if (own) {
       io.err(`Depth Chart is recording this command's model calls. UI: ${own.url}`);
       for (const warning of upstreamWarnings({ openaiUpstream: upstreams.openai.url, anthropicUpstream: upstreams.anthropic.url })) io.err(warning);
+      for (const note of own.notes) io.err(shown(note));
       // One line per provider, the default included: replays started from its UI go there too,
       // and an address the app loads from its own files is invisible to Depth Chart.
       for (const provider of PROVIDERS) {

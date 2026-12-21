@@ -107,6 +107,7 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
 
   io.out(banner(server));
   for (const warning of upstreamWarnings(opts)) io.err(warning);
+  for (const note of server.notes) io.err(shown(note));
   const upgrade = await upgradeNotice(opts.dir);
   if (upgrade) io.err(shown(upgrade));
   if (opts.open) (io.open ?? openBrowser)(server.url);

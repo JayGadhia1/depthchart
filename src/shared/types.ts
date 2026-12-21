@@ -53,6 +53,12 @@ export interface CallSummary {
   kept: boolean;
   /** What the request asked for that changes its price, in its own words; left out when it asked for neither. */
   askedFor?: { speed?: string; inference_geo?: string };
+  /**
+   * Set only when true: a recording in .depthchart/recordings that this machine did not write (its
+   * seal is missing or not this machine's), so it came with the folder, from a repository or an
+   * archive. Costed as a kept case is, left out of replays unless asked for, never kept as a test case.
+   */
+  fromRepository?: true;
 }
 
 export interface GroupSummary {
@@ -68,6 +74,8 @@ export interface GroupSummary {
    * prompt's id, which the rest of the summary describes. A link to <id> should open it.
    */
   mergedInto?: string;
+  /** Set only when true: the prompt's calls came with the folder (CallSummary.fromRepository). A prompt never holds both kinds. */
+  fromRepository?: true;
 }
 
 export interface AppState {
@@ -78,6 +86,8 @@ export interface AppState {
   /** Where each provider's calls and replays go, without credentials. Google is a replay target only. */
   upstreams: { openai: string; anthropic: string; google: string };
   calls: number;
+  /** How many of the calls came with the folder and were not recorded on this machine (CallSummary.fromRepository). */
+  fromRepository: number;
   bytes: number;
   version: string;
 }
@@ -107,7 +117,8 @@ export interface StatusInfo {
   }>;
   /** Where each provider's replay key came from. Never the key. */
   keys: Record<'openai' | 'anthropic' | 'google', 'env' | 'session' | null>;
-  storage: { recordings: number; kept: number; groups: number; runs: number; bytes: number };
+  /** `fromRepository`: how many of the recordings came with the folder and were not recorded on this machine. */
+  storage: { recordings: number; kept: number; fromRepository: number; groups: number; runs: number; bytes: number };
   /** Newest first, at most 20. */
   notices: Array<{ at: string; level: 'error' | 'info'; message: string }>;
 }
@@ -172,9 +183,15 @@ export interface Estimate {
   requests: number;
   /** The most requests the run can send, retries included (a 429, 500, 502, 503 or 529 is tried up to twice more). */
   maxRequests: number;
-  cannotReplay: Array<{ callId: string; reason: string }>;
+  /** `fromRepository`: the call came with the folder, and is left out because the request did not include such calls. */
+  cannotReplay: Array<{ callId: string; reason: string; fromRepository?: true }>;
   /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
   fromCases: number;
+  /**
+   * How many of the calls counted came with the folder in .depthchart/recordings and were not
+   * recorded on this machine: included because the request asked (`includeRepository`), and costed as kept cases are.
+   */
+  fromRepository: number;
   /** How many calls recorded fewer input tokens than their request holds; the larger count is used, marked estimated. */
   undercounted: number;
   perTarget: Array<{

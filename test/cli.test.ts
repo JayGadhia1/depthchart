@@ -85,7 +85,7 @@ it('rejects bad values', () => {
 });
 
 it('prints the addresses and never the token', () => {
-  const text = banner({ port: 4664, token: 'SECRET-TOKEN', url: 'http://127.0.0.1:4664', close: async () => {} });
+  const text = banner({ port: 4664, token: 'SECRET-TOKEN', url: 'http://127.0.0.1:4664', notes: [], close: async () => {} });
   const lines = text.split('\n').map((line) => line.trim());
   expect(lines).toContain('Depth Chart is recording.');
   expect(lines).toContain('UI:        http://127.0.0.1:4664');
@@ -323,6 +323,7 @@ it('reads calls: one group, by id or name', () => {
 it('reads replay: targets split at the first colon, limit, cap and the flags', () => {
   expect(parseReplayArgs(['support', '--on', 'openai:gpt-x', '--on', 'anthropic:claude-y'], '/work')).toEqual({
     group: 'support',
+    includeRepository: false,
     targets: [makeTarget('openai', 'gpt-x'), makeTarget('anthropic', 'claude-y')],
     limit: null,
     cap: 200,
@@ -334,11 +335,12 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
   });
   expect(
     parseReplayArgs(
-      ['g', '--on', 'openai:ft:gpt-4o:org:abc', '--on', 'google:gemini-x', '--limit', '5', '--cap', '5000', '--yes', '--json', '--dir', 'app', '--openai-upstream', 'http://127.0.0.1:4701/v1'],
+      ['g', '--on', 'openai:ft:gpt-4o:org:abc', '--on', 'google:gemini-x', '--limit', '5', '--cap', '5000', '--yes', '--json', '--include-repository', '--dir', 'app', '--openai-upstream', 'http://127.0.0.1:4701/v1'],
       '/work',
     ),
   ).toEqual({
     group: 'g',
+    includeRepository: true,
     targets: [makeTarget('openai', 'ft:gpt-4o:org:abc'), makeTarget('google', 'gemini-x')],
     limit: 5,
     cap: 5000,

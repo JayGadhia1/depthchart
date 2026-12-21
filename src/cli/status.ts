@@ -1,5 +1,6 @@
 import { createRunStore } from '../replay/runs.js';
 import { upgradeNotice } from '../store/legacy.js';
+import { fromRepositoryNotice } from '../store/seal.js';
 import { pricesFileNotice } from '../store/store.js';
 import type { StatusInfo } from '../shared/types.js';
 import { VERSION } from '../version.js';
@@ -37,7 +38,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
     dir: opts.dir,
     running: url !== null,
     url,
-    storage: { recordings: 0, kept: 0, groups: 0, runs: 0, bytes: 0 },
+    storage: { recordings: 0, kept: 0, fromRepository: 0, groups: 0, runs: 0, bytes: 0 },
     skipped: 0,
   };
   if (folder) {
@@ -46,6 +47,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
     report.storage = {
       recordings: groups.reduce((total, group) => total + group.calls, 0),
       kept: groups.reduce((total, group) => total + group.kept, 0),
+      fromRepository: folder.grouper.fromRepository(),
       groups: groups.length,
       runs: (await runs.listRuns()).length,
       bytes: (await folder.store.sizeBytes()) + (await runs.sizeBytes()),
@@ -57,7 +59,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
     return 0;
   }
 
-  const { recordings, kept, groups, runs, bytes } = report.storage;
+  const { recordings, kept, fromRepository, groups, runs, bytes } = report.storage;
   const rows = [
     ['Folder:', shown(opts.dir)],
     ['Server:', url ? `running at ${url}` : 'not running'],
@@ -65,6 +67,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
   if (folder) {
     rows.push(
       ['Recordings:', `${plural(recordings, 'call')}, ${kept === 1 ? '1 kept as a test case' : `${kept} kept as test cases`}, in ${plural(groups, 'group')}`],
+      ...(fromRepository > 0 ? [['Not recorded here:', `${plural(fromRepository, 'call')} the folder came with`]] : []),
       ['Runs:', String(runs)],
       ['Size:', size(bytes)],
     );
@@ -73,6 +76,8 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
   io.out(`Depth Chart ${VERSION}`);
   for (const line of table(rows, ['left', 'left'])) io.out(`  ${line}`);
   if (!folder) io.out(nothingRecorded(opts.dir));
+  const planted = fromRepositoryNotice(fromRepository);
+  if (planted) io.out(planted);
   const upgrade = await upgradeNotice(opts.dir);
   if (upgrade) io.out(shown(upgrade));
   return 0;

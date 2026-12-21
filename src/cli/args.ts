@@ -231,6 +231,8 @@ export interface ReplayOptions {
   cap: number;
   yes: boolean;
   json: boolean;
+  /** Also replay the calls the folder came with, which this machine did not record (StoredCall.fromRepository). */
+  includeRepository: boolean;
   dir: string;
   openaiUpstream: string;
   anthropicUpstream: string;
@@ -262,6 +264,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
         limit: { type: 'string' },
         cap: { type: 'string' },
         yes: { type: 'boolean' },
+        'include-repository': { type: 'boolean' },
         ...JSON_OUT,
         ...DIR,
         ...UPSTREAMS,
@@ -285,6 +288,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
     cap: values.cap === undefined ? DEFAULT_CAP : wholeNumber(values.cap, '--cap', MAX_CAP),
     yes: values.yes === true,
     json: values.json === true,
+    includeRepository: values['include-repository'] === true,
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
     help,

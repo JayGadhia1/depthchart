@@ -13,6 +13,7 @@ import { createKeys } from '../replay/keys.js';
 import { createRunStore, failInterruptedRuns } from '../replay/runs.js';
 import type { AppState, ServerEvent } from '../shared/types.js';
 import { upgradeNotice } from '../store/legacy.js';
+import { fromRepositoryNotice, machineSealer } from '../store/seal.js';
 import { createStore, pricesFileNotice } from '../store/store.js';
 import { VERSION } from '../version.js';
 import { handleApi, sendJson, type ApiContext } from './api.js';
@@ -74,6 +75,8 @@ export interface RunningServer {
   /** Session token the UI sends with every API request. Never logged. */
   token: string;
   url: string;
+  /** What the terminal should say once the server is up, apart from the banner: each a line. */
+  notes: string[];
   close(): Promise<void>;
 }
 
@@ -226,7 +229,9 @@ async function serveFolder(
   const keys = createKeys(opts.env ?? process.env);
   // what no recording may hold when it is written, served or kept: the replay keys, and the credentials apps send
   const secrets = createSecrets(() => keys.values());
-  const store = createStore(opts.dir, { secrets: () => secrets.values() });
+  // this server holds the folder: a recording an earlier version made here is sealed as it is read
+  const sealer = machineSealer();
+  const store = createStore(opts.dir, { secrets: () => secrets.values(), sealer, adopt: true });
   await store.init();
   const repaired = await store.repairGroupsFile();
   const upgrade = await upgradeNotice(opts.dir);
@@ -262,6 +267,18 @@ async function serveFolder(
   // first: without it, a folder recorded with 0.1.0 looks empty
   if (upgrade) pending.unshift({ type: 'notice', level: 'info', message: upgrade });
   if (lock.replaced) pending.push({ type: 'notice', level: 'info', message: STALE_LOCK_NOTICE });
+  // said at once: without them the folder's planted calls would pass for this machine's
+  const notes: string[] = [];
+  const fromRepository = fromRepositoryNotice(grouper.fromRepository());
+  if (fromRepository) {
+    pending.unshift({ type: 'notice', level: 'info', message: fromRepository });
+    notes.push(fromRepository);
+  }
+  const keyProblem = sealer.problem();
+  if (keyProblem) {
+    pending.unshift({ type: 'notice', level: 'error', message: keyProblem });
+    notes.push(keyProblem);
+  }
   // said once: without it every cost reads "unknown" with no reason given
   const prices = await pricesFileNotice(opts.dir);
   if (prices) pending.push({ type: 'notice', level: 'error', message: prices });
@@ -282,6 +299,7 @@ async function serveFolder(
     return {
       calls: groups.reduce((total, group) => total + group.calls, 0),
       kept: groups.reduce((total, group) => total + group.kept, 0),
+      fromRepository: grouper.fromRepository(),
       groups: groups.length,
     };
   };
@@ -296,6 +314,7 @@ async function serveFolder(
       google: googleUpstream ? safeUpstream(googleUpstream) : GOOGLE_UPSTREAM,
     },
     calls: totals().calls,
+    fromRepository: totals().fromRepository,
     bytes: await sizeOnDisk(),
     version: VERSION,
   });
@@ -309,8 +328,8 @@ async function serveFolder(
     recording: () => !recorder.isPaused(),
     keys: () => keys.status(),
     storage: async () => {
-      const { calls, kept, groups } = totals();
-      return { recordings: calls, kept, groups, runs: (await runs.listRuns()).length, bytes: await sizeOnDisk() };
+      const { calls, kept, fromRepository, groups } = totals();
+      return { recordings: calls, kept, fromRepository, groups, runs: (await runs.listRuns()).length, bytes: await sizeOnDisk() };
     },
   });
   for (const event of pending) if (event.type === 'notice') status.noticed(event);
@@ -470,6 +489,7 @@ async function serveFolder(
     port,
     token,
     url,
+    notes,
     close: async () => {
       foreignRuns.stop();
       for (const stream of streams) stream.end();

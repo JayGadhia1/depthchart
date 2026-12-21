@@ -216,6 +216,8 @@ it('a recording an older build wrote with a key in it is served and kept without
   await stacks.pop()!.close();
   const withReplayKey = await oldRecording(dir, SHARED_KEY);
   const withAppKey = await oldRecording(dir, APP_KEY);
+  // an older build wrote them before this version first ran and made its key: adopted as this machine's own
+  process.env.XDG_CONFIG_HOME = await tmpDir();
 
   const s = await stack({ OPENAI_API_KEY: SHARED_KEY }, dir);
   // the app sends its key through this server, so the server knows it for this session

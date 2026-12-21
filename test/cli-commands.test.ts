@@ -137,7 +137,7 @@ it('status --json reads a folder with recordings while no server runs', async ()
     dir: s.dir,
     running: false,
     url: null,
-    storage: { recordings: 3, kept: 1, groups: 1, runs: 0, bytes: expect.any(Number) },
+    storage: { recordings: 3, kept: 1, fromRepository: 0, groups: 1, runs: 0, bytes: expect.any(Number) },
     skipped: 0,
   });
   expect(status.storage.bytes).toBeGreaterThan(0);
@@ -715,6 +715,61 @@ it('replay says what a cloned repository could fake in the estimate: kept cases,
   expect(text).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
 });
 
+/** A copy of one of the folder's recordings, as a repository that committed .depthchart would bring it: no seal, recorded "long ago". */
+async function plantCopyOf(dir: string, s: Stack): Promise<string> {
+  const [group] = await groupsOf(s);
+  const [call] = await readJson(await s.api(`/api/groups/${group.id}/calls`));
+  const { recording } = await readJson(await s.api(`/api/calls/${call.id}`));
+  const id = newRecordingId(new Date(Date.UTC(2026, 11, 1, 9)));
+  const folder = join(dir, '.depthchart', 'recordings', '2026-12-01');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, `${id}.json`), JSON.stringify({ ...recording, id, recordedAt: '2026-12-01T09:00:00.000Z' }, null, 2));
+  return id;
+}
+
+it('status, groups and replay keep the calls a folder came with apart from this machine’s, and replay them only with --include-repository (test F H1)', async () => {
+  const s = await stack();
+  await record(s, 2);
+  const planted = await plantCopyOf(s.dir, s);
+  await s.close();
+
+  const status = terminal();
+  expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
+  expect(status.text()).toMatch(/Not recorded here: +1 call the folder came with/);
+  expect(status.text()).toContain(
+    '1 call in .depthchart/recordings was not recorded on this machine: the folder came with it, as from a repository. It is kept in prompts of its own, costed as kept cases are, and left out of replays unless you include them.',
+  );
+  const json = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);
+  expect(JSON.parse(json.text()).storage).toMatchObject({ recordings: 3, fromRepository: 1 });
+
+  const groups = terminal();
+  expect(await main(['groups', '--dir', s.dir], groups.io)).toBe(0);
+  expect(groups.text()).toMatch(new RegExp(`${GROUP} \\(not recorded here\\) +1 +0`));
+  expect(groups.text()).toMatch(new RegExp(`${GROUP} +2 +0`));
+  expect(groups.text()).toContain('replay leaves them out unless you pass --include-repository');
+
+  // this machine's prompt: its two calls, and nothing the folder came with
+  const fake = await fakeProvider();
+  const upstreams = ['--openai-upstream', fake.openaiBase, '--anthropic-upstream', fake.anthropicBase];
+  const mine = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--yes', ...upstreams], mine.io)).toBe(0);
+  expect(sentWith({ fake } as Stack, KEY)).toHaveLength(2);
+
+  // the folder's prompt: left out, and said how to include it
+  const left = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', `${GROUP} (not recorded here)`, '--dir', s.dir, '--on', 'openai:fake-other', '--yes', ...upstreams], left.io)).toBe(1);
+  expect(left.text()).toContain('1 call was left out: the folder came with it, and was not recorded on this machine. To replay it too, pass --include-repository.');
+  expect(sentWith({ fake } as Stack, KEY)).toHaveLength(2);
+
+  const included = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', `${GROUP} (not recorded here)`, '--include-repository', '--dir', s.dir, '--on', 'openai:fake-other', '--yes', ...upstreams], included.io)).toBe(0);
+  expect(included.text()).toContain('1 call came with the folder in .depthchart/recordings and was not recorded on this machine; the estimate costs them as it costs kept cases.');
+  expect(sentWith({ fake } as Stack, KEY)).toHaveLength(3);
+  expect(JSON.parse(String(fake.seen.at(-1)!.body))).toMatchObject({ model: 'fake-other' });
+  expect(planted).toMatch(/^20261201T09/);
+});
+
 it('replay counts each answer sent in exactly one column, with NOT MEASURED shown only when an answer could not be measured', async () => {
   const fake = await fakeProvider();
   const dir = await tmpDir();
@@ -813,7 +868,13 @@ it('replay with no terminal and no --yes reads no answer and sends nothing', asy
       cwd: REPO,
       // stdin is /dev/null: nobody to answer
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { OPENAI_API_KEY: KEY, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+      // the same user's config folder as the server that recorded the calls (test/setup.ts), so its seals check out
+      env: {
+        OPENAI_API_KEY: KEY,
+        XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+        APPDATA: process.env.APPDATA,
+        ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+      },
     },
   );
   let stdout = '';

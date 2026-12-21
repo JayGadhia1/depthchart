@@ -46,6 +46,7 @@ function estimate(over: Partial<Estimate> = {}): Estimate {
     maxRequests: 12,
     cannotReplay: [],
     fromCases: 0,
+    fromRepository: 0,
     undercounted: 0,
     perTarget: [],
     overCap: false,

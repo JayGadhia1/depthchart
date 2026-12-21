@@ -25,9 +25,15 @@ export interface Estimate {
    * whose connection fails before any answer, is tried up to twice more.
    */
   maxRequests: number;
-  cannotReplay: Array<{ callId: string; reason: string }>;
+  /** `fromRepository`: the call came with the folder, and is left out because the request did not include such calls. */
+  cannotReplay: Array<{ callId: string; reason: string; fromRepository?: true }>;
   /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
   fromCases: number;
+  /**
+   * How many of the calls counted came with the folder in .depthchart/recordings and were not
+   * recorded on this machine: included because the request asked (`includeRepository`), and costed as kept cases are.
+   */
+  fromRepository: number;
   /**
    * How many calls recorded fewer input tokens than the request that will be sent holds,
    * by Depth Chart's own count; for those the larger count is used, marked as estimated.
@@ -88,8 +94,20 @@ export interface Estimate {
   confirm: string;
 }
 
+export interface EstimateOptions {
+  /**
+   * Also count the calls that came with the folder (StoredCall.fromRepository). Left out otherwise:
+   * nothing vouches for them, and they may have been put there to be replayed with the user's key.
+   */
+  includeRepository?: boolean;
+}
+
+/** Why a call the folder came with is not in the run, when such calls were not asked for. */
+export const LEFT_OUT_FROM_REPOSITORY =
+  'it was not recorded on this machine (it came with the folder, as from a repository), so it is left out unless calls from the repository are included';
+
 export interface Engine {
-  estimate(groupId: string, callIds: string[], targets: Target[], cap?: number): Promise<Estimate>;
+  estimate(groupId: string, callIds: string[], targets: Target[], cap?: number, options?: EstimateOptions): Promise<Estimate>;
   start(confirm: string): Promise<RunFile>;
   /** False when no run of that id is going on in this process, such as one a replay from the command line is carrying out. */
   cancel(runId: string): boolean;
@@ -643,7 +661,8 @@ export function createEngine(deps: EngineDeps): Engine {
     const { signal } = run.controller;
     const call = await deps.readCall(callId).catch(() => null);
     const rec = call?.recording;
-    const kept = call?.kept === true;
+    // a recording the folder came with is held to a kept case's rules: anyone could have written either
+    const kept = call?.kept === true || call?.fromRepository === true;
     if (signal.aborted) return null;
     const head = { version: 1 as const, runId, callId, target, path: rec ? pathFor(rec, target) : ('converted' as const) };
     const notSent = (reason: string): ReplayResult => ({
@@ -660,7 +679,10 @@ export function createEngine(deps: EngineDeps): Engine {
     // Only what the user confirmed is sent: the calls the estimate counted, as they were then.
     const confirmed = run.confirmed.get(callId);
     if (confirmed === undefined) {
-      return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (run.reasons.get(callId) ?? 'the estimate did not count this call'));
+      const said = run.reasons.get(callId);
+      // left out by choice, whatever it holds
+      if (said === LEFT_OUT_FROM_REPOSITORY) return notSent(said);
+      return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (said ?? 'the estimate did not count this call'));
     }
     if (!rec) return notSent('the recorded call could not be read');
     if (fingerprintOf(rec) !== confirmed) return notSent(CHANGED);
@@ -772,7 +794,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   return {
-    async estimate(groupId, callIds, targets, cap) {
+    async estimate(groupId, callIds, targets, cap, options = {}) {
       const chosenTargets = checkedTargets(targets);
       const members = typeof groupId === 'string' ? deps.grouper.callsIn(groupId) : [];
       if (members.length === 0) throw new InvalidRunRequestError('no such group, or it has no calls');
@@ -805,20 +827,30 @@ export function createEngine(deps: EngineDeps): Engine {
 
       const cannotReplay: Estimate['cannotReplay'] = [];
       const confirmed = new Map<string, string>();
-      /** Each call that will be sent, with the token counts it recorded. */
+      /**
+       * Each call that will be sent, with the token counts it recorded. `kept`: nothing vouches for
+       * its counts, as for a kept case or a recording the folder came with, which anyone could have written.
+       */
       const counted: Array<{ rec: Recording; recorded: Usage; kept: boolean }> = [];
       let fromCases = 0;
+      let fromRepository = 0;
       for (const id of chosen) {
         const call = await deps.readCall(id).catch(() => null);
         const rec = call?.recording;
-        const gate = rec ? replayable(rec, { kept: call!.kept }) : ({ ok: false, reason: 'the recorded call could not be read' } as const);
+        if (rec && call!.fromRepository && options.includeRepository !== true) {
+          cannotReplay.push({ callId: id, reason: LEFT_OUT_FROM_REPOSITORY, fromRepository: true });
+          continue;
+        }
+        const unvouched = call?.kept === true || call?.fromRepository === true;
+        const gate = rec ? replayable(rec, { kept: unvouched }) : ({ ok: false, reason: 'the recorded call could not be read' } as const);
         const fingerprint = rec && gate.ok ? fingerprintOf(rec) : null;
         if (!gate.ok) cannotReplay.push({ callId: id, reason: gate.reason });
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);
           if (call!.kept) fromCases += 1;
-          counted.push({ rec: rec!, recorded: rec!.usage ?? estimateUsage(rec!.kind, rec!.request.body, rec!.response.body), kept: call!.kept });
+          if (call!.fromRepository) fromRepository += 1;
+          counted.push({ rec: rec!, recorded: rec!.usage ?? estimateUsage(rec!.kind, rec!.request.body, rec!.response.body), kept: unvouched });
         }
       }
 
@@ -970,6 +1002,7 @@ export function createEngine(deps: EngineDeps): Engine {
         maxRequests: requests * MAX_ATTEMPTS,
         cannotReplay,
         fromCases,
+        fromRepository,
         undercounted,
         perTarget,
         overCap: requests > limit,
