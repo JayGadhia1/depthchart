@@ -1,13 +1,14 @@
-import type { AppState, BoardRow } from '../../../src/shared/types';
+import type { AppState, BoardRow, GroupSummary } from '../../../src/shared/types';
 import { Blank, CopyLine, Waiting } from '../components/Blank';
 import { Notice } from '../components/Notice';
 import { Table } from '../components/Table';
 import { TopBar } from '../components/TopBar';
 import { formatCount, formatTime, groupHref, plural, providerLabel, sharedIds, timeAgo } from '../format';
+import { promptLabel } from '../prompt';
 import { useBoard } from '../useBoard';
 
 /** All prompts: one row each, with the model it uses and the closest model it was replayed on. */
-export function Home({ state, boardKey, now }: { state: AppState | null; boardKey: string; now: Date }) {
+export function Home({ state, prompts, boardKey, now }: { state: AppState | null; prompts: readonly GroupSummary[] | null; boardKey: string; now: Date }) {
   const { rows, error } = useBoard(boardKey);
 
   if (state && state.calls === 0) return <Empty state={state} />;
@@ -18,15 +19,29 @@ export function Home({ state, boardKey, now }: { state: AppState | null; boardKe
       {error && <Notice level="error">{error}</Notice>}
       <div className="body">
         <div className="pane">
-          <PromptsTable rows={rows} error={error} now={now} />
+          <PromptsTable rows={rows} error={error} now={now} prompts={prompts} />
         </div>
       </div>
     </>
   );
 }
 
-/** The prompts as rows, each opening its prompt. */
-export function PromptsTable({ rows, error, now }: { rows: BoardRow[] | null; error: string; now: Date }) {
+/**
+ * The prompts as rows, each opening its prompt. `prompts` (the sidebar's list) says which hold
+ * calls the folder came with: their names are followed by a quiet "not recorded here".
+ */
+export function PromptsTable({
+  rows,
+  error,
+  now,
+  prompts = null,
+}: {
+  rows: BoardRow[] | null;
+  error: string;
+  now: Date;
+  prompts?: readonly GroupSummary[] | null;
+}) {
+  const theirs = new Set(prompts?.filter((prompt) => prompt.fromRepository).map((prompt) => prompt.id));
   return (
     <Table label="Prompts">
       <thead>
@@ -54,10 +69,12 @@ export function PromptsTable({ rows, error, now }: { rows: BoardRow[] | null; er
           // its provider is named where the starter, or another model tried, has its id
           const named = sharedIds(row.starter?.model, row.strings.map((s) => s.target))[at];
           const href = groupHref(row.groupId);
+          const label = promptLabel({ name: row.name, ...(theirs.has(row.groupId) && { fromRepository: true as const }) });
           return (
             <tr key={row.groupId} className="go" onClick={() => (window.location.hash = href)}>
               <td className="wide">
-                <a href={groupHref(row.groupId)}>{row.name}</a>
+                <a href={groupHref(row.groupId)}>{label.name}</a>
+                {label.notHere && <span className="not-here">not recorded here</span>}
               </td>
               <td className="mono">{row.starter?.model ?? <span className="t3">none measured</span>}</td>
               {closest ? (

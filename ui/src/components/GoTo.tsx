@@ -76,6 +76,7 @@ export function GoTo({ prompts, runs, onClose }: { prompts: readonly GroupSummar
             >
               <span className="kind">{item.kind === 'prompt' ? 'Prompt' : 'Run'}</span>
               <span className="n">{item.name}</span>
+              {item.notHere && <span className="not-here">not recorded here</span>}
               <span className="c">{item.meta}</span>
             </li>
           ))}

@@ -172,7 +172,7 @@ export function App() {
           onFind={() => setFinding(true)}
         />
         <main className="main">
-          {route.page === 'home' && <Home state={state} boardKey={boardKey} now={now} />}
+          {route.page === 'home' && <Home state={state} prompts={groups} boardKey={boardKey} now={now} />}
           {route.page === 'group' && (
             <Group
               key={route.id}

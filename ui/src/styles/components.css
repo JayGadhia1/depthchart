@@ -67,6 +67,9 @@ td.cur { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-w
 .grid .sum.last td { height: 30px; padding-bottom: 4px; border-bottom-color: var(--line); }
 /* the starter replayed on itself: "again", a quiet word after its id, where another model's provider would be */
 .again { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; color: var(--text-3); }
+/* a prompt of calls the folder came with, not this machine: "not recorded here", a quiet word after its name */
+.not-here { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+.goto-list .row .not-here { flex: none; margin-left: 0; } .goto-list .row[aria-selected="true"] .not-here { color: var(--text-2); }
 /* in the Models tab it is the line the others are read against: under the starter, unranked, a stronger hairline under it */
 tr.ref td { color: var(--text-2); border-bottom-color: var(--line-2); }
 tr.ref td .mono { color: var(--text-2); }

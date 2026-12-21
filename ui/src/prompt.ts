@@ -71,3 +71,23 @@ export async function missingPrompt(
   if (found !== null) await settled;
   return { gone: true };
 }
+
+/**
+ * What Depth Chart puts after the name of a prompt of calls the folder came with, and not this
+ * machine (NOT_RECORDED_HERE in src/group/grouper.ts, which test/ui-repository.test.ts compares).
+ */
+export const NOT_RECORDED_HERE = ' (not recorded here)';
+
+/**
+ * A prompt's name as the page shows it. A prompt of calls the folder came with reads its name
+ * and then a quiet "not recorded here" (`notHere`): the mark the server put in the name is taken
+ * out, keeping the number that makes names unique, so the words read once.
+ */
+export function promptLabel(prompt: { name: string; fromRepository?: true }): { name: string; notHere: boolean } {
+  if (prompt.fromRepository !== true) return { name: prompt.name, notHere: false };
+  const at = prompt.name.lastIndexOf(NOT_RECORDED_HERE);
+  const rest = at < 0 ? '' : prompt.name.slice(at + NOT_RECORDED_HERE.length);
+  // a person's name for it may hold the words elsewhere, or not at all: then it is shown as it is
+  if (at < 0 || (rest !== '' && !/^ \d+$/.test(rest))) return { name: prompt.name, notHere: true };
+  return { name: `${prompt.name.slice(0, at)}${rest}`, notHere: true };
+}
