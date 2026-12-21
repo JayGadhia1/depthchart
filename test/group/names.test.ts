@@ -223,7 +223,7 @@ it('the review\'s seven prompts that share their opening get seven names, none o
   expect(g.groups().map((x) => x.name).sort()).toEqual(CLASHING.map(([, name]) => name).sort());
 });
 
-/** 0.2.x named a prompt after the first six words of its text, at most 48 characters. (This branch still says 0.2.4, so the file says 0.2.3: any other version is an upgrade.) */
+/** 0.2.x named a prompt after the first six words of its text, at most 48 characters. (The file says 0.2.3: any version but this one is an upgrade.) */
 const olderGroups = (groups: GroupsFile['groups']): GroupsFile => ({ version: 1, groups, moved: {}, merged: {}, writtenBy: '0.2.3' });
 
 /** Under this 17-word system prompt, 0.2.x paired two identical messages into a prompt of their own; 0.3.0 does not. */

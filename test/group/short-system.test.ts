@@ -86,7 +86,7 @@ it("test A's loop app: a short system prompt and 'Continue the story N', run twi
 it("a folder 0.2.4 grouped that way is one prompt after the upgrade, and the prompts it made go without a notice", async () => {
   const recs = loopRuns();
   for (const rec of recs) await store.saveRecording(rec);
-  // test A's groups.json, as 0.2.4 wrote it (marked 0.2.3: this branch still says 0.2.4, and any other version is an upgrade)
+  // test A's groups.json, as 0.2.4 wrote it (marked 0.2.3: any version but this one is an upgrade)
   const exemplar = (n: number) => ({ kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: STORY, firstUser: `Continue the story ${n}` });
   const older: GroupsFile = {
     version: 1,

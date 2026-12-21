@@ -25,7 +25,7 @@ The open items of the draft page, as the owner decided them on 17 December 2026.
 | Feedback | "Feedback" in the footer, after "GitHub". | `https://github.com/JayGadhia1/depthchart/issues/new/choose`: the issue forms (a bug, a feature, a model or provider), with questions sent to Discussions and security reports to a private advisory. |
 | Licence | The right of the footer. | "MIT licence", linked to `https://github.com/JayGadhia1/depthchart/blob/main/LICENSE` |
 
-Still by hand: the version in the footer ("Depth Chart 0.2.4") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`.
+Still by hand: the version in the footer ("Depth Chart 0.3.0") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`.
 
 The link preview is `<meta>` tags in the head (`og:*` and `twitter:*`). They load nothing from the page's side; a crawler fetches `og:image`, which is `assets/og.png` at the page's own address, `https://depthchart.dev`. If the page moves to another domain, change every absolute address in those tags.
 
@@ -63,7 +63,7 @@ Deploys are `railway up --service depthchart-site`, run from a clean clone of a 
 
 The figures under "How it works" repeat what the demo shows, written from a run of it on 17 December 2026:
 
-- the estimate for replaying "You are a support assistant for" (4 calls) on `fake-wordy`, `fake-terse` and `fake-small`, all as OpenAI models, with the costs the demo's made-up prices give (`examples/support-bot/depthchart/prices.json`) and the line saying where they came from. The costs carry `~` because the sample app streams these calls without asking for token counts. The fake provider's address is shown at its default port, 4663;
+- the estimate for replaying "You are a support assistant for Acme Outdoor Gear." (4 calls) on `fake-wordy`, `fake-terse` and `fake-small`, all as OpenAI models, with the costs the demo's made-up prices give (`examples/support-bot/depthchart/prices.json`) and the line saying where they came from. The costs carry `~` because the sample app streams these calls without asking for token counts. The fake provider's address is shown at its default port, 4663;
 - that prompt's depth chart: each model's cost per 1,000 calls and median time, with the difference from the starter, and "OpenAI" beside the replayed `fake-small`, since the starter has its id. `pnpm demo:fake` gives each fake model a fixed time to answer (`fake-small` 400 ms, `fake-terse` 250 ms, `fake-wordy` 900 ms), so the times are believable and change only by a few milliseconds from run to run; `fake-small`'s 0.40 s is within 50 ms of the starter's 0.43 s, so it gets no percentage. A cost difference that rests on the starter's estimated counts has no `~` before its sign; its `title` says so, as in the app;
 - the recorded answer to the double-charge ticket beside `fake-terse`'s, marked as the app's own diff marks it, with the space after "Your" kept outside the struck-out words.
 
