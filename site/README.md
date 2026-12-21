@@ -8,7 +8,7 @@ A static page: `index.html`, `404.html`, `styles.css`, `copy.js`, `robots.txt` a
 - **Every link out goes to the repository**, `https://github.com/JayGadhia1/depthchart`; on the docs pages, also to an address the Markdown gives (pnpm's site, Anthropic's pricing page, the contact address).
 - **Not in the npm package.** `package.json` lists `dist`, `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md` under `files`.
 
-`test/site.test.ts` checks all of the above, on `404.html` and the docs pages too, measures the contrast of every text colour in both themes, checks the decided values below, and fails if a real model's name appears in the landing page or the 404 page. The docs name real models where the Markdown does (the bundled prices are Anthropic's). The page shows only the demo's fake models (`fake-small`, `fake-terse`, `fake-wordy`) with the demo's own figures, and its costs come from the demo's made-up prices, never a real model's.
+`test/site.test.ts` checks all of the above, on `404.html` and the docs pages too, measures the contrast of every text colour in both themes, checks the decided values below, and fails if a real model's name appears in the 404 page, or in the landing page anywhere but in the words for the real run's screenshots (the product shot's alt text and caption, and the link preview's `og:image:alt`). Those two images are of the real run of 20 December 2026 (see [Assets](#assets)), so their words name its models. The docs name real models where the Markdown does (the bundled prices are Anthropic's). The figures under "How it works" show only the demo's fake models (`fake-small`, `fake-terse`, `fake-wordy`) with the demo's own figures, and their costs come from the demo's made-up prices, never a real model's.
 
 ## Decided
 
@@ -53,7 +53,7 @@ and open `http://127.0.0.1:4745/docs`; Ctrl+C stops it.
 
 ## Hosting
 
-Railway builds `site/Dockerfile` from the repository root, and `.dockerignore` sends it only `site/`. The image is Caddy on an exact Alpine tag, serving only the files the pages use: the two pages, the docs pages, `styles.css`, `docs.css`, `copy.js`, `robots.txt`, `sitemap.xml`, the icon, the product shot, and the fonts with their licences. Never this file, the Dockerfile, the Caddyfile or the unused screenshots.
+Railway builds `site/Dockerfile` from the repository root, and `.dockerignore` sends it only `site/`. The image is Caddy on an exact Alpine tag, serving only the files the pages use: the two pages, the docs pages, `styles.css`, `docs.css`, `copy.js`, `robots.txt`, `sitemap.xml`, the icon, the product shot, the link preview image, and the fonts with their licences. Never this file, the Dockerfile or the Caddyfile.
 
 `Caddyfile` listens on `PORT` (8080 when unset), with no admin API, no HTTPS of its own (Railway terminates TLS) and no access log. It answers `GET` and `HEAD` only, `/healthz` with 200, and any other address, `/404.html` itself included, with `404.html` and a 404, compressed like the rest; `404.html` names its files from the site's root, since it answers at any depth. The docs are at addresses without `.html`: `/docs` is `docs/index.html` and `/docs/cli` is `docs/cli.html`; `/docs/` and a page's `.html` address redirect (301) to its address, and anything else under `/docs/` is the 404. Every response carries a content security policy that allows exactly what the pages load, and the other security headers; fonts and images are cached for a week, everything else (the pages, the docs and a refused method under `assets/` included) is checked each time.
 
@@ -76,9 +76,8 @@ Deploys are `railway up --service depthchart-site`, run from a clean clone of a 
 
 | File | What | Used |
 |---|---|---|
-| `assets/og.png` | The link preview image, 1200 by 630. | `og:image` and `twitter:image`, by absolute address. |
-| `assets/run-compare.jpg` | A run in the demo: calls down, models across, the recorded answer beside a replayed one. 1540 by 784, dark theme, the demo against the fake provider. | The product shot in the hero. |
-| `assets/prompt-models.jpg`, `assets/all-prompts.jpg` | The demo's depth chart for one prompt, and its list of prompts, from before the demo had prices. Same size and source. | Not used: the four figures under "How it works" are small HTML figures written from the demo's output. |
+| `assets/og.png` | The link preview image, 1200 by 630: the mark, the headline, the line under it and the install command, beside the real run's Models tab for the lookup prompt in Depth Chart 0.3.0 (claude-haiku-5-5: 3 of 3 the same, −97% per 1,000 calls). | `og:image` and `twitter:image`, by absolute address. |
+| `assets/run-compare.jpg` | The real run of 20 December 2026 in Depth Chart 0.3.0: the classify prompt's run, its four calls down and claude-opus-5-5 (recorded and replayed again), claude-sonnet-5-5 and claude-haiku-5-5 across, with the recorded answer beside claude-haiku-5-5's below, the changed words marked. 2144 by 1040 (a 1280 px wide window at 2x, cut below the compare pane, for the 1072 px column on a 2x screen), dark theme, taken from a copy of the run's files. | The product shot in the hero. |
 | `assets/favicon.svg` | The app's mark, copied from `ui/public/favicon.svg`. | The tab icon. |
 | `assets/fonts/inter-latin-wght-normal.woff2`, `assets/fonts/jetbrains-mono-latin-wght-normal.woff2` | Inter and JetBrains Mono, variable, Latin, copied from `@fontsource-variable/inter` 5.3.2 and `@fontsource-variable/jetbrains-mono` 5.3.1. | All text. |
 | `assets/fonts/inter-LICENSE.txt`, `assets/fonts/jetbrains-mono-LICENSE.txt` | Their licences (SIL Open Font License 1.1), from the same packages. | Shipped beside the fonts, as the licence asks. |

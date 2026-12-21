@@ -6,9 +6,9 @@ Depth Chart is a free, local tool for developers whose apps call language models
 
 It sits between your app and the provider, saves every call as a plain file in your project, groups the calls by the prompt they came from, and shows them in a browser tab. For each prompt it keeps a depth chart: the model your app uses today (the starter) and every model you tried in its place, closest answers first.
 
-![Depth Chart replaying one prompt's recorded calls on other models: the list of prompts, the models ranked against the one the app uses, the cost estimate shown before anything is sent, and the answers side by side with changed words marked. Recorded with the demo's fake models and made-up prices.](docs/media/demo.gif)
+![Depth Chart 0.3.0 on a real run: the list of two prompts; the classify prompt's Models tab, where claude-sonnet-5-5, claude-haiku-5-5 and claude-opus-5-5 replayed again are ranked against the recorded claude-opus-5-5, each with 0 of 4 answers the same, first lines matching in 12 of 12, and Haiku 98% cheaper per 1,000 calls; the Replay dialog's estimate for those three models, 12 requests to api.anthropic.com for about $0.008; and the run's grid with Haiku's answer beside the recorded one, the same intent label and the reason's changed words marked.](docs/media/demo.gif)
 
-<sub>The demo, on a fake provider with made-up prices. Nothing is billed.</sub>
+<sub>A real run on 20 December 2026: a sample support bot's 7 calls, recorded on Claude Opus 5.5 and replayed on Sonnet 5.5, Haiku 5.5 and Opus 5.5 itself, for about $0.04 in all. The tickets are made up.</sub>
 
 Website: https://depthchart.dev
 

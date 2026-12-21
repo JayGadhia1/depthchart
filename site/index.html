@@ -13,7 +13,7 @@
 <meta property="og:image" content="https://depthchart.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta property="og:image:alt" content="Depth Chart: the Models tab of a real run, where Claude Haiku 5.5 made the same tool call as Claude Opus 5.5 on 3 of 3 calls, for 97% less per 1,000 calls.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -23,9 +23,10 @@
 <body>
 <!--
   Everything on this page is checked by test/site.test.ts: nothing loads from another
-  origin, there is no inline script or style, the only models named are the demo's fake
-  ones, and every link out goes to the repository. site/README.md lists the install
-  command and the links, and what to change with each release.
+  origin, there is no inline script or style, a real model is named only in the words for
+  the real run's screenshots (the product shot and the link preview's image), and every link
+  out goes to the repository. site/README.md lists the install command and the links, and
+  what to change with each release.
 -->
 
 <header class="nav"><div class="wrap">
@@ -48,9 +49,9 @@
     <figure class="product">
       <div class="shot">
         <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>127.0.0.1:4690</span></div>
-        <img src="assets/run-compare.jpg" width="1540" height="784" alt="A replay run in Depth Chart's demo: four recorded support tickets down the side and the models across, with fake-wordy and fake-terse flagged on every ticket and fake-small the same; below, the recorded answer beside fake-wordy's, its added words marked.">
+        <img src="assets/run-compare.jpg" width="2144" height="1040" alt="A real run in Depth Chart: four support tickets sent to a classify prompt down the side, and across them claude-opus-5-5 as recorded, replayed again, claude-sonnet-5-5 and claude-haiku-5-5, each with its cost per 1,000 calls, median time and the share of words changed; every replayed answer differs in its wording. Below, the recorded answer beside claude-haiku-5-5's: the same label, product_question, and the reason's changed words marked.">
       </div>
-      <figcaption>The demo, replaying on a fake provider. Nothing is billed.</figcaption>
+      <figcaption>A real run on 20 December 2026: a sample support bot's calls, recorded on Claude Opus 5.5 and replayed on Sonnet 5.5, Haiku 5.5 and Opus 5.5 itself.</figcaption>
     </figure>
   </div></section>
 

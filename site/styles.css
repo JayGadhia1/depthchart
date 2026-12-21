@@ -99,7 +99,7 @@ h1 { margin: 0; max-width: 16ch; font-size: clamp(36px, 5.4vw, 60px); line-heigh
 .shot { border-radius: 12px; overflow: hidden; box-shadow: var(--frame); background: var(--soft); }
 .shot .bar { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--text-3); }
 .shot .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); } .shot .bar span { margin-left: 10px; }
-.shot img { display: block; width: 100%; height: auto; aspect-ratio: 1540 / 784; }
+.shot img { display: block; width: 100%; height: auto; aspect-ratio: 2144 / 1040; }
 .product figcaption { margin-top: 16px; font-size: 13px; color: var(--text-2); }
 
 /* statements */
