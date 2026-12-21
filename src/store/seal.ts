@@ -19,6 +19,8 @@ export const KEY_FILE = 'recording-key.json';
 const SEAL_PREFIX = 'hmac-sha256:';
 /** Mixed into every seal: a seal of something else made with the same key never passes as a recording's. */
 const CONTEXT = 'depthchart recording seal v1\n';
+/** Mixed into the seal of each entry of .depthchart/kept.json, which is not a recording's either. */
+const KEPT_CONTEXT = 'depthchart kept ledger v1\n';
 const KEY_FILE_BYTES = 4096;
 
 export interface Sealer {
@@ -26,6 +28,16 @@ export interface Sealer {
   seal(recording: object): string;
   /** Whether `seal` is this machine's seal of the recording (its `seal` field left out). */
   verify(recording: object, seal: unknown): boolean;
+  /**
+   * The seal of one entry of .depthchart/kept.json: this machine kept the call `id` as the case
+   * whose digest is `sha256`. The ledger sits in .depthchart, which a repository can commit too.
+   */
+  sealKept(id: string, sha256: string): string;
+  /**
+   * Whether `seal` is this machine's seal of that entry. Never with a key for this session only:
+   * a case kept now would be vouched for only until the restart, and nothing kept before is.
+   */
+  verifyKept(id: string, sha256: string, seal: unknown): boolean;
   /** Why the key could not be kept in the config folder, in a sentence; null when it is. */
   problem(): string | null;
   /** Something about the key the user should hear of, which does not stop it being used; null when nothing. */
@@ -162,39 +174,46 @@ function loadKey(dir: string): Key {
   }
 }
 
+/** Whether `seal` is `wanted`, written as a seal is. */
+function sameSeal(seal: unknown, wanted: Buffer): boolean {
+  if (typeof seal !== 'string' || !seal.startsWith(SEAL_PREFIX)) return false;
+  const given = Buffer.from(seal.slice(SEAL_PREFIX.length), 'hex');
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
+}
+
+/** A sealer over the key `key()` gives, which is for this session only when `problem()` says why. */
+function sealerWith(key: () => Buffer, problem: () => string | null, notice: () => string | null): Sealer {
+  const mac = (recording: object) => createHmac('sha256', key()).update(CONTEXT).update(JSON.stringify(recording)).digest();
+  const keptMac = (id: string, sha256: string) => createHmac('sha256', key()).update(KEPT_CONTEXT).update(JSON.stringify([id, sha256])).digest();
+  return {
+    seal: (recording) => `${SEAL_PREFIX}${mac(recording).toString('hex')}`,
+    verify: (recording, seal) => sameSeal(seal, mac(recording)),
+    sealKept: (id, sha256) => `${SEAL_PREFIX}${keptMac(id, sha256).toString('hex')}`,
+    verifyKept: (id, sha256, seal) => problem() === null && sameSeal(seal, keptMac(id, sha256)),
+    problem,
+    notice,
+  };
+}
+
 /** A sealer with its key in `dir`, read (or made) when it is first needed. */
 export function createSealer(dir: string): Sealer {
   let loaded: Key | null = null;
   const key = () => (loaded ??= loadKey(dir));
-  const mac = (recording: object) => createHmac('sha256', key().key).update(CONTEXT).update(JSON.stringify(recording)).digest();
-  return {
-    seal: (recording) => `${SEAL_PREFIX}${mac(recording).toString('hex')}`,
-    verify(recording, seal) {
-      if (typeof seal !== 'string' || !seal.startsWith(SEAL_PREFIX)) return false;
-      const given = Buffer.from(seal.slice(SEAL_PREFIX.length), 'hex');
-      const wanted = mac(recording);
-      return given.length === wanted.length && timingSafeEqual(given, wanted);
-    },
-    problem: () => key().problem,
-    notice: () => key().notice ?? null,
-  };
+  return sealerWith(
+    () => key().key,
+    () => key().problem,
+    () => key().notice ?? null,
+  );
 }
 
 /** A sealer whose key is made now and held for this session only, with `problem` saying why. */
 function sessionSealer(problem: string): Sealer {
   const key = randomBytes(32);
-  const mac = (recording: object) => createHmac('sha256', key).update(CONTEXT).update(JSON.stringify(recording)).digest();
-  return {
-    seal: (recording) => `${SEAL_PREFIX}${mac(recording).toString('hex')}`,
-    verify(recording, seal) {
-      if (typeof seal !== 'string' || !seal.startsWith(SEAL_PREFIX)) return false;
-      const given = Buffer.from(seal.slice(SEAL_PREFIX.length), 'hex');
-      const wanted = mac(recording);
-      return given.length === wanted.length && timingSafeEqual(given, wanted);
-    },
-    problem: () => problem,
-    notice: () => null,
-  };
+  return sealerWith(
+    () => key,
+    () => problem,
+    () => null,
+  );
 }
 
 /** A path as it is on disk: its real path, or, for a path not made yet, its nearest folder's real path and the rest. */

@@ -5,7 +5,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Recording } from '../../src/shared/types.js';
 import { casePath, InvalidIdError, isValidId, newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { DATA_FILE_BYTES } from '../../src/store/safeRead.js';
-import { createStore, isRecording, READ_BUDGET_BYTES, TooLargeToStoreError, type GroupsFile, type Store } from '../../src/store/store.js';
+import { createSealer, sealerFor } from '../../src/store/seal.js';
+import { createStore, isRecording, keptDigest, READ_BUDGET_BYTES, TooLargeToStoreError, type GroupsFile, type Store } from '../../src/store/store.js';
 import { tmpDir } from '../helpers.js';
 
 const rec = (over: Partial<Recording> = {}): Recording => ({
@@ -174,7 +175,8 @@ it('keep notes in .depthchart/kept.json that this machine kept the call, with a 
   await store.saveRecording(r);
   await store.keep(r.id, 'g');
   const ledger = JSON.parse(await readFile(join(dir, '.depthchart', 'kept.json'), 'utf8'));
-  expect(ledger).toEqual({ version: 1, kept: { [r.id]: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } } });
+  // (each entry also carries this machine's seal: see the next test)
+  expect(ledger).toEqual({ version: 1, kept: { [r.id]: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), seal: expect.any(String) } } });
   expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
   // a rename of its prompt is no change to what was kept
   await store.setCaseGroup(r.id, 'renamed');
@@ -183,6 +185,52 @@ it('keep notes in .depthchart/kept.json that this machine kept the call, with a 
   const file = JSON.parse(await readFile(casePath(dir, r.id), 'utf8'));
   await writeFile(casePath(dir, r.id), JSON.stringify({ ...file, model: 'edited' }));
   expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+});
+
+// parts 1 and 2 joined: the ledger is in .depthchart, which a repository can commit with `git add -f`
+it('seals each entry of .depthchart/kept.json with this machine’s key; an entry a repository wrote vouches for nothing', async () => {
+  const r = rec();
+  await store.saveRecording(r);
+  await store.keep(r.id, 'g');
+  const ledgerFile = join(dir, '.depthchart', 'kept.json');
+  const ledger = JSON.parse(await readFile(ledgerFile, 'utf8'));
+  expect(ledger).toEqual({ version: 1, kept: { [r.id]: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), seal: expect.stringMatching(/^hmac-sha256:[0-9a-f]{64}$/) } } });
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  const { sha256, seal } = ledger.kept[r.id];
+
+  // a repository's case, with the right digest in a ledger it committed too: no seal, another key's, or another id's
+  const planted = rec({ id: newRecordingId(new Date('2026-11-28T20:31:00.000Z')) });
+  await writeFile(casePath(dir, planted.id), JSON.stringify({ ...planted, group: 'g' }, null, 2));
+  const digest = keptDigest({ ...planted, group: 'g' });
+  const other = createSealer(join(await tmpDir(), 'another-machine'));
+  for (const entry of [{ sha256: digest }, { sha256: digest, seal: other.sealKept(planted.id, digest) }, { sha256: digest, seal }]) {
+    await writeFile(ledgerFile, JSON.stringify({ version: 1, kept: { [r.id]: { sha256, seal }, [planted.id]: entry } }));
+    expect(await store.readCall(planted.id)).toMatchObject({ kept: true, keptHere: false });
+    // this machine's own entry still stands
+    expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  }
+  // a seal moved to another digest, as an edit of the case would need, does not pass either
+  await writeFile(ledgerFile, JSON.stringify({ version: 1, kept: { [r.id]: { sha256: digest, seal } } }));
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+});
+
+it('never vouches for a kept case with a key for this session only', async () => {
+  const project = await tmpDir();
+  const was = process.env.XDG_CONFIG_HOME;
+  // a config folder inside the project: a repository could hold a key of its own there
+  process.env.XDG_CONFIG_HOME = join(project, 'config');
+  try {
+    const sealer = sealerFor(project);
+    expect(sealer.problem()).not.toBeNull();
+    const session = createStore(project, { sealer });
+    await session.init();
+    const r = rec();
+    await session.saveRecording(r);
+    await session.keep(r.id, 'g');
+    expect(await session.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
 });
 
 it('a kept case this machine did not keep, as a repository brings it, is not kept here; a recording is neither', async () => {

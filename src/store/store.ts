@@ -71,7 +71,7 @@ export function keptDigest(rec: Recording): string {
   return createHash('sha256').update(JSON.stringify(kept)).digest('hex');
 }
 
-/** The calls this machine kept, by id, with the digest of each as kept. `{ version: 1, kept: { <id>: { sha256 } } }`. */
+/** The calls this machine kept, by id, with the digest of each as kept and this machine’s seal of both. `{ version: 1, kept: { <id>: { sha256, seal } } }`. */
 const KEPT_LEDGER = 'kept.json';
 
 export interface Store {
@@ -449,18 +449,22 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
   }
 
   const ledgerFile = join(depthchartDir, KEPT_LEDGER);
-  /** The calls this machine kept, and the digest of each; empty when there is no ledger or it cannot be read. */
-  async function readLedger(): Promise<Record<string, string>> {
+  /**
+   * The calls this machine kept, each with the digest of the case as kept and this machine's seal
+   * of the two; empty when there is no ledger or it cannot be read. An entry without that seal is
+   * left out: .depthchart can be committed (`git add -f`), and a ledger a repository brings vouches for nothing.
+   */
+  async function readLedger(): Promise<Record<string, { sha256: string; seal: string }>> {
     try {
       const parsed: unknown = JSON.parse(await safeRead(ledgerFile, DATA_FILE_BYTES));
       const kept = typeof parsed === 'object' && parsed !== null ? (parsed as { kept?: unknown }).kept : undefined;
       if (typeof kept !== 'object' || kept === null) return {};
-      const digests: Record<string, string> = Object.create(null);
+      const entries: Record<string, { sha256: string; seal: string }> = Object.create(null);
       for (const [id, entry] of Object.entries(kept)) {
-        const sha256 = typeof entry === 'object' && entry !== null ? (entry as { sha256?: unknown }).sha256 : undefined;
-        if (isValidId(id) && typeof sha256 === 'string') digests[id] = sha256;
+        const { sha256, seal } = typeof entry === 'object' && entry !== null ? (entry as { sha256?: unknown; seal?: unknown }) : {};
+        if (isValidId(id) && typeof sha256 === 'string' && typeof seal === 'string' && sealer.verifyKept(id, sha256, seal)) entries[id] = { sha256, seal };
       }
-      return digests;
+      return entries;
     } catch {
       return {};
     }
@@ -471,9 +475,8 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
     ledgerWrites = ledgerWrites
       .catch(() => undefined)
       .then(async () => {
-        const digests = await readLedger();
-        digests[id] = sha256;
-        const kept = Object.fromEntries(Object.entries(digests).map(([key, digest]) => [key, { sha256: digest }]));
+        const kept = await readLedger();
+        kept[id] = { sha256, seal: sealer.sealKept(id, sha256) };
         await writeAtomic(ledgerFile, JSON.stringify({ version: 1, kept }, null, 2));
       });
     return ledgerWrites;
@@ -505,9 +508,9 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
     async readCall(id) {
       const kept = (await casesAreLinked()) ? null : await readIfPresent(casePath(projectDir, id), true);
       if (kept) {
-        const digest = (await readLedger())[id];
+        const noted = (await readLedger())[id];
         // the digest is of the file as kept, before anything is scrubbed on the way out
-        return { ...kept, recording: scrubbed(kept.recording, secrets()), keptHere: digest !== undefined && digest === keptDigest(kept.recording) };
+        return { ...kept, recording: scrubbed(kept.recording, secrets()), keptHere: noted !== undefined && noted.sha256 === keptDigest(kept.recording) };
       }
       const own = await ownRecordingPath(id);
       const stored = own ? await readIfPresent(own, false) : null;
