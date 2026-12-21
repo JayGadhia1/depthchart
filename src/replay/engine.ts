@@ -608,8 +608,9 @@ export function createEngine(deps: EngineDeps): Engine {
   async function prepare(call: StoredCall | null, conversations: () => Promise<ConversationIndex>): Promise<Prepared> {
     const rec = call?.recording;
     if (!call || !rec) return { reason: 'the recorded call could not be read' };
-    // a recording the folder came with is held to a kept case's rules: anyone could have written either
-    const unvouched = call.kept || call.fromRepository === true;
+    // a case this machine kept, as its sealed ledger says (keptHere), is its own recording; one it did not keep, or a
+    // recording the folder came with, is held to a kept case's rules: anyone could have written either
+    const unvouched = (call.kept && call.keptHere !== true) || call.fromRepository === true;
     if (!continues(rec) || rec.response.status >= 400) return { rec, kept: unvouched, fromCaseTurn: false, notes: [], rebuilt: false };
     const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall, unvouched);
     if (!rebuilt.ok) return { reason: rebuilt.reason };

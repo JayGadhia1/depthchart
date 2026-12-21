@@ -1823,6 +1823,30 @@ describe('retryDelay', () => {
   });
 });
 
+describe('a case this machine kept (test A2, N1)', () => {
+  it('is costed as the recording it was, with no word about a repository; a case it did not keep is a kept case', async () => {
+    const big = 'All about tents and pegs. '.repeat(400);
+    const mine = recording('openai.chat', big, { usage: { inputTokens: 2600, outputTokens: 50, estimated: false } });
+    const asRecorded = await world([mine]);
+    const own = await asRecorded.engine.estimate(asRecorded.groupId, [mine.id], [target('openai')]);
+    const kept = await world([mine]);
+    await createStore(kept.dir).keep(mine.id, 'support');
+    const keptHere = await kept.engine.estimate(kept.groupId, [mine.id], [target('openai')]);
+    expect(keptHere).toMatchObject({ requests: 1, fromCases: 0, cannotReplay: [] });
+    expect(keptHere.perTarget[0].upToUsd).toBe(own.perTarget[0].upToUsd);
+    // the same case brought by a repository, no ledger of this machine's: a kept case, said and costed as one
+    const brought = await world([], { cases: [mine] });
+    const theirs = await brought.engine.estimate(brought.groupId, [mine.id], [target('openai')]);
+    expect(theirs).toMatchObject({ requests: 1, fromCases: 1 });
+    // edited after it was kept: no longer what this machine kept
+    const file = join(kept.dir, 'depthchart', 'cases', `${mine.id}.json`);
+    const json = JSON.parse(await readFile(file, 'utf8'));
+    json.usage.inputTokens = 3;
+    await writeFile(file, JSON.stringify(json));
+    expect(await kept.engine.estimate(kept.groupId, [mine.id], [target('openai')])).toMatchObject({ fromCases: 1 });
+  });
+});
+
 describe('Responses conversations kept at the provider (0.3, test B I1, I2)', () => {
   /** A Responses call whose answer has its own ids, as a real provider's has. */
   function turn(input: unknown, responseId: string, answer: string, extra: Record<string, unknown> = {}, output: unknown[] = []) {
@@ -1947,11 +1971,13 @@ describe('Responses conversations kept at the provider (0.3, test B I1, I2)', ()
     const w = await world([r1, r2]);
     await createStore(w.dir).keep(r1.id, 'support');
     const kept = await w.engine.estimate(w.groupId, [r2.id], [target('openai')]);
-    expect(kept).toMatchObject({ requests: 1, rebuilt: 1, cannotReplay: [], fromCases: 0, fromCaseTurns: 1 });
-    // costed as a kept case: its worst case takes every byte it sends as a token
+    // a turn this machine kept, as its sealed ledger says, is this machine's own: no word about a repository (test A2, N1)
+    expect(kept).toMatchObject({ requests: 1, rebuilt: 1, cannotReplay: [], fromCases: 0, fromCaseTurns: 0 });
     const asRecorded = await world([r1, r2]);
     const local = await asRecorded.engine.estimate(asRecorded.groupId, [r2.id], [target('openai')]);
     expect(local).toMatchObject({ fromCases: 0, fromCaseTurns: 0 });
+    // and it is costed as the recording it was
+    expect(kept.perTarget[0].upToUsd).toBe(local.perTarget[0].upToUsd);
     // the turn this machine kept is said to come from depthchart/cases, never from the recordings
     const { results } = await replay(w, [target('openai', 'fake-kept-turn')], [r2.id]);
     expect(results[0].notCarriedOver).toContain(

@@ -2144,14 +2144,13 @@ it('replay says when calls continue a conversation kept at the provider, written
   expect(t.text()).not.toContain('cannot be replayed');
   expect(fake.seen).toHaveLength(2);
 
-  // the first turn kept as a test case: the second is still written out, costed as a kept case, and said so (round 3, N1)
+  // the first turn kept as a test case on this machine: the second is still written out, as this machine's own, with no word about a repository (round 3, N1; test A2, N1)
   const kept = (await readdir(join(dir, '.depthchart', 'recordings'), { recursive: true })).filter((name) => name.endsWith('.json')).sort()[0];
   await store.keep(kept.split(/[\\/]/).at(-1)!.replace(/\.json$/, ''), 'support');
   const again = terminal({ env: { OPENAI_API_KEY: KEY } });
   expect(await main(['replay', 'support', '--dir', dir, '--on', 'openai:fake-other', '--yes', ...upstreams], again.io)).toBe(0);
-  expect(again.out).toContain(
-    '1 call recorded here is written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats it as a kept case.',
-  );
+  expect(again.out).toContain('1 call continues a conversation kept at the provider: Depth Chart wrote it out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.');
+  expect(again.text()).not.toContain('which a repository can carry');
 });
 
 it('the depth chart names the recorded model\'s provider when a model replayed on has the same id', async () => {

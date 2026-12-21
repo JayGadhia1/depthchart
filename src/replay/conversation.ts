@@ -123,7 +123,7 @@ export type Rebuilt =
       ok: true;
       /** The call with its whole conversation in `input`, and no previous_response_id. */
       rec: Recording;
-      /** Some earlier turn is a kept case, or a recording the folder came with, a file anyone could have written: the call is costed as a kept case. */
+      /** Some earlier turn is a kept case this machine did not keep, or a recording the folder came with, a file anyone could have written: the call is costed as a kept case. */
       fromKept: boolean;
       /** What to tell the user about the request sent, for the answer's notes. */
       notes: string[];
@@ -198,7 +198,7 @@ export async function rebuildConversation(
       if (earlier!.fromRepository) turns.repoCount += 1;
       else if (earlier!.kept) turns.keptCount += 1;
       else turns.count += 1;
-      turns.fromKept ||= trustOf(earlier!) !== 0;
+      turns.fromKept ||= trustOf(earlier!) === 2;
       const before = await inputOf(turn, depth + 1, new Set([...seen, entry.callId]));
       if (isString(before)) return before;
       history.push(...before);
@@ -229,7 +229,7 @@ export async function rebuildConversation(
       if (earlier!.fromRepository) turns.repoItems += 1;
       else if (earlier!.kept) turns.keptItems += 1;
       else turns.items += 1;
-      turns.fromKept ||= trustOf(earlier!) !== 0;
+      turns.fromKept ||= trustOf(earlier!) === 2;
       const { input: resolved, reasoning, problem } = asInput(found);
       if (problem) return problem;
       if (reasoning) turns.reasoning = true;
