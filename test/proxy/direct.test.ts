@@ -1,0 +1,64 @@
+// What Depth Chart sends to this machine goes straight there, even when Node's fetch is told to
+// send everything through a proxy (NODE_USE_ENV_PROXY=1 or --use-env-proxy, with HTTP_PROXY): a
+// request to its own server, the demo's fake provider or a gateway on 127.0.0.1 carries a session
+// token, a key or a prompt, none of which may go to that proxy.
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, expect, it } from 'vitest';
+import { directDispatcher, isLoopbackUrl } from '../../src/proxy/direct.js';
+
+const servers: http.Server[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) await new Promise((resolve) => (server.closeAllConnections(), server.close(resolve)));
+});
+
+async function listen(handler: http.RequestListener): Promise<number> {
+  const server = http.createServer(handler);
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return (server.address() as AddressInfo).port;
+}
+
+/** A proxy that answers everything itself, 599 with a Via header, and notes what it was handed. */
+async function loggingProxy(): Promise<{ url: string; seen: string[] }> {
+  const seen: string[] = [];
+  const port = await listen((req, res) => {
+    seen.push(`${req.method} ${req.url}`);
+    res.writeHead(599, { via: 'test-proxy' }).end();
+  });
+  servers.at(-1)!.on('connect', (req, socket) => {
+    seen.push(`CONNECT ${req.url}`);
+    socket.destroy();
+  });
+  return { url: `http://127.0.0.1:${port}`, seen };
+}
+
+it('sends to 127.0.0.1 straight, never through the proxy Node’s env proxy names', async () => {
+  const target = await listen((_req, res) => res.end('direct'));
+  const proxy = await loggingProxy();
+  const child = spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/direct-probe.ts', `http://127.0.0.1:${target}`], {
+    env: { ...process.env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxy.url, http_proxy: proxy.url, NO_PROXY: '', no_proxy: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  child.stderr.on('data', (chunk) => (err += chunk));
+  expect(await new Promise((resolve) => child.once('exit', resolve)), err).toBe(0);
+  const lines = out.trim().split('\n');
+  expect(lines.slice(1)).toEqual(['direct 200 -', 'wire 200 -']);
+  // plain fetch shows whether this Node has the env proxy: where it does, the proxy had that one request alone
+  if (lines[0] === 'plain 599 test-proxy') expect(proxy.seen).toEqual([`GET http://127.0.0.1:${target}/plain`]);
+  else {
+    expect(lines[0]).toBe('plain 200 -');
+    expect(proxy.seen).toEqual([]);
+  }
+}, 30_000);
+
+it('knows an address on this machine', () => {
+  for (const url of ['http://127.0.0.1:4664/x', 'http://localhost:9/', 'http://[::1]:80/', 'http://127.1.2.3/', 'http://api.localhost/']) expect(isLoopbackUrl(url), url).toBe(true);
+  for (const url of ['https://api.openai.com/v1', 'http://127.0.0.1.example.com/', 'http://10.0.0.1/', 'not a url']) expect(isLoopbackUrl(url), url).toBe(false);
+  // with no env proxy the dispatcher fetch uses is already direct, and is the one handed out
+  expect(directDispatcher()).toBeDefined();
+});

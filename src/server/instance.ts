@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
+import { directFetch } from '../proxy/direct.js';
 import { DEPTHCHART_DIR } from '../store/paths.js';
 import { safeRead, SMALL_FILE_BYTES } from '../store/safeRead.js';
 import { refuseSymlink, renameOver, writeAtomic } from '../store/store.js';
@@ -147,7 +148,7 @@ export async function probe(port: number, folder: string, waitMs = PROBE_WAIT_MS
     try {
       // one question left open for the whole wait: a busy server answers it once its event loop is free
       // a redirect is not followed: a Depth Chart never sends one, so whatever does is something else
-      const res = await fetch(`http://127.0.0.1:${port}/healthz`, { redirect: 'manual', signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+      const res = await directFetch(`http://127.0.0.1:${port}/healthz`, { redirect: 'manual', signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
       if (!res.ok) {
         await res.body?.cancel().catch(() => undefined);
         return 'other';

@@ -2,6 +2,7 @@
 // `pnpm demo:calls` does with the official OpenAI and Anthropic SDKs, but with fetch alone: the
 // package ships no SDK. Each request body is the one the SDK sends (test/demo/send.test.ts
 // compares them), so the calls are recorded and grouped the same.
+import { directFetch } from '../proxy/direct.js';
 import { LOOKUP_ORDER_TOOL, PROMPTS, type Prompt } from './prompts.js';
 
 /** How many calls the sample app makes: one for each input of each prompt. */
@@ -55,7 +56,7 @@ export async function sendSampleCalls(url: string, opts: { key: string; signal?:
       const { path, headers, body } = sampleRequest(prompt, input, opts.key);
       let res: Response;
       try {
-        res = await fetch(`${url}${path}`, {
+        res = await directFetch(`${url}${path}`, {
           method: 'POST',
           headers: { ...headers, 'content-type': 'application/json' },
           body: JSON.stringify(body),

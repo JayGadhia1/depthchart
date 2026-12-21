@@ -8,6 +8,7 @@ import { startFakeProvider, type FakeProvider, type FakeProviderOptions } from '
 import { DEMO_PRICES } from '../demo/prices.js';
 import { SAMPLE_CALLS, sendSampleCalls } from '../demo/send.js';
 import { DEMO_FAKE_OPTIONS, DEMO_KEY, dropProviderVariables, setDemoKeys } from '../demo/settings.js';
+import { directFetch, noProxyForLoopback } from '../proxy/direct.js';
 import { AlreadyRunningError } from '../server/instance.js';
 import { PortInUseError, startServer, type RunningServer } from '../server/server.js';
 import { holdsData, upgradeNotice } from '../store/legacy.js';
@@ -84,7 +85,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 /** The calls the server holds and the prompts they make, from its API, as the app reads them. */
 async function recorded(server: RunningServer): Promise<{ calls: number; prompts: number }> {
-  const res = await fetch(`${server.url}/api/groups`, { headers: { 'x-depthchart-token': server.token } });
+  const res = await directFetch(`${server.url}/api/groups`, { headers: { 'x-depthchart-token': server.token } });
   if (!res.ok) throw new Error(`the demo's server answered ${res.status}`);
   const groups = (await res.json()) as Array<{ calls: number }>;
   return { calls: groups.reduce((n, group) => n + group.calls, 0), prompts: groups.filter((group) => group.calls > 0).length };
@@ -110,6 +111,9 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
   // Nothing the demo runs may read a real key or a provider's real address: not its server, not the
   // provider libraries, not a program it starts (the browser). Its own key is made up.
   dropProviderVariables(io.env ?? process.env);
+  // Everything it sends stays on this machine: each request to 127.0.0.1 connects directly
+  // (directFetch), and, should one not, Node's env proxy still passes this machine by.
+  noProxyForLoopback(io.env ?? process.env);
 
   let dir: string;
   /** Made here: taken away again when the demo cannot start in it. */

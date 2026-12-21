@@ -130,3 +130,73 @@ it('records, replays and stops, reaching nothing but its own fake provider, with
     await new Promise((done) => trap.close(done));
   }
 }, 120_000);
+
+it('sends nothing to the proxy Node’s env proxy names: every request it makes to this machine goes there directly', async () => {
+  // a proxy that notes what it is handed and passes nothing on
+  const handed: string[] = [];
+  const proxy = http.createServer((req, res) => {
+    handed.push(`${req.method} ${req.url} token=${req.headers['x-depthchart-token'] ? 'yes' : 'no'}`);
+    res.writeHead(599, { via: 'test-proxy' }).end();
+  });
+  proxy.on('connect', (req, socket) => {
+    handed.push(`CONNECT ${req.url}`);
+    socket.destroy();
+  });
+  await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done));
+  const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  const dir = await tmpDir();
+  const home = await tmpDir();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: home,
+    APPDATA: home,
+    // Node's env proxy, on: fetch and node:http send through HTTP_PROXY whatever NO_PROXY does not name
+    NODE_USE_ENV_PROXY: '1',
+    HTTP_PROXY: proxyUrl,
+    http_proxy: proxyUrl,
+    HTTPS_PROXY: proxyUrl,
+    https_proxy: proxyUrl,
+    NO_PROXY: '',
+    no_proxy: '',
+  };
+  const child = spawn(process.execPath, [CLI, 'demo', '--no-open', '--dir', dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
+  try {
+    await waitFor(() => stdout.includes('Press Ctrl+C to stop.') || child.exitCode !== null, 60_000);
+    expect(stdout, stderr).toContain('Press Ctrl+C to stop.');
+    const url = /^ {2}UI: +(http:\/\/127\.0\.0\.1:\d+)$/m.exec(stdout)![1];
+    const token = /<meta name="depthchart-token" content="([^"]+)">/.exec(await (await fetch(url)).text())![1];
+    const api = async (path: string, body?: unknown) =>
+      readJson(
+        await fetch(url + path, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: { 'x-depthchart-token': token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      );
+    const groups = await api('/api/groups');
+    const invoice = groups.find((g: { name: string }) => g.name.startsWith('Extract the invoice fields'));
+    // a replay at every provider: the replay engine's requests to the fake too
+    const targets = [{ provider: 'openai', model: 'fake-terse' }, { provider: 'anthropic', model: 'fake-wordy' }, { provider: 'google', model: 'fake-small' }];
+    const estimate = await api('/api/runs/estimate', { groupId: invoice.id, targets });
+    const run = await api('/api/runs', { confirm: estimate.confirm });
+    const view = await waitFor(async () => {
+      const current = await api(`/api/runs/${run.id}`);
+      return current.run.status === 'running' ? null : current;
+    }, 20_000);
+    expect(view.run.counts).toMatchObject({ total: 9, ok: 9, error: 0 });
+    if (process.platform === 'win32') child.kill();
+    else child.kill('SIGINT');
+    await exited;
+    expect(handed).toEqual([]);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await new Promise((done) => proxy.close(done));
+  }
+}, 120_000);

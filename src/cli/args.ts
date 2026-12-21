@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_CAP, MAX_CAP, MAX_MODEL_LENGTH, MAX_TARGETS } from '../replay/engine.js';
+import { isLoopback } from '../proxy/direct.js';
 import { makeTarget, type Target, type TargetProvider } from '../replay/types.js';
 import type { FeedbackKind } from '../shared/feedback.js';
 import { CliUsageError, shown } from './io.js';
@@ -69,15 +70,7 @@ export function upstream(value: string, name: string): string {
   return value;
 }
 
-/**
- * A URL's host name that can only mean this machine: localhost and its sub-names, an IPv4
- * address in 127.0.0.0/8, or [::1]. A name that merely starts with "127." is someone else's.
- */
-export function isLoopback(hostname: string): boolean {
-  if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]') return true;
-  const parts = hostname.split('.');
-  return parts.length === 4 && parts[0] === '127' && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-}
+export { isLoopback };
 
 function portOf(text: string): number {
   const port = /^\d+$/.test(text) ? Number(text) : NaN;

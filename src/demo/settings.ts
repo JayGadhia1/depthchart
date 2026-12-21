@@ -2,6 +2,7 @@
 // `pnpm demo:replay` in the repository (scripts/demo.ts). Every provider's address is the fake
 // provider on this machine (fake.ts), and every key is made up. Nothing here reads a key or an
 // address from the environment or from a file.
+import { directFetch } from '../proxy/direct.js';
 import { ENV_NAMES } from '../replay/keys.js';
 import type { FakeProviderOptions } from './fake.js';
 
@@ -45,7 +46,7 @@ export function dropProviderVariables(env: NodeJS.ProcessEnv): void {
  */
 export async function setDemoKeys(server: { url: string; token: string }): Promise<void> {
   for (const provider of Object.keys(ENV_NAMES)) {
-    const res = await fetch(`${server.url}/api/keys`, {
+    const res = await directFetch(`${server.url}/api/keys`, {
       method: 'POST',
       headers: { 'x-depthchart-token': server.token, 'content-type': 'application/json' },
       body: JSON.stringify({ provider, key: DEMO_KEY }),
