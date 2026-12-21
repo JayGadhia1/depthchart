@@ -179,6 +179,8 @@ export interface PromptsNow {
   heldBy(groupId: string): string | undefined;
   call(id: string): { groupId: string } | undefined;
   groups(): Array<{ id: string; name: string }>;
+  /** A prompt kept with no calls until the calls it would hold are trusted: its runs stay where they are. */
+  awaitingTrust?(groupId: string): boolean;
 }
 
 /** Runs a notice names, at most. */
@@ -196,7 +198,7 @@ export async function refileRuns(store: RunStore, prompts: PromptsNow): Promise<
   const names = new Map(prompts.groups().map((group) => [group.id, group.name]));
   const scattered: Array<{ run: RunFile; prompts: number }> = [];
   for (const run of await store.listRuns()) {
-    if (run.status === 'running' || run.groupId === '' || prompts.heldBy(run.groupId) !== undefined) continue;
+    if (run.status === 'running' || run.groupId === '' || prompts.heldBy(run.groupId) !== undefined || prompts.awaitingTrust?.(run.groupId)) continue;
     const holders = new Set(run.callIds.flatMap((id) => prompts.call(id)?.groupId ?? []));
     const { spreadNoticed, ...rest } = run;
     try {

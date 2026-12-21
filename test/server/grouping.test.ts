@@ -1,8 +1,9 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { afterEach, expect, it } from 'vitest';
 import { promptName } from '../../src/group/names.js';
 import type { CallSummary, GroupSummary, ListedRun, Recording, RunFile, ServerEvent } from '../../src/shared/types.js';
 import { createRunStore } from '../../src/replay/runs.js';
-import { newRecordingId } from '../../src/store/paths.js';
+import { newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
 import { post, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
@@ -209,4 +210,39 @@ it('a run whose calls a start put in several prompts is left as it was, and a no
   expect((await readJson(await s.api('/api/status'))).notices.filter((x: { message: string }) => x.message.includes(run.id))).toEqual([]);
   expect(notices()).toEqual([]);
   expect(await createRunStore(dir).readRun(run.id)).toMatchObject({ groupId: OLD_ID, groupName: 'Customer questions' });
+});
+
+// parts 1 and 4 joined: 0.2.x sealed nothing, so an upgraded folder's calls count as come with it until trusted
+it('upgrading: a prompt the user renamed keeps its name, and its run stays filed under it, until trusting brings its calls back', async () => {
+  s = await startStack();
+  await api('POST', '/api/keys', { provider: 'openai', key: KEY });
+  const parcels = await record(PARCELS, ['Where is order 7?', 'Where is order 8?']);
+  await api('PATCH', `/api/groups/${parcels.id}`, { name: 'Parcel lookup' });
+  const run = await replay(parcels.id);
+  const dir = s.dir;
+  await s.close();
+  s = undefined;
+  // as 0.2.x left the folder: no seals, and a groups file it wrote
+  const store = createStore(dir);
+  for (const { recording } of (await store.loadAll()).calls) {
+    const file = recordingPath(dir, recording.id);
+    const { seal: _seal, ...unsealed } = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify(unsealed));
+  }
+  await store.writeGroupsFile({ ...(await store.readGroupsFile()), writtenBy: '0.2.3' });
+
+  s = await startStack({ dir });
+  await api('POST', '/api/keys', { provider: 'openai', key: KEY });
+  const { body: before } = await api<GroupSummary[]>('GET', '/api/groups');
+  expect(before.every((group) => group.fromRepository)).toBe(true);
+  // the run is not moved to the prompt of the calls that wait to be trusted
+  expect(await createRunStore(dir).readRun(run.id)).toMatchObject({ groupId: parcels.id, groupName: 'Parcel lookup' });
+  expect(s.events.filter((e) => e.type === 'notice' && /named|holds no calls/.test(e.message))).toEqual([]);
+
+  const { body: trust } = await api<{ recordings: number; refused: string | null }>('GET', '/api/trust');
+  expect(trust).toEqual({ recordings: 2, refused: null });
+  expect((await api('POST', '/api/trust', { recordings: 2 })).status).toBe(200);
+  const { body: after } = await api<GroupSummary[]>('GET', '/api/groups');
+  expect(after).toMatchObject([{ id: parcels.id, name: 'Parcel lookup', calls: 2 }]);
+  expect((await api<ListedRun[]>('GET', '/api/runs')).body).toMatchObject([{ id: run.id, groupId: parcels.id, heldBy: parcels.id }]);
 });

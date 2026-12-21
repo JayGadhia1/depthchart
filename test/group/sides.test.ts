@@ -94,6 +94,66 @@ it('a catch-all 0.2.x keyed by its exact text, renamed by the user, is taken ove
   expect(saved.groups.find((group) => group.id === 'c-0a0a0a0a01')!.catchAllKey!.startsWith('repository:')).toBe(false);
 });
 
+// 0.2.x sealed nothing, so on the first start of 0.3.0 every call an upgraded folder holds counts as
+// come with the folder, until the user trusts them. The prompts it saved, and the names the user gave
+// them, must still be there when they do.
+it('upgrading: a prompt 0.2.x saved keeps its id and the name the user gave it until its calls are trusted, and new calls join it meanwhile', async () => {
+  const classify =
+    'Classify the customer message into exactly one intent from this list: refund, replacement, order_status, account_access, product_question, other. Reply with the intent label on the first line and a one-sentence reason on the second line. Do not write anything else.';
+  const exemplar = { kind: 'openai.chat' as const, toolNames: [], source: 'system' as const, system: classify, firstUser: '' };
+  await store.writeGroupsFile(
+    older([
+      { id: 'g-66c50f48fb', name: 'Classify intent', type: 'auto', exemplar },
+      // a catch-all the user renamed, under a short system prompt
+      { id: 'c-0a0a0a0a01', name: 'Bedtime story', type: 'catch-all', catchAllKey: `openai.chat\n\n${STORY}` },
+    ]),
+  );
+  const recs = [chatRec(classify, 'Where is my refund?'), chatRec(classify, 'My order never came'), chatRec(STORY, 'Continue the story 0'), chatRec(STORY, 'Continue the story 1')];
+  const notices: string[] = [];
+  const first = createGrouper(store, { notice: (message) => notices.push(message) });
+  await first.load(recs.map(theirs));
+  // listed as the folder's own prompts, and nothing said about the user's names
+  expect(first.groups().every((group) => group.fromRepository)).toBe(true);
+  expect(notices).toEqual([]);
+  // the user's prompts are kept, with no calls, for when the calls are trusted
+  const saved = await store.readGroupsFile();
+  expect(saved.groups.filter((group) => !group.id.startsWith('r')).map((group) => [group.id, group.name])).toEqual([
+    ['g-66c50f48fb', 'Classify intent'],
+    ['c-0a0a0a0a01', 'Bedtime story'],
+  ]);
+  // a call recorded now, on this machine, joins the user's prompt under its name
+  const freshRec = chatRec(classify, 'Can I swap the size?');
+  const fresh = await first.assign(freshRec);
+  expect(fresh.groupId).toBe('g-66c50f48fb');
+  expect(first.groups().find((group) => group.id === 'g-66c50f48fb')).toMatchObject({ name: 'Classify intent', calls: 1 });
+
+  // trusted: the calls are this machine's again, in the prompts the user named
+  const trusted = createGrouper(store, { notice: (message) => notices.push(message) });
+  await trusted.load([...recs, freshRec].map(ours));
+  const byId = new Map(trusted.groups().map((group) => [group.id, group]));
+  expect(byId.get('g-66c50f48fb')).toMatchObject({ name: 'Classify intent', calls: 3 });
+  expect(byId.get('c-0a0a0a0a01')).toMatchObject({ name: 'Bedtime story', calls: 2 });
+  expect(trusted.groups().some((group) => group.fromRepository)).toBe(false);
+  expect(notices).toEqual([]);
+});
+
+it('upgrading: a prompt the app named with the header, renamed by the user, waits for its calls too', async () => {
+  const rec: Recording = { ...chatRec(STORY, 'Continue the story 0'), promptName: 'tickets' };
+  const made = createGrouper(store);
+  await made.load([ours(rec)]);
+  const [group] = made.groups();
+  await made.rename(group.id, 'Ticket summaries');
+  await store.writeGroupsFile({ ...(await store.readGroupsFile()), writtenBy: '0.2.3' });
+
+  const first = createGrouper(store);
+  await first.load([theirs(rec)]);
+  expect(first.groups().map((x) => x.fromRepository)).toEqual([true]);
+  expect((await store.readGroupsFile()).groups.find((x) => x.id === group.id)?.name).toBe('Ticket summaries');
+  const trusted = createGrouper(store);
+  await trusted.load([ours(rec)]);
+  expect(trusted.groups()).toMatchObject([{ id: group.id, name: 'Ticket summaries', calls: 1 }]);
+});
+
 it('a prompt of the folder’s calls that an upgrade empties is reported only when a person named it, its mark taken out', async () => {
   // what an older version made of two identical messages under STORY, on the folder's side of the line
   const exemplar = { kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: STORY, firstUser: AGAIN, fromRepository: true as const };

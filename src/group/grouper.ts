@@ -67,6 +67,8 @@ export interface Grouper {
   move(ids: string[], toGroupId: string): Promise<void>;
   /** The ids of the calls that came with the folder (see StoredCall.fromRepository). */
   fromRepository(): string[];
+  /** A prompt an earlier version saved, kept with no calls until the calls it would hold, which came with the folder, are trusted. */
+  awaitingTrust(groupId: string): boolean;
   markKept(id: string): void;
   /** Forgets deleted calls. A group left with no calls is dropped, with every copy of its text. */
   remove(ids: string[]): Promise<void>;
@@ -491,6 +493,14 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
   /** While loading: the groups a person named, under their originOf, and those a loaded call came from. */
   let origins: Map<string, Group[]> | undefined;
   const cameFrom = new Set<Group>();
+  /**
+   * While loading: every saved group on this machine's side of the line, under its originOf. An
+   * earlier version sealed nothing, so after an upgrade its calls count as come with the folder
+   * until the user trusts them; the groups they would join on this side are kept, with no calls,
+   * in `awaitingTrust`, so that trusting them finds their ids, names and merges where they were.
+   */
+  let ownSaved: Map<string, Group[]> | undefined;
+  const awaitingTrust = new Set<Group>();
 
   /** The name each group was to have, before a number made it unique. */
   const wanted = new WeakMap<Group, string>();
@@ -755,6 +765,14 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     }
     const parts: GroupParts = fromRepository ? { ...extractGroupParts(rec), fromRepository: true } : extractGroupParts(rec);
     const specific = underSpecificSystem(parts);
+    // the group it would join were it this machine's, as it may be once trusted
+    if (fromRepository && ownSaved) {
+      const { fromRepository: _side, ...own } = parts;
+      for (const key of originsOf(own, specific)) for (const group of ownSaved.get(key) ?? []) awaitingTrust.add(group);
+      const promptName = cleanName(rec.promptName);
+      const named = promptName ? byId.get(promptGroupId(promptName)) : undefined;
+      if (named) awaitingTrust.add(named);
+    }
     // a call the person moved left its prompt by their hand, not by the rules
     if (origins && origins.size > 0 && registry.moved[rec.id] === undefined) {
       for (const key of originsOf(parts, specific)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
@@ -796,6 +814,8 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
   const prune = (): boolean => {
     const before = JSON.stringify(registry);
     const live = new Set([...entries.values()].map((entry) => resolve(entry.groupId)));
+    // kept for calls waiting to be trusted, with the group each is merged into
+    for (const group of awaitingTrust) live.add(resolve(group.id));
     registry.groups = registry.groups.filter((group) => live.has(resolve(group.id)));
     const ids = new Set(registry.groups.map((group) => group.id));
     for (const [from, into] of Object.entries(registry.merged)) {
@@ -866,9 +886,14 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const named = upgraded ? registry.groups.filter((group) => registry.merged[group.id] === undefined && namedByHand(group)) : [];
       origins = new Map();
       for (const group of named) push(origins, originOf(group), group);
+      awaitingTrust.clear();
+      ownSaved = new Map();
+      // a prompt the app named is found by its name's own id instead (see place)
+      for (const group of registry.groups) if (!isRepositoryGroup(group.id) && group.type !== 'named') push(ownSaved, originOf(group), group);
       cameFrom.clear();
       for await (const call of calls) place(call.recording, call.kept, call.fromRepository === true);
       origins = undefined;
+      ownSaved = undefined;
       const made = registry.groups.slice(saved);
       prune();
       renumber(made);
@@ -984,6 +1009,11 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
         if (entry.summary.kept) await store.setCaseGroup(id, to.name);
       }
       await persist();
+    },
+
+    awaitingTrust(groupId) {
+      const group = byId.get(resolve(groupId));
+      return group !== undefined && [...awaitingTrust].some((held) => resolve(held.id) === group.id);
     },
 
     fromRepository() {
