@@ -24,8 +24,17 @@ const DIR = { dir: { type: 'string' } } as const;
 const UPSTREAMS = { 'openai-upstream': { type: 'string' }, 'anthropic-upstream': { type: 'string' } } as const;
 /** Where replays on Google go: start's and run's server replays from the app, and replay itself. */
 const GOOGLE_UPSTREAM = { 'google-upstream': { type: 'string' } } as const;
-const googleUpstreamOf = (values: { 'google-upstream'?: string }) =>
-  values['google-upstream'] === undefined ? null : upstream(values['google-upstream'], '--google-upstream');
+/** An http or https address ending in /v1beta, as Google's own does: the library sends to the paths after it. */
+function googleUpstreamOf(values: { 'google-upstream'?: string }): string | null {
+  const given = values['google-upstream'];
+  if (given === undefined) return null;
+  const value = upstream(given, '--google-upstream');
+  const url = new URL(value);
+  // origin and path only: user info or a query can carry a key
+  const said = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  if (!/\/v1beta\/?$/.test(url.pathname)) throw new CliUsageError(`--google-upstream must end in /v1beta, as Google’s own address does: got ${shown(said)}`);
+  return value;
+}
 const JSON_OUT = { json: { type: 'boolean' } } as const;
 const HELP = { help: { type: 'boolean' } } as const;
 

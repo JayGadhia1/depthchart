@@ -214,10 +214,17 @@ it('start and run take --google-upstream as replay does: where replays on Google
   expect(parseCliArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
   expect(parseRunArgs(['--', 'node'], '/work').googleUpstream).toBeNull();
   expect(parseRunArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta', '--', 'node'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
-  for (const bad of ['file:///etc/passwd', 'not a url']) {
+  // an address that does not end in /v1beta, as Google's own does, would send to paths Google does not serve (release review I3)
+  for (const bad of ['file:///etc/passwd', 'not a url', 'http://127.0.0.1:4962', 'http://127.0.0.1:4962/v1', 'https://gateway.example/v1beta/models']) {
     expect(() => parseCliArgs(['--google-upstream', bad], '/work'), bad).toThrow(CliUsageError);
     expect(() => parseRunArgs(['--google-upstream', bad, '--', 'node'], '/work'), bad).toThrow(CliUsageError);
+    expect(() => parseReplayArgs(['g', '--on', 'google:m', '--google-upstream', bad], '/work'), bad).toThrow(CliUsageError);
   }
+  expect(() => parseCliArgs(['--google-upstream', 'http://127.0.0.1:4962'], '/work')).toThrow(
+    '--google-upstream must end in /v1beta, as Google’s own address does: got http://127.0.0.1:4962',
+  );
+  // a gateway's path in front of it, and a final slash, are fine
+  expect(parseCliArgs(['--google-upstream', 'https://gateway.example/google/v1beta/'], '/work').googleUpstream).toBe('https://gateway.example/google/v1beta/');
   for (const section of ['start', 'run'] as const) {
     expect(helpFor(section), section).toContain('--google-upstream <url>');
   }

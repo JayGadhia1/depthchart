@@ -26,7 +26,7 @@ Options:
 | `--dir <path>` | all but feedback | The project folder, which must exist; the current folder by default. |
 | `--openai-upstream <url>` | start, run, replay | Where OpenAI-format calls go, for example an OpenAI-compatible gateway. The provider's own address by default (for `run`, the app's own `OPENAI_BASE_URL` if it has one). |
 | `--anthropic-upstream <url>` | start, run, replay | The same for Anthropic. An address ending in `/v1` is taken as the API's root. |
-| `--google-upstream <url>` | start, run, replay | Where replays on Google go, an address ending in `/v1beta`; Google's own by default. |
+| `--google-upstream <url>` | start, run, replay | Where replays on Google go: an address ending in `/v1beta` (any other is refused); Google's own by default. |
 | `--no-open` | start, feedback | Do not open the browser. |
 | `--on <provider:model>` | replay | A model to replay on; the provider is `openai`, `anthropic` or `google`. Up to three. |
 | `--limit <n>` | replay | Replay only the n newest calls that can be replayed. |
