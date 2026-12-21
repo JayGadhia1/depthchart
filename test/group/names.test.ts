@@ -268,34 +268,38 @@ it('on a clone, a kept case carrying the name an older version gave its catch-al
 
 // ---- scale: numbering the names of thousands of prompts that share one
 
+const letters = (i: number) => Array.from({ length: 4 }, (_, k) => String.fromCharCode(97 + (Math.floor(i / 26 ** k) % 26))).join('');
 /** A different customer in each call's system prompt, after a first sentence they all share: one prompt per customer, one name. */
-const perCustomer = (n: number) => {
-  const letters = (i: number) => Array.from({ length: 4 }, (_, k) => String.fromCharCode(97 + (Math.floor(i / 26 ** k) % 26))).join('');
-  return Array.from({ length: n }, (_, i) =>
-    chatRec(`You are the support assistant for Acme Outdoor Gear. Customer ${letters(i)} asked about an order.`, 'Where is it?'),
-  );
-};
+const perCustomer = (n: number) =>
+  Array.from({ length: n }, (_, i) => chatRec(`You are the support assistant for Acme Outdoor Gear. Customer ${letters(i)} asked about an order.`, 'Where is it?'));
+/** The same prompts with the customer in the first sentence: as many names as prompts. */
+const perCustomerNamed = (n: number) =>
+  Array.from({ length: n }, (_, i) => chatRec(`You are the support assistant for customer ${letters(i)} of Acme Outdoor Gear. They asked about an order.`, 'Where is it?'));
 
-it('a start that numbers thousands of prompts sharing one name takes about 4 times as long for 4 times as many', async () => {
+it('a start that numbers 6,000 prompts sharing one name costs about what it costs when their names differ', async () => {
   const nothing = { version: 1 as const, groups: [], moved: {}, merged: {} };
   const bare = () => createGrouper({ readGroupsFile: async () => nothing, writeGroupsFile: async () => {}, setCaseGroup: async () => {} } as unknown as Store);
-  const loadTime = async (recs: Recording[]) => {
-    const calls = recs.map((recording) => ({ recording, kept: false }));
-    let best = Infinity;
-    let grouper = bare();
-    for (let round = 0; round < 3; round += 1) {
-      grouper = bare();
-      const started = performance.now();
-      await grouper.load(calls);
-      best = Math.min(best, performance.now() - started);
-    }
-    return { best, grouper };
+  const clashing = perCustomer(6000).map((recording) => ({ recording, kept: false }));
+  const distinct = perCustomerNamed(6000).map((recording) => ({ recording, kept: false }));
+  const timed = async (calls: typeof clashing) => {
+    const grouper = bare();
+    const started = performance.now();
+    await grouper.load(calls);
+    return { ms: performance.now() - started, grouper };
   };
-  const small = await loadTime(perCustomer(1500));
-  const large = await loadTime(perCustomer(6000));
-  const names = large.grouper.groups().map((x) => x.name);
+  // timed in turn, the fastest of three each, so a machine loaded by other work slows both alike
+  const withClashes: number[] = [];
+  const without: number[] = [];
+  let last = bare();
+  for (let round = 0; round < 3; round += 1) {
+    const run = await timed(clashing);
+    withClashes.push(run.ms);
+    last = run.grouper;
+    without.push((await timed(distinct)).ms);
+  }
+  const names = last.groups().map((x) => x.name);
   expect(new Set(names).size).toBe(6000);
   expect(names).toContain('You are the support assistant for Acme Outdoor Gear. 6000');
-  // linear: about 4; numbering each name by counting up from 2 again, about 16
-  expect(large.best / small.best).toBeLessThan(8);
+  // about 1; numbering each name by counting up from 2 again took about 14 times as long here
+  expect(Math.min(...withClashes) / Math.min(...without)).toBeLessThan(3);
 }, 120_000);
