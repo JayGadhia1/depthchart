@@ -195,7 +195,7 @@ it('seals what it writes, reads it back as this machine’s, and never hands the
   const r = rec();
   await store.saveRecording(r);
   expect(JSON.parse(await readFile(recordingPath(dir, r.id), 'utf8')).seal).toMatch(/^hmac-sha256:/);
-  expect(await store.readCall(r.id)).toEqual({ recording: r, kept: false });
+  expect(await store.readCall(r.id)).toEqual({ recording: r, kept: false, keptHere: false });
   const { calls } = await store.loadAll();
   expect(calls).toEqual([{ recording: r, kept: false }]);
 });
@@ -248,7 +248,7 @@ it('never takes a recording with no seal for this machine’s on its own, howeve
   const { seal, ...rest } = JSON.parse(await readFile(recordingPath(dir, earlier.id), 'utf8'));
   expect(seal).toMatch(/^hmac-sha256:/);
   expect(rest).toEqual(earlier);
-  expect(await store.readCall(earlier.id)).toEqual({ recording: earlier, kept: false });
+  expect(await store.readCall(earlier.id)).toEqual({ recording: earlier, kept: false, keptHere: false });
   // only the calls named
   expect(await store.readCall(planted.id)).toMatchObject({ fromRepository: true });
   // one already sealed, or no such call: nothing to seal

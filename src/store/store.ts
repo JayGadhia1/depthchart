@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 // The default export, not named imports: tests stub `rename` on this object.
 import fs from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
@@ -51,7 +51,25 @@ export interface StoredCall {
    * it out unless it is asked for, and it is never grouped with this machine's calls.
    */
   fromRepository?: true;
+  /**
+   * A kept case this machine kept: .depthchart/kept.json, which keep writes and git never sees,
+   * holds its digest, and the file still matches it. False for a case a repository brought, or
+   * one edited since; left out where it was not looked for.
+   */
+  keptHere?: boolean;
 }
+
+/**
+ * What a kept case is known by in .depthchart/kept.json: a digest of the recording as kept, its
+ * prompt's name (`group`) left out, which a rename changes. Any other edit changes the digest.
+ */
+export function keptDigest(rec: Recording): string {
+  const { group: _group, ...kept } = rec;
+  return createHash('sha256').update(JSON.stringify(kept)).digest('hex');
+}
+
+/** The calls this machine kept, by id, with the digest of each as kept. `{ version: 1, kept: { <id>: { sha256 } } }`. */
+const KEPT_LEDGER = 'kept.json';
 
 export interface Store {
   init(): Promise<void>;
@@ -427,6 +445,37 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
     return typeof result === 'string' ? null : result;
   }
 
+  const ledgerFile = join(depthchartDir, KEPT_LEDGER);
+  /** The calls this machine kept, and the digest of each; empty when there is no ledger or it cannot be read. */
+  async function readLedger(): Promise<Record<string, string>> {
+    try {
+      const parsed: unknown = JSON.parse(await safeRead(ledgerFile, DATA_FILE_BYTES));
+      const kept = typeof parsed === 'object' && parsed !== null ? (parsed as { kept?: unknown }).kept : undefined;
+      if (typeof kept !== 'object' || kept === null) return {};
+      const digests: Record<string, string> = Object.create(null);
+      for (const [id, entry] of Object.entries(kept)) {
+        const sha256 = typeof entry === 'object' && entry !== null ? (entry as { sha256?: unknown }).sha256 : undefined;
+        if (isValidId(id) && typeof sha256 === 'string') digests[id] = sha256;
+      }
+      return digests;
+    } catch {
+      return {};
+    }
+  }
+  /** One ledger write after another, so two keeps at once both stay. */
+  let ledgerWrites: Promise<void> = Promise.resolve();
+  const noteKept = (id: string, sha256: string) => {
+    ledgerWrites = ledgerWrites
+      .catch(() => undefined)
+      .then(async () => {
+        const digests = await readLedger();
+        digests[id] = sha256;
+        const kept = Object.fromEntries(Object.entries(digests).map(([key, digest]) => [key, { sha256: digest }]));
+        await writeAtomic(ledgerFile, JSON.stringify({ version: 1, kept }, null, 2));
+      });
+    return ledgerWrites;
+  };
+
   return {
     async init() {
       await refuseSymlink(depthchartDir, '.depthchart');
@@ -452,10 +501,14 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
 
     async readCall(id) {
       const kept = (await casesAreLinked()) ? null : await readIfPresent(casePath(projectDir, id), true);
-      if (kept) return { ...kept, recording: scrubbed(kept.recording, secrets()) };
+      if (kept) {
+        const digest = (await readLedger())[id];
+        // the digest is of the file as kept, before anything is scrubbed on the way out
+        return { ...kept, recording: scrubbed(kept.recording, secrets()), keptHere: digest !== undefined && digest === keptDigest(kept.recording) };
+      }
       const own = await ownRecordingPath(id);
       const stored = own ? await readIfPresent(own, false) : null;
-      return stored ? { ...stored, recording: scrubbed(stored.recording, secrets()) } : null;
+      return stored ? { ...stored, recording: scrubbed(stored.recording, secrets()), keptHere: false } : null;
     },
 
     async loadAll() {
@@ -516,7 +569,10 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
       // a kept case is replayed as one of the project's own tests: one the folder came with would pass as such
       if (stored.fromRepository) throw new FromRepositoryError();
       // a case is meant for git: whatever an older build let through stops here (the seal is this machine's business only)
-      await write(target, JSON.stringify(scrubbed({ ...stored.recording, group: groupName }, secrets()), null, 2));
+      const kept = scrubbed({ ...stored.recording, group: groupName }, secrets());
+      await write(target, JSON.stringify(kept, null, 2));
+      // this machine kept it: what lets it be an earlier turn of a conversation recorded here
+      await noteKept(id, keptDigest(kept));
       const size = await sizeOf(source);
       await fs.rm(source, { force: true });
       counted(-size);

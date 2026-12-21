@@ -52,6 +52,8 @@ function estimate(perTarget: Array<Partial<Estimate['perTarget'][number]> & { mo
     fromCases: 0,
     fromRepository: 0,
     undercounted: 0,
+    rebuilt: 0,
+    fromCaseTurns: 0,
     perTarget: perTarget.map(({ model, ...rest }) => ({
       target: target('anthropic', model),
       inputTokens: 100,
@@ -181,9 +183,15 @@ it('names the provider of two models with one id, in the estimate’s table and 
   expect(html).toContain('>fake-terse</td>');
 });
 
+it('says by the cap that it counts retries too (0.3)', async () => {
+  const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
+  expect(src).toContain('`at most ${formatCount(DEFAULT_CAP)} requests per run, retries included`');
+  expect(src).toContain('`at most ${formatCount(cap)} requests for this run, retries included`');
+});
+
 it('says how many requests the run can send with its retries', () => {
   expect(estimateNotes(estimate([{ model: 'a' }]))).toContain(
-    'With retries, at most 72 requests in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.',
+    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
   );
 });
 
@@ -196,6 +204,7 @@ it('gives the reason for counts it assumed, once each, and says which calls came
       { model: 'b', costUsd: 0.4, price: bundled, estimated: true, assumedImages: 2, imageNote, documentPages: 1, documentNote },
     ]),
     fromCases: 3,
+    fromCaseTurns: 2,
     undercounted: 1,
   });
   expect(notes.filter((line) => line === imageNote)).toHaveLength(1);
@@ -203,6 +212,10 @@ it('gives the reason for counts it assumed, once each, and says which calls came
   expect(notes).toContain(ESTIMATE_TILDE_NOTE);
   expect(notes).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
   expect(notes).toContain('3 calls come from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.');
+  // as the CLI says it (round 3)
+  expect(notes).toContain(
+    '2 calls recorded here are written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats them as a kept case.',
+  );
   expect(ESTIMATE_TILDE_NOTE).toBe(
     '~ marks a cost built on token counts Depth Chart estimated: where the provider reported none, where the request holds more than was recorded, or where an image or a document is assumed.',
   );
@@ -213,7 +226,7 @@ it('says nothing it has no reason to: no ~, no assumed counts, no kept cases', (
   expect(notes).toEqual([
     'Prices from Depth Chart’s table, 3 Nov 2026.',
     'Up to $0.05 if every answer runs to its output limit.',
-    'With retries, at most 72 requests in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.',
+    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
   ]);
 });
 

@@ -352,7 +352,7 @@ export function estimateNotes(estimate: Estimate): string[] {
     ...worstCase(perTarget),
     ...(estimate.maxRequests > estimate.requests
       ? [
-          `With retries, at most ${plural(estimate.maxRequests, 'request')} in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.`,
+          `At most ${plural(estimate.maxRequests, 'request')}, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.`,
         ]
       : []),
     ...(perTarget.some((t) => t.estimated && t.costUsd !== null) ? [ESTIMATE_TILDE_NOTE] : []),
@@ -366,6 +366,12 @@ export function estimateNotes(estimate: Estimate): string[] {
     ...(estimate.fromCases > 0
       ? [
           `${plural(estimate.fromCases, 'call')} ${estimate.fromCases === 1 ? 'comes' : 'come'} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`,
+        ]
+      : []),
+    // as the command line says it
+    ...(estimate.fromCaseTurns > 0
+      ? [
+          `${plural(estimate.fromCaseTurns, 'call')} recorded here ${estimate.fromCaseTurns === 1 ? 'is' : 'are'} written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats ${estimate.fromCaseTurns === 1 ? 'it' : 'them'} as a kept case.`,
         ]
       : []),
   ];

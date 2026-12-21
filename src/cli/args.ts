@@ -14,6 +14,8 @@ export const isCommand = (word: string): word is Command => (COMMANDS as readonl
 export const DEFAULT_PORT = 4664;
 export const DEFAULT_OPENAI_UPSTREAM = 'https://api.openai.com/v1';
 export const DEFAULT_ANTHROPIC_UPSTREAM = 'https://api.anthropic.com';
+/** Where replays on Google go unless --google-upstream says otherwise: the address Google's own library uses. */
+export const DEFAULT_GOOGLE_UPSTREAM = 'https://generativelanguage.googleapis.com/v1beta';
 const PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
 
 // the options several commands share
@@ -131,12 +133,14 @@ export function parseCliArgs(argv: string[], cwd: string): CliOptions {
 }
 
 /** One line per upstream that would carry an API key over plain http to another machine. */
-export function upstreamWarnings(opts: Pick<CliOptions, 'openaiUpstream' | 'anthropicUpstream'>): string[] {
+export function upstreamWarnings(opts: Pick<CliOptions, 'openaiUpstream' | 'anthropicUpstream'> & { googleUpstream?: string | null }): string[] {
   const warnings: string[] = [];
   for (const [label, value] of [
     ['OpenAI', opts.openaiUpstream],
     ['Anthropic', opts.anthropicUpstream],
+    ['Google', opts.googleUpstream],
   ] as const) {
+    if (!value) continue;
     const url = new URL(value);
     if (url.protocol === 'http:' && !isLoopback(url.hostname)) {
       // the origin only: no user info, path or query, any of which can carry a key
@@ -236,6 +240,8 @@ export interface ReplayOptions {
   dir: string;
   openaiUpstream: string;
   anthropicUpstream: string;
+  /** Null when not given: Google's own address. Ends in /v1beta, as Google's does. */
+  googleUpstream: string | null;
   help: boolean;
 }
 
@@ -265,6 +271,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
         cap: { type: 'string' },
         yes: { type: 'boolean' },
         'include-repository': { type: 'boolean' },
+        'google-upstream': { type: 'string' },
         ...JSON_OUT,
         ...DIR,
         ...UPSTREAMS,
@@ -291,6 +298,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
     includeRepository: values['include-repository'] === true,
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
+    googleUpstream: values['google-upstream'] === undefined ? null : upstream(values['google-upstream'], '--google-upstream'),
     help,
   };
 }

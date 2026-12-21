@@ -23,6 +23,11 @@ export interface Price {
    * reports as `speed`. Only bundled prices have it: without it a call in fast mode costs "unknown".
    */
   fast?: { inputPerMTok: number; outputPerMTok: number };
+  /**
+   * What a project's price includes, in its own words (depthchart/prices.json only), said in the
+   * estimate. An OpenAI search model is replayed on, or from, only when its price has one.
+   */
+  note?: string;
 }
 
 /**
@@ -72,6 +77,22 @@ const KEY = /^(openai|anthropic|google):.+$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+/** The longest note a project's price may carry: it is printed under the estimate. */
+const MAX_NOTE = 500;
+
+/**
+ * An OpenAI search model (`gpt-4o-search-preview`, `gpt-5-search-api`, dated or not): it bills
+ * each search on top of its tokens, which no price here holds.
+ */
+export const isSearchModel = (provider: string, model: string | null | undefined): boolean =>
+  provider === 'openai' && typeof model === 'string' && /-search-(preview|api)(-|$)/i.test(model);
+
+/** The note of a project's price for a search model, when it has one; null otherwise. */
+export function searchPriceNote(provider: string, model: string, overrides: Record<string, Price>): string | null {
+  const price = Object.hasOwn(overrides, `${provider}:${model}`) ? overrides[`${provider}:${model}`] : undefined;
+  return price?.note ?? null;
+}
+
 const isAmount = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
 
 /** A price and where it came from, so a cost can be labelled honestly. */
@@ -282,7 +303,8 @@ export async function loadPriceOverrides(projectDir: string): Promise<Record<str
     if (!KEY.test(key) || !isObject(entry)) continue;
     const { inputPerMTok, outputPerMTok, asOf } = entry;
     if (!isAmount(inputPerMTok) || !isAmount(outputPerMTok) || typeof asOf !== 'string' || !DAY.test(asOf)) continue;
-    prices[key] = { inputPerMTok, outputPerMTok, asOf };
+    const note = typeof entry.note === 'string' ? entry.note.trim() : '';
+    prices[key] = { inputPerMTok, outputPerMTok, asOf, ...(note !== '' && note.length <= MAX_NOTE && { note }) };
   }
   return prices;
 }

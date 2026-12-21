@@ -124,6 +124,40 @@ describe('per-target counts', () => {
   });
 });
 
+describe('why answers failed (0.3)', () => {
+  it('gives each model the first failure in the run’s order of calls, with the provider’s status, and none when nothing failed', () => {
+    const C = makeTarget('google', 'gemini-x');
+    const recs = [1, 2, 3].map((n) => recording(n));
+    const view = buildRunView(
+      run(3, [A, B, C]),
+      [
+        result(1, A),
+        result(2, A, { ...failed('fake failure'), httpStatus: 500, attempts: 3 }),
+        result(3, A, { ...failed('network error: other side closed'), attempts: 1 }),
+        // a model the run stopped sending to after a 401: its own words are in run.json
+        result(1, B, { ...failed('Incorrect API key provided: Bearer [key]'), httpStatus: 401, attempts: 1 }),
+        result(2, B, { ...failed('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it'), attempts: 0 }),
+        result(3, B, { ...failed('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it'), attempts: 0 }),
+        result(1, C),
+        result(2, C),
+        result(3, C),
+      ],
+      recs,
+      {},
+    );
+    const first = (t: Target) => view.targets.find((x) => x.target.id === t.id)!.firstError;
+    expect(first(A)).toEqual({ reason: 'fake failure', httpStatus: 500, stopped: false });
+    expect(first(C)).toBeNull();
+    // without a stop in run.json, the first answer that was sent
+    expect(first(B)).toEqual({ reason: 'Incorrect API key provided: Bearer [key]', httpStatus: 401, stopped: false });
+
+    const stopped = buildRunView({ ...run(3, [A, B, C]), stopped: [{ targetId: B.id, httpStatus: 401, reason: 'Incorrect API key provided: Bearer [key]' }] }, [
+      result(1, B, { ...failed('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it'), attempts: 0 }),
+    ], recs, {});
+    expect(stopped.targets.find((x) => x.target.id === B.id)!.firstError).toEqual({ reason: 'Incorrect API key provided: Bearer [key]', httpStatus: 401, stopped: true });
+  });
+});
+
 describe('costs', () => {
   it('costs each target from its answers, with the price and where it came from', () => {
     const view = buildRunView(run(3, [A, B]), [1, 2, 3].flatMap((n) => [result(n, A), result(n, B)]), [1, 2, 3].map((n) => recording(n)), PRICES);

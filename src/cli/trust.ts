@@ -62,7 +62,14 @@ export async function trustCommand(argv: string[], io: CliIo, cwd: string): Prom
       'never for recordings that came with a repository or an archive.',
   );
   if (!opts.yes) {
-    const answer = (await io.ask(`Seal ${one ? 'it' : 'them'} as recorded on this machine? [y/N] `)).trim().toLowerCase();
+    const asked = await io.ask(`Seal ${one ? 'it' : 'them'} as recorded on this machine? [y/N] `);
+    if (asked === null) {
+      // no answer at all, as when nothing is there to type one: not a "no" a script could take for done
+      io.err('');
+      io.err('Nothing was sealed: nobody answered the question. To seal without being asked, pass --yes.');
+      return 1;
+    }
+    const answer = asked.trim().toLowerCase();
     if (answer !== 'y' && answer !== 'yes') {
       io.out('Nothing was sealed.');
       return 0;

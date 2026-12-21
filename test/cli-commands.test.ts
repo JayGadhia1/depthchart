@@ -56,7 +56,7 @@ interface Terminal {
   text(): string;
 }
 
-/** A terminal for one command: what it printed, what it asked, and the answers it gets (none means the input has ended). */
+/** A terminal for one command: what it printed, what it asked, and the answers it gets (none left means the input has ended). */
 function terminal(opts: { answers?: string[]; env?: NodeJS.ProcessEnv } = {}): Terminal {
   const out: string[] = [];
   const err: string[] = [];
@@ -71,7 +71,7 @@ function terminal(opts: { answers?: string[]; env?: NodeJS.ProcessEnv } = {}): T
       ask: async (question) => {
         asked.push(question);
         log.push(`ask: ${question}`);
-        return answers.shift() ?? '';
+        return answers.length > 0 ? answers.shift()! : null;
       },
       // never the developer's own keys
       env: opts.env ?? {},
@@ -686,7 +686,9 @@ it('replay --yes prints the estimate, runs, prints the depth chart with the reco
   expect(t.out[estimate + 2]).toMatch(/^openai:fake-other +3 +\d+ +\d+ +unknown$/);
   // the recorded calls set no output limit, so there is no worst case to give
   expect(t.out).toContain('openai:fake-small: 3 calls set no output limit, so the cost has no upper bound short of the model’s own maximum.');
-  expect(t.out).toContain('A request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more: at most 18 requests in all.');
+  expect(t.out).toContain(
+    'At most 18 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap of 200 allows.',
+  );
 
   // progress, then the depth chart
   const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS +MEDIAN TIME +SAME +DIFFERS +FLAGGED +FAILED$/.test(line));
@@ -860,6 +862,12 @@ it('trust says how many recordings it will seal and asks; only a yes seals them,
   expect(busy.asked).toEqual([]);
   await s.close();
 
+  // nobody to answer (the input ended): nothing sealed, and not a "no" a script could take for done
+  const unanswered = terminal();
+  expect(await main(['trust', '--dir', s.dir], unanswered.io)).toBe(1);
+  expect(unanswered.asked).toEqual(['Seal it as recorded on this machine? [y/N] ']);
+  expect(unanswered.err.join('\n')).toContain('Nothing was sealed: nobody answered the question. To seal without being asked, pass --yes.');
+
   const no = terminal({ answers: ['n'] });
   expect(await main(['trust', '--dir', s.dir], no.io)).toBe(0);
   expect(no.text()).toContain('1 recording in .depthchart/recordings is not sealed as this machine’s own.');
@@ -1017,7 +1025,7 @@ it('replay shows the estimate, asks, and sends nothing unless the answer is yes'
   const s = await stack();
   await record(s, 2);
   const argv = ['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', ...upstreamsOf(s)];
-  // '': the input ended with no answer, as when nobody is there to type one
+  // '': Enter with nothing typed, which is the default, no
   for (const answer of ['n', 'N', 'no', '', '  ', 'yep', 'y es']) {
     const t = terminal({ env: { OPENAI_API_KEY: KEY }, answers: [answer] });
     expect(await main(argv, t.io), JSON.stringify(answer)).toBe(0);
@@ -1026,6 +1034,14 @@ it('replay shows the estimate, asks, and sends nothing unless the answer is yes'
     expect(t.log.slice(0, question).join('\n')).toMatch(/openai:fake-other +2 +\d+ +\d+ +unknown/);
     expect(t.log.slice(question + 1)).toEqual(['out: Nothing was sent.']);
   }
+  // no answer at all: the input ended, as when nobody is there to type one; a script must be able to tell (0.3, test D)
+  const nobody = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(argv, nobody.io)).toBe(1);
+  // the question's line is ended first: no answer ended it
+  expect(nobody.log.slice(nobody.log.indexOf('ask: Proceed? [y/N] ') + 1)).toEqual([
+    'err: ',
+    'err: Nothing was sent: nobody answered the question. To replay without being asked, pass --yes.',
+  ]);
   expect(sentWith(s, KEY)).toHaveLength(0);
   expect(existsSync(join(s.dir, '.depthchart', 'runs'))).toBe(false);
 
@@ -1060,10 +1076,10 @@ it('replay with no terminal and no --yes reads no answer and sends nothing', asy
   child.stdout.on('data', (chunk) => (stdout += chunk));
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const code = await new Promise((resolve) => child.once('exit', resolve));
-  expect(stderr).toBe('Proceed? [y/N] ');
-  expect(code).toBe(0);
+  expect(stderr).toBe('Proceed? [y/N] \nNothing was sent: nobody answered the question. To replay without being asked, pass --yes.\n');
+  // not 0: a script cannot otherwise tell that nothing was done (0.3, test D)
+  expect(code).toBe(1);
   expect(stdout).toMatch(/openai:fake-other +2 +\d+ +\d+ +unknown/);
-  expect(stdout.trimEnd().split('\n').at(-1)).toBe('Nothing was sent.');
   expect(sentWith(s, KEY)).toHaveLength(0);
   expect(stdout + stderr).not.toContain(KEY);
 }, 20_000);
@@ -1083,14 +1099,28 @@ it('replay names where each provider\'s requests will go, before it asks', async
   expect(sentWith(s, KEY)).toHaveLength(0);
 
   // the defaults, and a variable replay does not read: said, not followed silently
-  const plain = terminal({ env: { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: 'https://gateway.example/v1' } });
+  const plain = terminal({ env: { OPENAI_API_KEY: KEY, GOOGLE_GENERATIVE_AI_API_KEY: KEY, OPENAI_BASE_URL: 'https://gateway.example/v1' } });
   expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'google:fake-gemini'], plain.io)).toBe(1);
   expect(plain.out).toContain('openai requests go to https://api.openai.com/v1 (the default)');
   expect(plain.out).toContain("google requests go to Google's own address");
   expect(plain.out).toContain('OPENAI_BASE_URL is set, but replay does not read it: to send there, pass --openai-upstream.');
-  // stopped for the missing Google key before anything was sent
-  expect(plain.err).toContain('Set GOOGLE_GENERATIVE_AI_API_KEY to replay on google.');
-  expect(plain.asked).toEqual([]);
+  // nobody answered, so nothing was sent
+  expect(plain.asked).toEqual(['Proceed? [y/N] ']);
+  expect(sentWith(s, KEY)).toHaveLength(0);
+});
+
+it('replay sends Google requests where --google-upstream says, like the other providers (0.3, test B M5)', async () => {
+  const s = await stack();
+  await record(s, 1);
+  const t = terminal({ env: { GOOGLE_GENERATIVE_AI_API_KEY: KEY } });
+  const code = await main(['replay', GROUP, '--dir', s.dir, '--on', 'google:fake-gemini', '--yes', ...upstreamsOf(s), '--google-upstream', s.fake.googleBase], t.io);
+  expect(code).toBe(0);
+  expect(t.out).toContain(`google requests go to ${s.fake.googleBase} (--google-upstream)`);
+  expect(s.fake.seen.filter((r) => r.headers['x-goog-api-key'] === KEY).map((r) => r.url)).toEqual(['/v1beta/models/fake-gemini:generateContent']);
+  // a plain http address to another machine is warned about, as for the others
+  const warned = terminal({ env: { GOOGLE_GENERATIVE_AI_API_KEY: KEY } });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'google:fake-gemini', '--google-upstream', 'http://gemini.example/v1beta'], warned.io)).toBe(1);
+  expect(warned.err).toContain('Warning: the Google upstream (http://gemini.example) is plain http. Your API key will cross the network unencrypted.');
 });
 
 it('replay takes an --anthropic-upstream given with /v1 as the API root, so nothing goes to /v1/v1', async () => {
@@ -1142,14 +1172,15 @@ itPosix('replay prints the folder it saved the run in without the escape sequenc
   expect(t.log.join('\n')).not.toContain('\u001b');
 });
 
-it('replay with a key missing names the variable to set, after the estimate, and sends nothing', async () => {
+it('replay with a key missing names the variable to set before anything else, prints no estimate, and sends nothing (0.3, tests A, D)', async () => {
   const s = await stack();
   await record(s, 1);
   const before = s.fake.seen.length;
   const t = terminal({ env: { OPENAI_API_KEY: KEY }, answers: ['y'] });
   const code = await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'anthropic:fake-claude', '--on', 'google:fake-gemini', ...upstreamsOf(s)], t.io);
   expect(code).toBe(1);
-  expect(t.text()).toMatch(/anthropic:fake-claude +1 /);
+  expect(t.out).toEqual([]);
+  expect(t.err[0]).toBe('Set ANTHROPIC_API_KEY to replay on anthropic.');
   expect(t.err.join('\n')).toContain('Set ANTHROPIC_API_KEY to replay on anthropic.');
   expect(t.err.join('\n')).toContain('Set GOOGLE_GENERATIVE_AI_API_KEY to replay on google.');
   expect(t.err.join('\n')).not.toContain('OPENAI_API_KEY');
@@ -1173,6 +1204,8 @@ it('replay over the cap stops before asking; --limit replays the newest calls on
   const newest = (await readJson(await s.api(`/api/groups/${(await groupsOf(s))[0].id}/calls`))).slice(0, 2).map((c: any) => c.id);
   expect(view.run.callIds).toEqual(newest);
   expect(sentWith(s, KEY)).toHaveLength(2);
+  // the cap counts retries too, and here leaves no room for one (0.3)
+  expect(limited.err).toContain('At most 2 requests, retries included: the cap of 2 leaves no room to try a failed request again.');
 });
 
 // SIGHUP: the terminal closed or the ssh session dropped
@@ -1193,6 +1226,76 @@ it('replay stops on SIGINT, SIGTERM or SIGHUP: the requests are cancelled, the r
     });
     expect(t.log.join('\n')).toMatch(/cancelled/i);
   }
+});
+
+it('replay where every answer failed says why under the chart and exits 1; nothing more went to a model that refused the key (0.3, test D)', async () => {
+  const s = await stack();
+  await record(s, 6);
+  const t = terminal({ env: { OPENAI_API_KEY: KEY } });
+  // `leak-key`: a provider that answers 401, quoting the key back
+  const code = await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-leak-key', '--yes', ...upstreamsOf(s)], t.io);
+  expect(code).toBe(1);
+  expect(sentWith(s, KEY).length).toBeLessThanOrEqual(4);
+  const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS/.test(line));
+  expect(chart).toBeGreaterThan(-1);
+  const under = t.out.slice(chart + 1);
+  expect(under).toContain('openai:fake-leak-key: 6 answers failed. First error: 401 Incorrect API key provided: Bearer [key]. Nothing more was sent to this model after it.');
+  expect(under).toContain('All 6 answers failed.');
+  expect(t.log.join('\n')).not.toContain(KEY);
+
+  // --json: the same exit code, and the reasons on stderr
+  const json = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-leak-key', '--yes', '--json', ...upstreamsOf(s)], json.io)).toBe(1);
+  expect(JSON.parse(json.text()).targets[0].firstError).toEqual({ reason: 'Incorrect API key provided: Bearer [key]', httpStatus: 401, stopped: true });
+  expect(json.err).toContain('All 6 answers failed.');
+});
+
+it('replay where some answers failed says how many and the first reason for each model, and exits 0 (0.3, test D)', async () => {
+  const s = await stack();
+  await record(s, 3);
+  const t = terminal({ env: { OPENAI_API_KEY: KEY } });
+  // a cap with no room for retries, so the failing model is tried once per call
+  const code = await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'openai:fake-fail-500', '--cap', '6', '--yes', ...upstreamsOf(s)], t.io);
+  expect(code).toBe(0);
+  const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS/.test(line));
+  const under = t.out.slice(chart + 1);
+  expect(under).toContain(
+    "openai:fake-fail-500: 3 answers failed. First error: 500 fake failure; not tried again: a retry would pass the run's cap of 6 requests.",
+  );
+  expect(under.some((line) => line.startsWith('openai:fake-other:'))).toBe(false);
+  expect(under).toContain('3 of 6 answers failed.');
+});
+
+it('replay prints a line about the worst case once when every model has it, and names the models when only some do (0.3, tests A, B M9)', async () => {
+  const s = await stack();
+  await record(s, 2);
+  const t = terminal({ env: { OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: ANTHROPIC_KEY }, answers: ['n'] });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'anthropic:fake-claude', ...upstreamsOf(s)], t.io)).toBe(0);
+  const scaled = t.out.filter((line) => line.includes('recorded on another model at 1.35x'));
+  expect(scaled).toHaveLength(1);
+  expect(scaled[0]).toMatch(/^The most it can cost counts the input of 2 calls recorded on another model/);
+
+  // on the recorded model itself there is no other tokenizer to allow for: the line names the model it is for
+  const some = terminal({ env: { OPENAI_API_KEY: KEY }, answers: ['n'] });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-small', '--on', 'openai:fake-other', ...upstreamsOf(s)], some.io)).toBe(0);
+  expect(some.out.filter((line) => line.includes('recorded on another model'))).toEqual([
+    expect.stringMatching(/^openai:fake-other: The most it can cost counts the input of 2 calls recorded on another model/),
+  ]);
+});
+
+it('replay prints under the chart what each model was not given as recorded, as --json and the app do (0.3, test B M8)', async () => {
+  const s = await stack();
+  await record(s, 2);
+  const t = terminal({ env: { OPENAI_API_KEY: KEY, ANTHROPIC_API_KEY: ANTHROPIC_KEY } });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'anthropic:fake-claude', '--yes', ...upstreamsOf(s)], t.io)).toBe(0);
+  const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS/.test(line));
+  const under = t.out.slice(chart + 1);
+  expect(under).toContain('Not carried over to anthropic:fake-claude as recorded:');
+  expect(under).toContain(
+    '  max_tokens: none was recorded; sent as 16000, as Anthropic needs a limit (the most it advises for an answer that is not streamed) (2 of 2 answers)',
+  );
+  // the same-format model was sent everything as recorded
+  expect(under.some((line) => line.includes('openai:fake-other as recorded'))).toBe(false);
 });
 
 it('replay of an unknown group lists the names there are and sends nothing', async () => {
@@ -1537,7 +1640,7 @@ it('the estimate\'s "~" footnote is printed only when a count carries a "~", and
   const store = createStore(plain);
   await store.init();
   await store.saveRecording(chatRecording('Question 0', new Date(Date.UTC(2026, 11, 1))));
-  const reported = terminal({ env: { OPENAI_API_KEY: KEY } });
+  const reported = terminal({ env: { OPENAI_API_KEY: KEY }, answers: ['n'] });
   expect(await main(['replay', 'support', '--dir', plain, '--on', 'openai:fake-other', ...upstreams], reported.io)).toBe(0);
   expect(reported.out.join('\n')).not.toContain('~');
   expect(reported.out).not.toContain(footnote);
@@ -1549,10 +1652,55 @@ it('the estimate\'s "~" footnote is printed only when a count carries a "~", and
   const rec = chatRecording('Question 1', new Date(Date.UTC(2026, 11, 1)));
   await mkdir(join(cased, 'depthchart', 'cases'), { recursive: true });
   await writeFile(join(cased, 'depthchart', 'cases', `${rec.id}.json`), JSON.stringify({ ...rec, usage: { inputTokens: 1, outputTokens: 10, estimated: false }, group: 'support' }));
-  const undercounted = terminal({ env: { OPENAI_API_KEY: KEY } });
+  const undercounted = terminal({ env: { OPENAI_API_KEY: KEY }, answers: ['n'] });
   expect(await main(['replay', 'support', '--dir', cased, '--on', 'openai:fake-other', ...upstreams], undercounted.io)).toBe(0);
   expect(undercounted.out.find((line) => line.startsWith('openai:fake-other'))).toMatch(/ ~\d+ /);
   expect(undercounted.out).toContain(footnote);
+});
+
+it('replay says when calls continue a conversation kept at the provider, written out from the folder, and replays them (0.3, test B I2)', async () => {
+  const fake = await fakeProvider();
+  const dir = await tmpDir();
+  const store = createStore(dir);
+  await store.init();
+  const turn = (n: number, body: Record<string, unknown>): Recording => {
+    const at = new Date(Date.UTC(2026, 11, 1) + n * 1000);
+    const full = { model: 'gpt-recorded', instructions: SYSTEM, ...body };
+    return {
+      version: 1,
+      id: newRecordingId(at),
+      recordedAt: at.toISOString(),
+      provider: 'openai',
+      kind: 'openai.responses',
+      upstream: 'https://api.openai.com/v1',
+      path: '/responses',
+      model: 'gpt-recorded',
+      promptName: 'support',
+      request: { headers: { 'content-type': 'application/json' }, body: full },
+      response: { status: 200, streamed: false, body: { ...(fakeNonStreamBody(full, 'openai.responses') as object), id: `resp_${n}` } },
+      timing: { firstByteMs: 5, totalMs: 10 },
+      usage: { inputTokens: 20, outputTokens: 10, estimated: false },
+    };
+  };
+  await store.saveRecording(turn(1, { input: 'Let us talk about gardening.' }));
+  await store.saveRecording(turn(2, { input: 'Tell me more.', previous_response_id: 'resp_1' }));
+  const t = terminal({ env: { OPENAI_API_KEY: KEY } });
+  const upstreams = ['--openai-upstream', fake.openaiBase, '--anthropic-upstream', fake.anthropicBase];
+  expect(await main(['replay', 'support', '--dir', dir, '--on', 'openai:fake-other', '--yes', ...upstreams], t.io)).toBe(0);
+  expect(t.out).toContain(
+    '1 call continues a conversation kept at the provider: Depth Chart wrote it out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.',
+  );
+  expect(t.text()).not.toContain('cannot be replayed');
+  expect(fake.seen).toHaveLength(2);
+
+  // the first turn kept as a test case: the second is still written out, costed as a kept case, and said so (round 3, N1)
+  const kept = (await readdir(join(dir, '.depthchart', 'recordings'), { recursive: true })).filter((name) => name.endsWith('.json')).sort()[0];
+  await store.keep(kept.split(/[\\/]/).at(-1)!.replace(/\.json$/, ''), 'support');
+  const again = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', 'support', '--dir', dir, '--on', 'openai:fake-other', '--yes', ...upstreams], again.io)).toBe(0);
+  expect(again.out).toContain(
+    '1 call recorded here is written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats it as a kept case.',
+  );
 });
 
 it('the depth chart names the recorded model\'s provider when a model replayed on has the same id', async () => {

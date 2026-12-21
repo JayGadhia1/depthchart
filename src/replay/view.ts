@@ -51,6 +51,13 @@ export interface RunView {
     /** The cost rests on token counts that were estimated, where the provider reported none. */
     estimated: boolean;
     price: { source: 'bundled' | 'override'; asOf: string } | null;
+    /**
+     * Why answers failed on this model: the first failure in the run's order of calls that was
+     * sent, with the provider's status (null when there was none, as for a dropped connection).
+     * `stopped`: it answered 401 or 403, and the run sent nothing more to this model after it.
+     * Null when no answer failed.
+     */
+    firstError: { reason: string; httpStatus: number | null; stopped: boolean } | null;
   }>;
   /** Rows with a flagged answer first, then the biggest change first. */
   rows: Array<{
@@ -180,6 +187,14 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
     }
     const costUsd = total(ok.map(answerCost));
     const price = prices.get(target.id) ?? null;
+    const stop = run.stopped?.find((s) => s.targetId === target.id);
+    // an answer never sent says why it was not; the provider's own words are in the one that was
+    const first = mine.find((r) => r.status === 'error' && r.attempts !== 0);
+    const firstError = stop
+      ? { reason: stop.reason, httpStatus: stop.httpStatus, stopped: true }
+      : first
+        ? { reason: first.reason ?? 'the request failed', httpStatus: first.httpStatus ?? null, stopped: false }
+        : null;
     return {
       target,
       ok: ok.length,
@@ -190,6 +205,7 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
       ...times(ok.map((r) => r.timing.totalMs)),
       estimated: ok.some((r) => r.usage?.estimated === true),
       price: price ? { source: price.source, asOf: price.asOf } : null,
+      firstError,
     };
   });
 

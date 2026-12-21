@@ -106,7 +106,7 @@ it('init writes a .gitignore that ignores everything and creates no cases folder
 it('saves and reads back a recording', async () => {
   const r = rec();
   await store.saveRecording(r);
-  expect(await store.readCall(r.id)).toEqual({ recording: r, kept: false });
+  expect(await store.readCall(r.id)).toEqual({ recording: r, kept: false, keptHere: false });
   expect(await store.readCall(newRecordingId(new Date('2026-11-28T20:30:16.000Z')))).toBeNull();
 });
 
@@ -167,6 +167,32 @@ it('keep moves the file to depthchart/cases and adds the group name', async () =
   expect(await store.readCall(r.id)).toMatchObject({ kept: true });
   await store.keep(r.id, 'another-name'); // already kept: nothing changes
   expect((await store.readCall(r.id))!.recording.group).toBe('summarize-ticket');
+});
+
+it('keep notes in .depthchart/kept.json that this machine kept the call, with a digest of what it kept (round 3)', async () => {
+  const r = rec();
+  await store.saveRecording(r);
+  await store.keep(r.id, 'g');
+  const ledger = JSON.parse(await readFile(join(dir, '.depthchart', 'kept.json'), 'utf8'));
+  expect(ledger).toEqual({ version: 1, kept: { [r.id]: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } } });
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  // a rename of its prompt is no change to what was kept
+  await store.setCaseGroup(r.id, 'renamed');
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  // an edit is: the file is no longer what this machine kept
+  const file = JSON.parse(await readFile(casePath(dir, r.id), 'utf8'));
+  await writeFile(casePath(dir, r.id), JSON.stringify({ ...file, model: 'edited' }));
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+});
+
+it('a kept case this machine did not keep, as a repository brings it, is not kept here; a recording is neither', async () => {
+  const planted = rec();
+  await mkdir(join(dir, 'depthchart', 'cases'), { recursive: true });
+  await writeFile(casePath(dir, planted.id), JSON.stringify({ ...planted, group: 'g' }));
+  expect(await store.readCall(planted.id)).toMatchObject({ kept: true, keptHere: false });
+  const own = rec({ id: newRecordingId(new Date('2026-11-28T20:31:00.000Z')) });
+  await store.saveRecording(own);
+  expect(await store.readCall(own.id)).toMatchObject({ kept: false, keptHere: false });
 });
 
 it('keep fails for a call that does not exist', async () => {

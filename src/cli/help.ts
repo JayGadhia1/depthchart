@@ -23,16 +23,30 @@ const SECTIONS: Record<Command, string> = {
   --port <n>, --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start`,
 
   status: `depthchart status [--dir <path>] [--json]
-  The version, whether Depth Chart is running for the folder and where, and what is stored there.
-  Needs no running server.`,
+  The version, whether Depth Chart is running for the folder and where, and what is stored there:
+  Recordings (the calls, how many are kept as test cases, and in how many prompts), Runs (the
+  replays), Size (on disk) and any files that could not be read. Needs no running server.
+
+  --dir <path>                Project folder (default: current folder)
+  --json                      Print it as JSON instead`,
 
   groups: `depthchart groups [--dir <path>] [--json]
-  The prompts recorded, each a group of calls: id, name, calls, kept, last seen and models.`,
+  The prompts recorded, each a group of calls, one line each: ID and NAME (either names the prompt
+  for calls and replay), CALLS, KEPT (calls kept as test cases), LAST SEEN (the newest call) and
+  MODELS (the models the calls were made on).
+
+  --dir <path>                Project folder (default: current folder)
+  --json                      Print the prompts as JSON, as the app reads them`,
 
   calls: `depthchart calls <prompt> [--dir <path>] [--json]
-  The calls of one prompt, newest first.
+  The calls of one prompt, newest first, one line each: ID, RECORDED (when), MODEL, STATUS (the
+  provider's HTTP status), TOKENS (input / output; ~ where Depth Chart estimated them), TIME, KEPT
+  (kept as a test case) and PREVIEW (the start of the first user message).
   <prompt> is the prompt's id, its name ("..." will do for "…", and so will the name without
-  its final "…"), or the start of its name, at least 12 characters, that no other name has.`,
+  its final "…"), or the start of its name, at least 12 characters, that no other name has.
+
+  --dir <path>                Project folder (default: current folder)
+  --json                      Print the calls as JSON, as the app reads them`,
 
   replay: `depthchart replay <prompt> --on <provider:model> [--on ...] [options]
   Replays the prompt's calls on one to three other models, then prints for each model the cost per
@@ -43,15 +57,22 @@ const SECTIONS: Record<Command, string> = {
 
   --on <provider:model>       A model to replay on; the provider is openai, anthropic or google
   --limit <n>                 Replay only the n newest calls
-  --cap <n>                   The most requests the run may send (default 200, at most 5000)
+  --cap <n>                   The most requests the run may send, retries included (default 200, at most 5000)
   --yes                       Do not ask before sending; <prompt> must then be the prompt's exact id or name
   --include-repository        Also replay calls the folder came with, which were not recorded on
                               this machine (they are left out otherwise, and costed as kept cases)
   --json                      Print the finished run as JSON
+  --google-upstream <url>     Where Google requests go (default https://generativelanguage.googleapis.com/v1beta)
   --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start
 
   Keys are read from the environment only: OPENAI_API_KEY, ANTHROPIC_API_KEY and
-  GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.`,
+  GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.
+
+  Exits 0 when the run finished and at least one answer came back (the lines under the chart say
+  how many failed, and why), or when you answered no. Exits 1 when nothing was sent (a key is
+  missing, the run is over the cap, no call can be replayed, or nobody answered the question),
+  when every answer failed, or when the run was stopped or could not be saved. Exits 2 on a
+  usage error.`,
 
   trust: `depthchart trust [--dir <path>] [--yes]
   Seals the folder's recordings that this machine did not seal as recorded on this machine, so that

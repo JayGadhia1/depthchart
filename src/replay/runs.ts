@@ -35,6 +35,10 @@ export function resultPath(projectDir: string, runId: string, callId: string, ta
 const isTarget = (x: unknown) =>
   isObject(x) && typeof x.id === 'string' && TARGET_ID.test(x.id) && PROVIDERS.has(x.provider) && typeof x.model === 'string';
 
+/** A model a run stopped sending to, as run.json lists it. */
+const isStop = (x: unknown) =>
+  isObject(x) && typeof x.targetId === 'string' && TARGET_ID.test(x.targetId) && Number.isSafeInteger(x.httpStatus) && typeof x.reason === 'string';
+
 const isAnswer = (x: unknown) => isObject(x) && typeof x.text === 'string' && Array.isArray(x.toolCalls) && typeof x.finish === 'string';
 
 /** A cost is worked out from these: a usage of the wrong shape would cost $0 instead of "unknown". */
@@ -60,7 +64,8 @@ function isRunFile(x: unknown): x is RunFile {
     (x.pid === undefined || (Number.isSafeInteger(x.pid) && x.pid > 0)) &&
     isObject(x.counts) &&
     COUNTS.every((name) => typeof x.counts[name] === 'number') &&
-    OPTIONAL_COUNTS.every((name) => x.counts[name] === undefined || typeof x.counts[name] === 'number')
+    OPTIONAL_COUNTS.every((name) => x.counts[name] === undefined || typeof x.counts[name] === 'number') &&
+    (x.stopped === undefined || (Array.isArray(x.stopped) && x.stopped.every(isStop)))
   );
 }
 
@@ -144,10 +149,11 @@ export async function failRun(store: RunStore, run: RunFile): Promise<RunFile> {
 }
 
 /**
- * run.json is written when a run starts and when it ends, so a run cut off by a crash
- * says `running` for ever. Marks each such run failed; one still going in another process
- * is left alone. Call it before the server listens, so that none of the server's own runs
- * can be in progress. `bootedAt`: when the machine started, in ms.
+ * run.json says `running` from the start of a run until its end, with its counts so far
+ * rewritten as it goes, so a run cut off by a crash says `running` for ever. Marks each such
+ * run failed; one still going in another process is left alone. Call it before the server
+ * listens, so that none of the server's own runs can be in progress. `bootedAt`: when the
+ * machine started, in ms.
  */
 export async function failInterruptedRuns(store: RunStore, bootedAt = bootTime()): Promise<void> {
   for (const run of await store.listRuns()) {

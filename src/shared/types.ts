@@ -167,6 +167,12 @@ export interface RunFile {
    * provider may bill them, and their answers were not kept. Both missing from older run files.
    */
   counts: { total: number; ok: number; error: number; cannotReplay: number; cancelled: number; sent?: number; inFlight?: number };
+  /**
+   * The models the run stopped sending to after one answered 401 or 403 (the key is not good
+   * for it): that first answer's status and the provider's words. The rest of their calls are
+   * errors that were never sent. Left out when there were none, and by older runs.
+   */
+  stopped?: Array<{ targetId: string; httpStatus: number; reason: string }>;
 }
 
 /** GET /api/runs: each run, with the prompt that holds its calls now. */
@@ -181,9 +187,13 @@ export interface ListedRun extends RunFile {
 
 /** POST /api/runs/estimate. */
 export interface Estimate {
-  /** First attempts: what the cap counts. */
+  /** First attempts: the cap must hold these. */
   requests: number;
-  /** The most requests the run can send, retries included (a 429, 500, 502, 503 or 529 is tried up to twice more). */
+  /**
+   * The most requests the run can send, retries included (a 429, 500, 502, 503 or 529, or a
+   * connection that fails before any of the request is written, is tried up to twice more while the
+   * cap leaves room). Never more than the cap.
+   */
   maxRequests: number;
   /** `fromRepository`: the call came with the folder, and is left out because the request did not include such calls. */
   cannotReplay: Array<{ callId: string; reason: string; fromRepository?: true }>;
@@ -194,6 +204,17 @@ export interface Estimate {
    * recorded on this machine: included because the request asked (`includeRepository`), and costed as kept cases are.
    */
   fromRepository: number;
+  /**
+   * How many calls recorded here are written out from an earlier turn that is a kept case (no
+   * recording gives its id, as when the user kept it): the estimate costs them as kept cases.
+   */
+  fromCaseTurns: number;
+  /**
+   * How many of the calls counted continue a conversation kept at the provider
+   * (previous_response_id, item_reference) and were written out from this folder's recordings:
+   * the request sent is not the one recorded, byte for byte. The counts are of what is sent.
+   */
+  rebuilt: number;
   /** How many calls recorded fewer input tokens than their request holds; the larger count is used, marked estimated. */
   undercounted: number;
   perTarget: Array<{
@@ -223,8 +244,9 @@ export interface Estimate {
     /** Inline PDF pages counted at 4,600 tokens each (3,000 text, 1,600 image): the pages each PDF shows, at least one. */
     documentPages: number;
     /**
-     * Inline PDFs no provider's count vouches for (in kept cases, or in recordings made here
-     * without reported usage); the worst case (`upToUsd`) counts each at 600 pages (1,000 for Google), whatever it shows.
+     * Inline PDFs the worst case (`upToUsd`) counts at 600 pages (1,000 for Google), whatever they
+     * show: those no provider's count vouches for (in kept cases, or in recordings made here
+     * without reported usage), and those whose pages could not be counted, unless the count is the target's own.
      */
     pdfDocuments: number;
     /** The part of `upToUsd` that allows for those PDFs' pages ("of which $X allows for N PDFs"); null when none. */
@@ -281,6 +303,13 @@ export interface RunView {
     /** The cost rests on token counts that were estimated, where the provider reported none. */
     estimated: boolean;
     price: { source: 'bundled' | 'override'; asOf: string } | null;
+    /**
+     * Why answers failed on this model: the first failure in the run's order of calls that was
+     * sent, with the provider's status (null when there was none, as for a dropped connection).
+     * `stopped`: it answered 401 or 403, and the run sent nothing more to this model after it.
+     * Null when no answer failed.
+     */
+    firstError: { reason: string; httpStatus: number | null; stopped: boolean } | null;
   }>;
   rows: Array<{
     callId: string;

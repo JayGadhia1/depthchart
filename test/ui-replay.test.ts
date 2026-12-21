@@ -48,6 +48,8 @@ function estimate(over: Partial<Estimate> = {}): Estimate {
     fromCases: 0,
     fromRepository: 0,
     undercounted: 0,
+    rebuilt: 0,
+    fromCaseTurns: 0,
     perTarget: [],
     overCap: false,
     missingKeys: [],

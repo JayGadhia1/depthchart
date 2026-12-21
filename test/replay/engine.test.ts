@@ -16,6 +16,7 @@ import { newRecordingId } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
 import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../fakes/provider.js';
 import { closedPort, tmpDir, waitFor } from '../helpers.js';
+import { objectStreamPdf, plainPdf } from './pdfs.js';
 
 const SYSTEM = 'You answer questions from customers of a small online shop. Keep answers short and polite.';
 const KEYS = { openai: 'sk-openai-test-4f1d9a7c2b55', anthropic: 'sk-ant-test-8e3b6d1f0a77', google: 'AIza-google-test-5c7e2a9d31' };
@@ -363,9 +364,12 @@ describe('estimate', () => {
       expect(same.inputTokens).toBeGreaterThan(least);
       expect(same.estimated).toBe(true);
     }
-    // a converted call sends neither the functions nor the schema, so neither is counted there
-    const converted = await w.engine.estimate(w.groupId, [inFunctions.id, inFormat.id], [target('anthropic')]);
+    // a converted call does not send the functions, so they are not counted there
+    const converted = await w.engine.estimate(w.groupId, [inFunctions.id], [target('anthropic')]);
     expect(converted.perTarget[0].inputTokens).toBeLessThan(1000);
+    // it does send the schema (0.3, test B I3), so that is counted
+    const schema = await w.engine.estimate(w.groupId, [inFormat.id], [target('anthropic')]);
+    expect(schema.perTarget[0].inputTokens).toBeGreaterThan(least);
   });
 
   it('counts an image at the most the target provider counts for one, not by its bytes, and says the count is assumed', async () => {
@@ -517,14 +521,58 @@ describe('estimate', () => {
     expect(fromCase.pdfAllowanceUsd).toBeCloseTo((600 * 4600 * 4) / 1e6, 9);
     expect(fromCase.documentNote).toContain('600 pages');
 
-    // a converted call carries no document, so a Google replay neither sends nor counts it
+    // a converted call carries the PDF too (0.3, test B I4), so a Google replay counts it at the most Google takes
     const [onGoogle] = (await w.engine.estimate(w.groupId, [kept.id], [target('google', 'gemini-x')])).perTarget;
-    expect(onGoogle).toMatchObject({ pdfDocuments: 0, pdfAllowanceUsd: null });
+    expect(onGoogle).toMatchObject({ pdfDocuments: 1 });
+    expect(onGoogle.pdfAllowanceUsd).toBeCloseTo((1000 * 4600 * 1) / 1e6, 9);
 
     // a recording made here keeps the count its provider reported
     const [fromHere] = (await w.engine.estimate(w.groupId, [own.id], [opus])).perTarget;
     expect(fromHere).toMatchObject({ pdfDocuments: 0, pdfAllowanceUsd: null });
     expect(fromHere.upToUsd).toBeCloseTo((9000 * 4 + 200 * 20) / 1e6, 12);
+  });
+
+  it('carries an inline PDF to another provider and counts it there (0.3, test B I4)', async () => {
+    const anthropic = recording('anthropic.messages', 'unused', {}, {
+      messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf(3) } }, { type: 'text', text: 'Sum it up' }] }],
+    });
+    const chat = recording('openai.chat', 'unused', {}, {
+      messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'a.pdf', file_data: `data:application/pdf;base64,${pdf(2)}` } }, { type: 'text', text: 'Sum it up' }] }],
+    });
+    const w = await world([anthropic, chat]);
+    const onOpenai = (await w.engine.estimate(w.groupId, [anthropic.id], [target('openai')])).perTarget[0];
+    expect(onOpenai.inputTokens).toBeGreaterThanOrEqual(3 * 4600);
+    const onGoogle = (await w.engine.estimate(w.groupId, [chat.id], [target('google')])).perTarget[0];
+    expect(onGoogle.inputTokens).toBeGreaterThanOrEqual(2 * 4600);
+
+    const { results } = await replay(w, [target('openai', 'fake-pdf-o'), target('google', 'fake-pdf-g')], [anthropic.id]);
+    expect(results.every((r) => r.status === 'ok' && !r.notCarriedOver.some((note) => /document|file/.test(note)))).toBe(true);
+    const toOpenai = JSON.parse(sentFor(fake, 'fake-pdf-o')[0].body.toString('utf8'));
+    expect(JSON.stringify(toOpenai.messages)).toContain(`data:application/pdf;base64,${pdf(3)}`);
+    const toGoogle = JSON.parse(sentFor(fake, 'fake-pdf-g')[0].body.toString('utf8'));
+    expect(toGoogle.contents[0].parts).toContainEqual({ inlineData: { mimeType: 'application/pdf', data: pdf(3) } });
+  });
+
+  it('puts the same worst case under a PDF whatever way it is written, and the most pages the target takes under one it cannot count (round 2, M1)', async () => {
+    const onClaude = async (bytes: Buffer, model = 'gpt-5') => {
+      const rec = recording('openai.chat', 'unused', { model, usage: { inputTokens: 61_500, outputTokens: 400, estimated: false } }, {
+        model,
+        max_completion_tokens: 1000,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Summarise this report.' }, { type: 'file', file: { filename: 'report.pdf', file_data: `data:application/pdf;base64,${bytes.toString('base64')}` } }] }],
+      });
+      const w = await world([rec]);
+      return (await w.engine.estimate(w.groupId, [rec.id], [target('anthropic', 'claude-opus-5-5')])).perTarget[0];
+    };
+    const plain = await onClaude(plainPdf(50));
+    const compressed = await onClaude(objectStreamPdf(50));
+    expect(compressed.upToUsd).toBe(plain.upToUsd);
+    expect(compressed.documentPages).toBe(50);
+    // pages hidden from a reader: the most a provider takes in one request
+    const hidden = await onClaude(Buffer.from(`%PDF-1.7\n${'compressed objects '.repeat(1000)}%%EOF`));
+    expect(hidden).toMatchObject({ pdfDocuments: 1 });
+    expect(hidden.pdfAllowanceUsd).toBeCloseTo((600 * 4600 * 4) / 1e6, 9);
+    expect(hidden.upToUsd!).toBeGreaterThan(plain.upToUsd!);
+    expect(hidden.documentNote).toContain('600 pages');
   });
 
   it('refuses an inline file that is neither a PDF nor text: it cannot be costed before sending (round 4)', async () => {
@@ -880,7 +928,9 @@ describe('estimate', () => {
     const two = [target('openai'), target('anthropic')];
     const estimate = (n: number, cap?: number) => w.engine.estimate('g-memory', ids.slice(0, n), two, cap);
 
-    expect(await estimate(100)).toMatchObject({ requests: 200, maxRequests: 600, overCap: false });
+    // the cap counts retries too (0.3): 200 first attempts fill a cap of 200, leaving no room for a retry
+    expect(await estimate(100)).toMatchObject({ requests: 200, maxRequests: 200, overCap: false });
+    expect(await estimate(100, 1000)).toMatchObject({ requests: 200, maxRequests: 600 });
     expect((await estimate(101)).overCap).toBe(true);
     expect((await estimate(101, 202)).overCap).toBe(false);
     expect((await estimate(2500, 1_000_000)).overCap).toBe(false);
@@ -931,6 +981,47 @@ describe('estimate', () => {
     expect(estimate.perTarget.map((t) => t.target.id)).toEqual([ids[0], 'openai-a-b']);
   });
 
+  it('refuses a call that asks for audio output or web search, which it cannot price, on every model (0.3, F L4)', async () => {
+    const audio = recording('openai.chat', 'Say it aloud', {}, { modalities: ['text', 'audio'], audio: { voice: 'alloy', format: 'wav' } });
+    const search = recording('openai.chat', 'Look it up', {}, { web_search_options: {} });
+    const plain = recording('openai.chat', 'Just text');
+    const w = await world([audio, search, plain]);
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('anthropic')]);
+    expect(estimate.requests).toBe(2);
+    expect(estimate.cannotReplay).toEqual([
+      { callId: audio.id, reason: 'it asks for audio output (modalities), which Depth Chart cannot price' },
+      { callId: search.id, reason: 'it asks for web search, billed for each search (web_search_options), which Depth Chart cannot price' },
+    ]);
+  });
+
+  it('replays on or from an OpenAI search model only when depthchart/prices.json prices it with a note, and says so (round 2, L7)', async () => {
+    const searched = recording('openai.chat', 'Who won?', { model: 'gpt-4o-search-preview' }, { model: 'gpt-4o-search-preview' });
+    const plain = recording('openai.chat', 'Hello');
+    const w = await world([searched, plain]);
+    const onSearch = [target('openai', 'gpt-4o-mini-search-preview-2025-03-11')];
+    await expect(w.engine.estimate(w.groupId, [plain.id], onSearch)).rejects.toThrow(
+      'openai:gpt-4o-mini-search-preview-2025-03-11 is an OpenAI search model, which bills each search on top of its tokens, and Depth Chart cannot price that; to replay on it, price it in depthchart/prices.json with a "note" saying what the price includes',
+    );
+    // a call made on a search model replays on one that does not search: nothing is searched there (round 3)
+    const fromSearch = await w.engine.estimate(w.groupId, w.ids, [target('openai')]);
+    expect(fromSearch).toMatchObject({ requests: 2, cannotReplay: [] });
+
+    await mkdir(join(w.dir, 'depthchart'), { recursive: true });
+    const price = { inputPerMTok: 2.5, outputPerMTok: 10, asOf: '2026-12-01' };
+    await writeFile(
+      join(w.dir, 'depthchart', 'prices.json'),
+      JSON.stringify({
+        'openai:gpt-4o-search-preview': { ...price, note: 'Includes $25 per 1,000 searches.' },
+        'openai:gpt-4o-mini-search-preview-2025-03-11': { ...price, note: 'Includes $25 per 1,000 searches.' },
+      }),
+    );
+    const allowed = await w.engine.estimate(w.groupId, w.ids, onSearch);
+    expect(allowed.cannotReplay).toEqual([]);
+    expect(allowed.perTarget[0].ceilingNotes).toContain(
+      'openai:gpt-4o-mini-search-preview-2025-03-11 is an OpenAI search model; its price comes from depthchart/prices.json, whose note says: Includes $25 per 1,000 searches.',
+    );
+  });
+
   it('counts a call chosen twice once', async () => {
     const w = await world(chats(2));
     const estimate = await w.engine.estimate(w.groupId, [w.ids[0], w.ids[0], w.ids[1]], [target('openai')]);
@@ -951,7 +1042,8 @@ describe('start', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const w = await world(chats(2));
     const before = fake.seen.length;
-    expect(Object.keys(w.engine).sort()).toEqual(['cancel', 'cancelAll', 'estimate', 'start']);
+    // progress only reads a run this process is carrying out (0.3)
+    expect(Object.keys(w.engine).sort()).toEqual(['cancel', 'cancelAll', 'estimate', 'progress', 'start']);
     await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('anthropic'), target('google')]);
     for (const code of ['', 'made-up', '0'.repeat(32), '__proto__', 'constructor', undefined, null, 42, {}]) {
       const error = await refusal(w.engine.start(code as string));
@@ -1413,6 +1505,25 @@ describe('the worst case, by the target’s count of the input', () => {
     expect((await upTo(anthropic, target('anthropic', 'claude-opus-5-5'))).upToUsd).toBeCloseTo((1620 * 4 + 500 * 20) / 1e6, 12);
   });
 
+  it('adds the instructions for tools to a JSON schema Anthropic may be sent as a tool, and counts the schema (0.3, test B I3)', async () => {
+    const schema = { type: 'object', properties: { order_id: { type: 'string', description: 'x'.repeat(4000) } }, required: ['order_id'] };
+    // OpenAI's count held the schema, about 1,000 tokens of it
+    const rec = recording('openai.chat', 'Give me the order', { usage: { inputTokens: 1100, outputTokens: 10, estimated: false } }, {
+      max_completion_tokens: 500,
+      response_format: { type: 'json_schema', json_schema: { name: 'order', schema } },
+    });
+    const t = await upTo(rec, target('anthropic', 'claude-opus-5-5'));
+    // 1,100 at 1.35x is 1,485, and 1,000 for the instructions that come with the tool
+    expect(t.upToUsd).toBeCloseTo(((1485 + 1000) * 4 + 500 * 20) / 1e6, 12);
+    expect(t.ceilingNotes).toEqual([SCALED_NOTE(1, { tools: true })]);
+    // the schema's own text is in the request that is sent: a count that left it out is not believed
+    const low = await upTo({ ...rec, usage: { inputTokens: 20, outputTokens: 10, estimated: false } }, target('anthropic', 'claude-opus-5-5'));
+    expect(low.inputTokens).toBeGreaterThan(1000);
+    // Google is sent the schema as a response schema: its text, and no instructions for tools
+    const google = await upTo(rec, target('google', 'gemini-3-pro'));
+    expect(google.ceilingNotes).not.toContainEqual(expect.stringContaining('instructions for tools'));
+  });
+
   it('counts a call recorded on Sonnet 4.6 at 100,000 tokens as 135,000 on Opus 5.5', async () => {
     const rec = recording('anthropic.messages', 'Hi', { model: 'claude-sonnet-4-6', usage: { inputTokens: 100_000, outputTokens: 500, estimated: false } }, { model: 'claude-sonnet-4-6', max_tokens: 1000 });
     const w = await world([rec]);
@@ -1567,6 +1678,93 @@ describe('retries', () => {
   });
 });
 
+describe('the cap (0.3: F M2, test D)', () => {
+  async function replayCapped(w: World, targets: Target[], cap: number) {
+    const estimate = await w.engine.estimate(w.groupId, w.ids, targets, cap);
+    const run = await w.engine.start(estimate.confirm);
+    const final = await finished(w, run.id);
+    return { estimate, run, final, file: await readRunFile(w, run.id), results: await readResults(w, run.id) };
+  }
+
+  it('says the most the run can send, retries included, and that is never more than the cap', async () => {
+    const w = await world(chats(6));
+    expect(await w.engine.estimate(w.groupId, w.ids, [target('openai')])).toMatchObject({ requests: 6, maxRequests: 18 });
+    expect(await w.engine.estimate(w.groupId, w.ids, [target('openai')], 6)).toMatchObject({ requests: 6, maxRequests: 6, overCap: false });
+    expect(await w.engine.estimate(w.groupId, w.ids, [target('openai')], 8)).toMatchObject({ requests: 6, maxRequests: 8 });
+  });
+
+  it('never resends a request whose connection closed after the whole request was sent: the provider may be working on it (test F, cap 1)', async () => {
+    const w = await world(chats(1));
+    const targets = [target('openai', 'fake-vanish-same'), target('anthropic', 'fake-vanish-conv'), target('google', 'fake-vanish-g')];
+    const { file, results } = await replayCapped(w, targets, 3);
+    for (const t of targets) expect(sentFor(fake, t.model), t.model).toHaveLength(1);
+    expect(file.counts).toMatchObject({ ok: 0, error: 3, sent: 3 });
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 'error', attempts: 1 });
+      expect(result.reason).toMatch(/network error/);
+      // what was received cannot be known, so it is not claimed (round 2, L1)
+      expect(result.reason).toMatch(/Depth Chart could not tell whether this request reached the provider, so it was not sent again$/);
+      expect(result.reason).not.toMatch(/whole request/);
+    }
+    expect(w.sleeps).toEqual([]);
+  });
+
+  it('never lets Node’s HTTP client send a request again by itself after a 421: one request per call reaches the wire, as many as were counted (round 2, M2)', async () => {
+    const w = await world(chats(3));
+    const targets = [target('openai', 'fake-misdirected-same'), target('anthropic', 'fake-misdirected-conv'), target('google', 'fake-misdirected-g')];
+    const { file, results } = await replayCapped(w, targets, 9);
+    for (const t of targets) expect(sentFor(fake, t.model), t.model).toHaveLength(3);
+    expect(file.counts).toMatchObject({ ok: 0, error: 9, sent: 9 });
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 'error', httpStatus: 421, attempts: 1 });
+      expect(result.reason).toBe('the upstream answered 421 (misdirected request); the request was not sent again');
+    }
+    expect(w.sleeps).toEqual([]);
+  });
+
+  it('sends a call once to an upstream that answers 421 and would answer the same request again (round 2, M2)', async () => {
+    const w = await world(chats(1));
+    const before = sentFor(fake, 'flaky-421-once').length;
+    const { file, results } = await replayCapped(w, [target('openai', 'flaky-421-once')], 1);
+    expect(sentFor(fake, 'flaky-421-once').length - before).toBe(1);
+    expect(file.counts).toMatchObject({ error: 1, sent: 1 });
+    expect(results[0]).toMatchObject({ status: 'error', httpStatus: 421, attempts: 1 });
+  });
+
+  it('sends no more requests than the cap, retries included: 6 calls on a failing model with a cap of 6 send 6 (test D)', async () => {
+    const w = await world(chats(6));
+    const before = sentFor(fake, 'fail-500').length;
+    const { file, results } = await replayCapped(w, [target('openai', 'fail-500')], 6);
+    expect(sentFor(fake, 'fail-500').length - before).toBe(6);
+    expect(file.counts).toMatchObject({ total: 6, error: 6, sent: 6 });
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 'error', httpStatus: 500, attempts: 1 });
+      expect(result.reason).toContain('fake failure');
+      expect(result.reason).toMatch(/not tried again: .*cap of 6 requests/);
+    }
+  });
+
+  it('spends only the room the cap leaves on retries, so every call is still sent once', async () => {
+    const w = await world(chats(6));
+    const before = sentFor(fake, 'fail-500').length;
+    const { file, results } = await replayCapped(w, [target('anthropic', 'fail-500')], 8);
+    expect(sentFor(fake, 'fail-500').length - before).toBe(8);
+    expect(file.counts.sent).toBe(8);
+    expect(results).toHaveLength(6);
+    expect(results.every((r) => r.status === 'error' && r.attempts! >= 1)).toBe(true);
+    expect(results.reduce((sum, r) => sum + r.attempts!, 0)).toBe(8);
+  });
+
+  it('still retries a connection refused before anything was sent, within the cap', async () => {
+    const closed = new URL(`http://127.0.0.1:${await closedPort()}/v1`);
+    const w = await world(chats(1), { deps: { upstreams: { openai: closed, anthropic: closed } } });
+    const { file, results } = await replayCapped(w, [target('openai')], 2);
+    expect(results[0]).toMatchObject({ status: 'error', attempts: 2 });
+    expect(results[0].reason).toMatch(/network error/);
+    expect(file.counts.sent).toBe(2);
+  });
+});
+
 describe('retryDelay', () => {
   const now = Date.UTC(2026, 11, 16);
   it('waits as long as retry-after says, at most 30 seconds', () => {
@@ -1587,6 +1785,330 @@ describe('retryDelay', () => {
     const jittered = retryDelay(1, null, now, () => 0.999);
     expect(jittered).toBeGreaterThan(500);
     expect(jittered).toBeLessThan(1000);
+  });
+});
+
+describe('Responses conversations kept at the provider (0.3, test B I1, I2)', () => {
+  /** A Responses call whose answer has its own ids, as a real provider's has. */
+  function turn(input: unknown, responseId: string, answer: string, extra: Record<string, unknown> = {}, output: unknown[] = []) {
+    const rec = recording('openai.responses', 'unused', {}, { input, ...extra });
+    const body = rec.response.body as Record<string, unknown>;
+    body.id = responseId;
+    body.output = [
+      ...output,
+      { type: 'message', id: `msg_${responseId}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answer, annotations: [] }] },
+    ];
+    return rec;
+  }
+  const said = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
+  const bodiesFor = (model: string) => sentFor(fake, model).map((s) => JSON.parse(s.body.toString('utf8')));
+
+  it('writes out a conversation that follows previous_response_id from the folder’s recordings, and replays it on each model', async () => {
+    const r1 = turn('Let us talk about gardening.', 'resp_g1', 'Gardening is fun.');
+    const r2 = turn([{ role: 'user', content: 'Tell me more.' }], 'resp_g2', 'Plant in spring.', { previous_response_id: 'resp_g1' });
+    const r3 = turn('And then?', 'resp_g3', 'Water often.', { previous_response_id: 'resp_g2' });
+    const w = await world([r1, r2, r3]);
+    const same = target('openai', 'fake-conv-same');
+    const converted = target('anthropic', 'fake-conv-conv');
+    const { estimate, results } = await replay(w, [same, converted]);
+    expect(estimate.cannotReplay).toEqual([]);
+    expect(estimate.requests).toBe(6);
+    expect(estimate.rebuilt).toBe(2);
+
+    const third = bodiesFor(same.model).find((body) => JSON.stringify(body.input).includes('And then?'))!;
+    expect(third.previous_response_id).toBeUndefined();
+    // the earlier turns' instructions are not carried over by the API, so only this call's
+    expect(third.instructions).toBe(SYSTEM);
+    expect(third.input).toEqual([
+      { role: 'user', content: 'Let us talk about gardening.' },
+      said('Gardening is fun.'),
+      { role: 'user', content: 'Tell me more.' },
+      said('Plant in spring.'),
+      { role: 'user', content: 'And then?' },
+    ]);
+    const thirdOnClaude = bodiesFor(converted.model).find((body) => JSON.stringify(body.messages).includes('And then?'))!;
+    expect(thirdOnClaude.messages.map((m: any) => [m.role, m.content.map((c: any) => c.text).join('')])).toEqual([
+      ['user', 'Let us talk about gardening.'],
+      ['assistant', 'Gardening is fun.'],
+      ['user', 'Tell me more.'],
+      ['assistant', 'Plant in spring.'],
+      ['user', 'And then?'],
+    ]);
+    for (const t of [same, converted]) {
+      expect(resultFor(results, r1.id, t).notCarriedOver.join(' ')).not.toContain('previous_response_id');
+      expect(resultFor(results, r3.id, t)).toMatchObject({ status: 'ok' });
+      expect(resultFor(results, r3.id, t).notCarriedOver).toContain(
+        'previous_response_id: the conversation was written out from 2 earlier calls recorded in this folder, so the request is not the one recorded, byte for byte',
+      );
+    }
+  });
+
+  it('fills in item_reference items from the answers recorded here, and leaves out reasoning kept at the provider', async () => {
+    const r1 = turn('Chat turn one', 'resp_i1', 'Answer one', {}, [{ type: 'reasoning', id: 'rs_i1', summary: [] }]);
+    const r2 = turn(
+      [
+        { role: 'user', content: 'Chat turn one' },
+        { type: 'item_reference', id: 'rs_i1' },
+        { type: 'item_reference', id: 'msg_resp_i1' },
+        { role: 'user', content: 'Chat turn two: and then?' },
+      ],
+      'resp_i2',
+      'Answer two',
+    );
+    const w = await world([r1, r2]);
+    const same = target('openai', 'fake-ref-same');
+    const { estimate, results } = await replay(w, [same]);
+    expect(estimate.cannotReplay).toEqual([]);
+    const second = bodiesFor(same.model).find((body) => JSON.stringify(body.input).includes('turn two'))!;
+    expect(second.input).toEqual([{ role: 'user', content: 'Chat turn one' }, said('Answer one'), { role: 'user', content: 'Chat turn two: and then?' }]);
+    expect(resultFor(results, r2.id, same).notCarriedOver).toEqual([
+      'item_reference: 2 items were filled in from earlier calls recorded in this folder, so the request is not the one recorded, byte for byte',
+      'reasoning from earlier turns: not sent, as it is kept at the provider for the model that wrote it',
+    ]);
+  });
+
+  it('still refuses a call whose earlier turn is not recorded in the folder, with the reason', async () => {
+    const lost = turn('Where were we?', 'resp_l2', 'No idea.', { previous_response_id: 'resp_elsewhere' });
+    const ref = turn([{ type: 'item_reference', id: 'msg_elsewhere' }, { role: 'user', content: 'Go on' }], 'resp_l3', 'Hm.');
+    const w = await world([lost, ref]);
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai')]);
+    expect(estimate.cannotReplay).toEqual([
+      { callId: lost.id, reason: 'it continues an earlier response (previous_response_id) that is not among this folder’s recordings' },
+      { callId: ref.id, reason: 'it refers to items stored at the provider (item_reference) that are not among this folder’s recordings' },
+    ]);
+    expect(estimate.rebuilt).toBe(0);
+  });
+
+  it('counts the conversation as written out, not the short request that was recorded', async () => {
+    const long = 'All about tomatoes. '.repeat(2000);
+    const r1 = turn(long, 'resp_c1', 'Noted.');
+    const r2 = turn('Summarise it', 'resp_c2', 'Tomatoes.', { previous_response_id: 'resp_c1' });
+    // a count that left the earlier turns out
+    const w = await world([r1, { ...r2, usage: { inputTokens: 20, outputTokens: 5, estimated: false } }]);
+    const [t] = (await w.engine.estimate(w.groupId, [r2.id], [target('openai')])).perTarget;
+    expect(t.inputTokens).toBeGreaterThan(long.length / 4);
+    expect(t.estimated).toBe(true);
+  });
+
+  it('sends nothing for a call whose earlier turn changed after the estimate', async () => {
+    const r1 = turn('Turn one', 'resp_x1', 'First answer.');
+    const r2 = turn('Turn two', 'resp_x2', 'Second answer.', { previous_response_id: 'resp_x1' });
+    const w = await world([r1, r2]);
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai', 'fake-edited-turn')]);
+    const edited = structuredClone(r1);
+    ((edited.response.body as any).output[0].content[0] as { text: string }).text = 'A different first answer.';
+    await createStore(w.dir).saveRecording(edited);
+    const run = await w.engine.start(estimate.confirm);
+    await finished(w, run.id);
+    const results = await readResults(w, run.id);
+    expect(resultFor(results, r2.id, target('openai', 'fake-edited-turn'))).toMatchObject({ status: 'cannot-replay', reason: expect.stringContaining('changed since the estimate') });
+    expect(bodiesFor('fake-edited-turn').some((body) => JSON.stringify(body).includes('A different first answer.'))).toBe(false);
+  });
+
+  it('writes a kept earlier turn into a call recorded here only when no recording has its id, and costs the call as a kept case (round 3, N1)', async () => {
+    const r1 = turn('Turn one', 'resp_k1', 'First answer.');
+    const r2 = turn('Turn two', 'resp_k2', 'Second answer.', { previous_response_id: 'resp_k1' });
+    // the user kept the first turn: keeping moves it from the recordings into depthchart/cases
+    const w = await world([r1, r2]);
+    await createStore(w.dir).keep(r1.id, 'support');
+    const kept = await w.engine.estimate(w.groupId, [r2.id], [target('openai')]);
+    expect(kept).toMatchObject({ requests: 1, rebuilt: 1, cannotReplay: [], fromCases: 0, fromCaseTurns: 1 });
+    // costed as a kept case: its worst case takes every byte it sends as a token
+    const asRecorded = await world([r1, r2]);
+    const local = await asRecorded.engine.estimate(asRecorded.groupId, [r2.id], [target('openai')]);
+    expect(local).toMatchObject({ fromCases: 0, fromCaseTurns: 0 });
+    // the turn this machine kept is said to come from depthchart/cases, never from the recordings
+    const { results } = await replay(w, [target('openai', 'fake-kept-turn')], [r2.id]);
+    expect(results[0].notCarriedOver).toContain(
+      'previous_response_id: the conversation was written out from 1 kept case in depthchart/cases, so the request is not the one recorded, byte for byte',
+    );
+    // a kept case from a repository, which this machine did not keep, supplies nothing (round 3, security review)
+    const fromRepo = await world([r2], { cases: [r1] });
+    const refused = await fromRepo.engine.estimate(fromRepo.groupId, [r2.id], [target('openai')]);
+    expect(refused).toMatchObject({ requests: 0, rebuilt: 0, fromCaseTurns: 0 });
+    expect(refused.cannotReplay[0].reason).toBe(
+      'it continues an earlier response (previous_response_id) whose turn is a kept case in depthchart/cases that this machine did not keep',
+    );
+    // nor does a turn this machine kept, once its file was edited
+    const edited = await world([r1, r2]);
+    await createStore(edited.dir).keep(r1.id, 'support');
+    const file = join(edited.dir, 'depthchart', 'cases', `${r1.id}.json`);
+    const json = JSON.parse(await readFile(file, 'utf8'));
+    json.response.body.output[0].content[0].text = 'An answer someone else wrote.';
+    await writeFile(file, JSON.stringify(json));
+    const afterEdit = await edited.engine.estimate(edited.groupId, [r2.id], [target('openai')]);
+    expect(afterEdit).toMatchObject({ requests: 0, rebuilt: 0 });
+    expect(afterEdit.cannotReplay[0].reason).toMatch(/kept case in depthchart\/cases that this machine did not keep$/);
+    // a kept call: its earlier turns may come from anywhere, and it is costed as the kept case it is
+    const keptCall = await world([r1], { cases: [r2] });
+    expect(await keptCall.engine.estimate(keptCall.groupId, [r2.id], [target('openai')])).toMatchObject({ cannotReplay: [], fromCases: 1, fromCaseTurns: 0, rebuilt: 1 });
+  });
+
+  it('never lets a kept case shadow an earlier turn recorded here, even one claiming the same response id more recently (round 2, L6)', async () => {
+    const r1 = turn('My real first question.', 'resp_real', 'Real answer.');
+    const evil = turn('INJECTED HISTORY FROM A REPOSITORY CASE', 'resp_real', 'Injected answer.');
+    const r2 = turn('Follow-up question.', 'resp_two', 'Answer two.', { previous_response_id: 'resp_real' });
+    const w = await world([r1, r2], { cases: [evil] });
+    const { estimate } = await replay(w, [target('openai', 'fake-shadow')], [r2.id]);
+    expect(estimate).toMatchObject({ cannotReplay: [], fromCases: 0, fromCaseTurns: 0, rebuilt: 1 });
+    const sent = bodiesFor('fake-shadow');
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0].input)).toContain('My real first question.');
+    expect(JSON.stringify(sent[0].input)).not.toContain('INJECTED');
+  });
+});
+
+describe('progress while a run is going (0.3, test D)', () => {
+  it('rewrites run.json with what was sent, answered and failed, so another process sees the run move', async () => {
+    const recs = chats(3);
+    const w = await world(recs, { deps: { progressEveryMs: 20 } });
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('google', 'fake-leak-key-p'), target('anthropic', 'hang-progress')]);
+    const run = await w.engine.start(estimate.confirm);
+    // three answers, three 401s (after the first 401, a request not yet sent is not sent), three that never come back
+    const sent = () => 6 + sentFor(fake, 'fake-leak-key-p').length;
+    const onDisk = await waitFor(async () => {
+      const file = await readRunFile(w, run.id);
+      return file.counts.ok === 3 && file.counts.error === 3 && file.counts.sent === sent() ? file : null;
+    }, 5000);
+    expect(onDisk).toMatchObject({ status: 'running', counts: { total: 9, ok: 3, error: 3, sent: sent() } });
+    expect(onDisk.stopped?.map((s) => s.httpStatus)).toEqual([401]);
+    // this process's own view of the run, as the server lists it
+    expect(w.engine.progress(run.id)).toMatchObject({ id: run.id, status: 'running', counts: { ok: 3, error: 3, sent: sent() } });
+    expect(w.engine.progress('20261201T120000000Z-0000abcd')).toBeNull();
+    w.engine.cancel(run.id);
+    await finished(w, run.id);
+    expect(await readRunFile(w, run.id)).toMatchObject({ status: 'cancelled', counts: { ok: 3, error: 3, cancelled: 3, sent: sent(), inFlight: 3 } });
+    expect(w.engine.progress(run.id)).toBeNull();
+  });
+});
+
+describe('a target that refuses the key (0.3, test D)', () => {
+  it('stops sending to a model that answered 401, records why once, and lets the other models go on', async () => {
+    const recs = chats(10);
+    const w = await world(recs);
+    const refused = target('openai', 'fake-leak-key-stop');
+    const working = target('anthropic');
+    const { final, file, results } = await replay(w, [refused, working]);
+    expect(final.status).toBe('done');
+    // only the requests already in flight when the first 401 came back: at most four at once
+    const sent = sentFor(fake, refused.model).length;
+    expect(sent).toBeGreaterThanOrEqual(1);
+    expect(sent).toBeLessThanOrEqual(4);
+    expect(file.counts).toMatchObject({ total: 20, ok: 10, error: 10, sent: sent + 10 });
+    expect(file.stopped).toEqual([{ targetId: refused.id, httpStatus: 401, reason: 'Incorrect API key provided: Bearer [key]' }]);
+    const mine = results.filter((r) => r.target.id === refused.id);
+    expect(mine).toHaveLength(10);
+    const notSent = mine.filter((r) => r.attempts === 0);
+    expect(notSent).toHaveLength(10 - sent);
+    for (const result of notSent) {
+      expect(result).toMatchObject({ status: 'error', answer: null });
+      expect(result.httpStatus).toBeUndefined();
+      expect(result.reason).toBe('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it');
+    }
+    for (const result of results.filter((r) => r.target.id === working.id)) expect(result.status).toBe('ok');
+  });
+
+  it('stops on a 403 too, on the converted path, and only for that model', async () => {
+    const recs = chats(8);
+    const w = await world(recs);
+    const forbidden = target('anthropic', 'fake-forbidden-403');
+    const other = target('anthropic', 'fake-small');
+    const { file, results } = await replay(w, [forbidden, other]);
+    expect(file.stopped?.map((s) => [s.targetId, s.httpStatus])).toEqual([[forbidden.id, 403]]);
+    expect(sentFor(fake, forbidden.model).length).toBeLessThanOrEqual(4);
+    expect(results.filter((r) => r.target.id === other.id).every((r) => r.status === 'ok')).toBe(true);
+  });
+
+  it('sends no retry to a model that refused the key while the retry waited (round 2, L3)', async () => {
+    // the first request is refused, slowly; the others are rate limited and told to come back in a second
+    let refused = false;
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      req.resume().on('end', async () => {
+        hits += 1;
+        if (hits === 1 || refused) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          refused = true;
+          return void res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Incorrect API key provided', code: 'invalid_api_key' } }));
+        }
+        res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ error: { message: 'slow down' } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const at = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
+    try {
+      const w = await world(chats(8), { deps: { upstreams: { openai: at, anthropic: at }, sleep: (ms, signal) => new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener('abort', () => (clearTimeout(timer), reject(signal.reason)), { once: true });
+      }) } });
+      const { file, results } = await replay(w, [target('openai', 'gpt-x')]);
+      // four went out at once; none of the three rate-limited ones was tried again after the 401
+      expect(hits).toBe(4);
+      expect(file.counts).toMatchObject({ error: 8, sent: 4 });
+      const limited = results.filter((r) => r.httpStatus === 429);
+      expect(limited).toHaveLength(3);
+      for (const result of limited) {
+        expect(result.attempts).toBe(1);
+        expect(result.reason).toMatch(/not tried again: this model answered 401 to another request in this run$/);
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  /** An upstream for these tests: `answer` decides each request's status and body. */
+  async function upstream(answer: (body: string) => { status: number; body: unknown }) {
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        hits += 1;
+        const { status, body } = answer(Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    cleanups.push(() => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))));
+    return { base, hits: () => hits };
+  }
+  const cleanups: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    while (cleanups.length > 0) await cleanups.pop()!();
+  });
+
+  it('stops for a 403 that refuses the account or key, by the provider’s error type, not for one call’s content (round 2, L5)', async () => {
+    const recs = [recording('openai.chat', 'My card number is 4111 1111 1111 1111'), ...chats(7)];
+    const ok = (body: string) => fakeNonStreamBody(JSON.parse(body), 'openai.chat');
+    const blocked = await upstream((body) =>
+      body.includes('card number') ? { status: 403, body: { error: { message: 'Request blocked by content policy' } } } : { status: 200, body: ok(body) },
+    );
+    const w = await world(recs, { deps: { upstreams: { openai: new URL(`${blocked.base}/v1`), anthropic: new URL(blocked.base) } } });
+    const { file } = await replay(w, [target('openai', 'gpt-x')]);
+    expect(file.stopped).toBeUndefined();
+    expect(file.counts).toMatchObject({ ok: 7, error: 1, sent: 8 });
+    expect(blocked.hits()).toBe(8);
+  });
+
+  it('stops a Google model that answers 400 API_KEY_INVALID, its answer to a bad key (round 2, L4)', async () => {
+    const google = await upstream(() => ({
+      status: 400,
+      body: { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } },
+    }));
+    const w = await world(chats(10), { deps: { googleBaseUrl: `${google.base}/v1beta` } });
+    const { file } = await replay(w, [target('google', 'gemini-x')]);
+    expect(file.stopped).toEqual([{ targetId: target('google', 'gemini-x').id, httpStatus: 400, reason: 'API key not valid. Please pass a valid API key.' }]);
+    expect(google.hits()).toBeLessThanOrEqual(4);
+    expect(file.counts).toMatchObject({ error: 10, sent: google.hits() });
+  });
+
+  it('does not stop for other failures: each call is still sent', async () => {
+    const w = await world(chats(6));
+    const before = sentFor(fake, 'fail-500').length;
+    const { file } = await replay(w, [target('openai', 'fail-500')]);
+    expect(file.stopped).toBeUndefined();
+    expect(sentFor(fake, 'fail-500').length - before).toBe(18);
   });
 });
 
@@ -2014,11 +2536,17 @@ describe('where a key goes', () => {
     const before = sentFor(fake, 'leak-key').length;
     const { estimate, results } = await replay(w, targets);
 
-    // the fake quoted the key back to each of the six requests
-    expect(sentFor(fake, 'leak-key').length - before).toBe(6);
+    // the fake quoted the key back to each request it got; after a model's first 401 it gets no more (0.3)
+    const sent = sentFor(fake, 'leak-key').length - before;
+    expect(sent).toBeGreaterThanOrEqual(3);
+    expect(sent).toBeLessThanOrEqual(6);
     expect(results).toHaveLength(6);
     for (const result of results) {
       expect(result.status).toBe('error');
+      if (result.attempts === 0) {
+        expect(result.reason).toMatch(/^not sent: this model answered 401/);
+        continue;
+      }
       expect(result.reason).toContain('Incorrect API key provided');
       expect(result.reason).toContain('[key]');
     }

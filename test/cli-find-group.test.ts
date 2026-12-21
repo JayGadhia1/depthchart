@@ -148,13 +148,20 @@ it('replay --yes takes only an exact id or name: anything else exits 2, naming t
   await store.init();
   const story = 'You narrate a long story about a lantern, one sentence at a time, for a bedtime app.';
   await store.saveRecording(chatRec(story, 'Continue the story 0'));
-  // nothing listens there: nothing can be sent
-  const flags = ['--on', 'openai:fake-terse', '--yes', '--dir', dir, '--openai-upstream', 'http://127.0.0.1:4894/v1', '--anthropic-upstream', 'http://127.0.0.1:4894'];
+  await store.saveRecording(chatRec(story, 'Continue the story 1'));
+  // nothing listens there, and two calls are over a cap of 1: nothing can be sent
+  const flags = ['--on', 'openai:fake-terse', '--yes', '--cap', '1', '--dir', dir, '--openai-upstream', 'http://127.0.0.1:4961/v1', '--anthropic-upstream', 'http://127.0.0.1:4961'];
+  // a made-up key: replay checks the keys before it reads the folder, so without one it would stop there
+  const keyed = () => {
+    const t = terminal();
+    t.io.env = { OPENAI_API_KEY: 'sk-made-up-0123456789abcdefghij' };
+    return t;
+  };
   const groups = terminal();
   expect(await main(['groups', '--json', '--dir', dir], groups.io)).toBe(0);
   const [only] = JSON.parse(groups.out.join('\n'));
   for (const ref of ['You narrate a long story', 'You narrate a long story about a lantern...', 'You narrate a long story about a lantern']) {
-    const t = terminal();
+    const t = keyed();
     expect(await main(['replay', ref, ...flags], t.io), ref).toBe(2);
     expect(t.err).toEqual([
       `With --yes, replay takes only a prompt's exact id or name, so that a script never replays another prompt. "${ref}" would mean "${only.name}" (${only.id}).`,
@@ -164,11 +171,12 @@ it('replay --yes takes only an exact id or name: anything else exits 2, naming t
   const help = terminal();
   expect(await main(['replay', '--help'], help.io)).toBe(0);
   expect(help.out.join('\n')).toContain("--yes                       Do not ask before sending; <prompt> must then be the prompt's exact id or name");
-  // the exact name and the id go on to the estimate (and stop there: no key is set)
+  // the exact name and the id go on to the estimate (and stop there: the run is over the cap)
   for (const ref of [only.name, only.id]) {
-    const t = terminal();
+    const t = keyed();
     expect(await main(['replay', ref, ...flags], t.io), ref).toBe(1);
     expect(t.err.join('\n'), ref).not.toContain('With --yes');
+    expect(t.err.join('\n'), ref).toContain('more than the cap of 1');
   }
 });
 
