@@ -248,6 +248,9 @@ export const errorText = (err: unknown) => (err instanceof Error ? err.message :
 
 export const RESTARTED = 'Depth Chart was restarted. Reload this page to reconnect.';
 
+/** Said when nothing answers this page any more: the server was stopped. */
+export const STOPPED = 'Depth Chart has stopped. Start it again, then reload this page.';
+
 /** What to show for a failed API request. A 401 means this tab's session token is from an earlier run. */
 export function messageForStatus(status: number, serverMessage: string | undefined): string {
   if (status === 401) return RESTARTED;

@@ -122,7 +122,7 @@ del { text-decoration: line-through; background: var(--del); color: var(--del-in
 .dialog { width: 640px; max-width: calc(100vw - 32px); margin-bottom: 32px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); }
 .dialog.confirm { width: 480px; }
 .dialog h2 { margin: 0; padding: 14px 16px 2px; font-size: 14px; font-weight: 600; } .dialog .sub { margin: 0; padding: 0 16px 12px; color: var(--text-2); }
-.dialog .rows { display: grid; gap: 8px; padding: 0 16px 14px; }
+.dialog .rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 16px 14px; }
 .dialog .rows > .btn { justify-self: start; }
 .dialog .rows p { margin: 0; }
 /* the choice of calls, and the cap that applies, in one frame */
@@ -231,5 +231,15 @@ del { text-decoration: line-through; background: var(--del); color: var(--del-in
 /* ---------- small screens ---------- */
 @media (max-width: 900px) {
   .diff { grid-template-columns: minmax(0, 1fr); height: auto; } .diff > div + div { border-left: 0; border-top: 1px solid var(--line); }
+}
+/* a phone: the dialog keeps inside the screen, and each estimate row puts where it goes on a line of its own */
+@media (max-width: 640px) {
+  .scrim > .dialog { min-width: 0; }
+  .est, .est tbody { display: block; }
+  .est tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 12px; align-items: baseline; padding: 4px 16px; }
+  .est tr.total { border-top: 1px solid var(--line); }
+  .est td, .est td:first-child, .est td:last-child, .est tr.total td { height: auto; padding: 0; border: 0; min-width: 0; }
+  .est td.mono { max-width: none; }
+  .est td.wide { grid-column: 1 / -1; grid-row: 2; width: auto; max-width: none; white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { .blank .wait .dot { animation: none; } .how summary svg.i { transition: none; } }

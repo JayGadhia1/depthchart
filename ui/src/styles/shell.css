@@ -84,3 +84,8 @@
   .top { overflow-x: auto; } .top > * { flex-shrink: 0; } .top .crumb { flex-shrink: 1; }
   .pane { overflow-x: auto; }
 }
+/* a phone: the folder's name on a line of its own, whole; a page's name alone in its top bar, cut with an ellipsis rather than run into what follows */
+@media (max-width: 640px) {
+  .side { flex-wrap: wrap; } .side .vault { flex: 1 0 100%; }
+  .top .crumb { overflow: hidden; } .top .crumb > a, .top .crumb > .sep, .top .crumb > .t3 { display: none; }
+}
