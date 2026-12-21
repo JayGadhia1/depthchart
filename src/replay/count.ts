@@ -220,28 +220,29 @@ export function pdfPageCount(bytes: Buffer): { pages: number; known: boolean } {
   for (let found = marker.exec(text); found !== null; found = marker.exec(text)) {
     streams += 1;
     if (streams > MAX_OBJECT_STREAMS) return unknown();
-    // the dictionary runs from its object's `n g obj` to the `stream` keyword after it, each looked for close by
+    // the dictionary runs from its object's `n g obj` to the `stream` keyword after it, each looked for
+    // close by; the keyword is a word of its own (not the end of an `endstream`) with its end of line
     const before = text.slice(Math.max(0, found.index - DICT_WINDOW), found.index);
     const objAt = before.lastIndexOf(' obj');
-    const keywordAt = text.slice(found.index, found.index + DICT_WINDOW).indexOf('stream');
-    if (objAt === -1 || keywordAt === -1) return unknown();
-    const keyword = found.index + keywordAt;
-    const dict = before.slice(objAt) + text.slice(found.index, keyword);
+    const keyword = /(?<![A-Za-z])stream(\r\n|\n|\r| )/.exec(text.slice(found.index, found.index + DICT_WINDOW));
+    if (objAt === -1 || !keyword) return unknown();
+    const dict = before.slice(objAt) + text.slice(found.index, found.index + keyword.index);
     const filter = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dict)?.[1];
-    let from = keyword + 'stream'.length;
-    if (text[from] === '\r') from += 1;
-    if (text[from] === '\n') from += 1;
-    // a length given directly; one given by reference (`n g R`) is not looked up, and the stream ends at endstream
+    const from = found.index + keyword.index + keyword[0].length;
+    // The data ends at the first endstream after it, each looked for within the bounded scan. A
+    // length given directly is believed only when that endstream follows where it says the data
+    // ends: one that stops short, runs past it or past the file could hide later streams. A length
+    // given by reference (`n g R`) is not looked up. The next marker is looked for right after this
+    // one, never past the data on a declared length.
+    const end = text.indexOf('endstream', from);
+    scanned += (end === -1 ? text.length : end) - from;
+    if (end === -1 || scanned > MAX_STREAM_SCAN_BYTES) return unknown();
     const length = /\/Length\s+(\d+)(\s+\d+\s+R)?/.exec(dict);
-    let to: number;
-    if (length && length[2] === undefined) to = Math.min(from + Number(length[1]), text.length);
-    else {
-      // each stream's end looked for once, from its start: the next marker is looked for after it
-      to = text.indexOf('endstream', from);
-      scanned += (to === -1 ? text.length : to) - from;
-      if (to === -1 || scanned > MAX_STREAM_SCAN_BYTES) return unknown();
+    let to = end;
+    if (length && length[2] === undefined) {
+      to = from + Number(length[1]);
+      if (to > end || !/^\s*$/.test(text.slice(to, end))) return unknown();
     }
-    marker.lastIndex = Math.max(marker.lastIndex, to);
     // not compressed: its objects were read with the rest
     if (filter === undefined) continue;
     if (filter.replace(/[[\]\s]/g, '') !== '/FlateDecode' || /\/DecodeParms/.test(dict)) return unknown();

@@ -74,6 +74,26 @@ describe('pdfPages', () => {
     expect(pdfPageCount(objectStreamPdf(50))).toEqual({ pages: 50, known: true });
   });
 
+  it('never skips later object streams on a declared /Length: a length that does not end at endstream leaves no count (round 2, security review)', () => {
+    const stream = (num: number, pages: number, declared?: (data: Buffer) => number) => {
+      const data = deflateSync(Buffer.from('<< /Type /Page >>\n'.repeat(pages), 'latin1'));
+      const length = declared ? declared(data) : data.length;
+      return Buffer.concat([Buffer.from(`${num} 0 obj << /Type /ObjStm /N ${pages} /Filter /FlateDecode /Length ${length} >> stream\n`, 'latin1'), data, Buffer.from('\nendstream endobj\n', 'latin1')]);
+    };
+    const head = Buffer.from('%PDF-1.5\n', 'latin1');
+    const tail = Buffer.from('%%EOF', 'latin1');
+    const honest = Buffer.concat([head, stream(1, 5), stream(2, 7), tail]);
+    expect(pdfPageCount(honest)).toEqual({ pages: 12, known: true });
+    // the first stream claims to run over the rest of the file, past the second one
+    const covering = Buffer.concat([head, stream(1, 5, () => 100_000), stream(2, 7), tail]);
+    const counted = pdfPageCount(covering);
+    expect(counted.known === false || counted.pages >= 12).toBe(true);
+    expect(counted.known).toBe(false);
+    // a length that stops short of endstream, or runs past it
+    expect(pdfPageCount(Buffer.concat([head, stream(1, 5, (data) => data.length - 3), stream(2, 7), tail])).known).toBe(false);
+    expect(pdfPageCount(Buffer.concat([head, stream(1, 5, (data) => data.length + 40), stream(2, 7), tail])).known).toBe(false);
+  });
+
   it('counts a PDF with no count once, at the expected figure’s one page, and says it has none', () => {
     const shown = requestTokens(inChatPdf(plainPdf(3)), 0, 600);
     expect(shown).toMatchObject({ pdfs: 1, pages: 3, uncountedPdfs: 0 });
