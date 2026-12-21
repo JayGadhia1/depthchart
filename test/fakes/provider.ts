@@ -509,6 +509,13 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
         const status = Number(flaky[1]);
         return json(res, status, errorBody(kind, status, 'fake flaky failure', 'server_error'), status === 429 ? { 'retry-after': '1' } : {});
       }
+      if (model.includes('misdirected')) {
+        // Node's fetch sends a request again by itself after a 421
+        return json(res, 421, errorBody(kind, 421, 'fake misdirected request', 'misdirected_request'));
+      }
+      if (model.includes('forbidden')) {
+        return json(res, 403, errorBody(kind, 403, 'fake permission error', 'permission_error'));
+      }
       if (model.includes('fail-500')) {
         return json(res, 500, errorBody(kind, 500, 'fake failure', 'server_error'));
       }
@@ -520,6 +527,11 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
         return void res.end('<html>bad gateway</html>');
       }
 
+      if (model.includes('vanish')) {
+        // the whole request was read, then the connection closes with no answer at all: the
+        // provider has the request and may be working on it (and billing it)
+        return void res.socket?.destroy();
+      }
       if (model.includes('drop')) {
         if (kind === 'google.generateContent') {
           res.writeHead(200, { 'content-type': 'application/json' });

@@ -1,5 +1,7 @@
+import { Fragment } from 'react';
 import type { GroupSummary, RunFile } from '../../../src/shared/types';
 import { folderName, formatCount, groupHref, runHref, runStateOf, shortAgo, type HashHref } from '../format';
+import { promptLabel } from '../prompt';
 import { cx } from './cx';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
@@ -24,7 +26,8 @@ const findKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
 
 /**
  * The sidebar: the project, "Go to prompt or run", the navigation, every prompt with its
- * call count, and the last few runs with their state. `counts` gives the number shown on
+ * call count (the prompts of calls the folder came with under "Not recorded here"), and the
+ * last few runs with their state. `counts` gives the number shown on
  * a navigation row, by its path. `prompts` and `runs` are null until they have loaded.
  */
 export function Sidebar({
@@ -75,19 +78,26 @@ export function Sidebar({
           );
         })}
       </nav>
-      {prompts && prompts.length > 0 && (
-        <>
-          <h2 className="sec">Prompts</h2>
-          {prompts.map((prompt) => {
-            const on = prompt.id === currentPrompt;
-            return (
-              <a key={prompt.id} className={cx('row', 'prompt-row', on && 'on')} href={groupHref(prompt.id)} aria-current={on ? 'page' : undefined}>
-                <span className="n">{prompt.name}</span>
-                <span className="c">{formatCount(prompt.calls)}</span>
-              </a>
-            );
-          })}
-        </>
+      {/* this machine's prompts, then those of calls the folder came with, under their own heading: said once, not on each */}
+      {[
+        { heading: 'Prompts', list: prompts?.filter((prompt) => !prompt.fromRepository) ?? [] },
+        { heading: 'Not recorded here', list: prompts?.filter((prompt) => prompt.fromRepository) ?? [] },
+      ].map(
+        ({ heading, list }) =>
+          list.length > 0 && (
+            <Fragment key={heading}>
+              <h2 className="sec">{heading}</h2>
+              {list.map((prompt) => {
+                const on = prompt.id === currentPrompt;
+                return (
+                  <a key={prompt.id} className={cx('row', 'prompt-row', on && 'on')} href={groupHref(prompt.id)} aria-current={on ? 'page' : undefined}>
+                    <span className="n">{promptLabel(prompt).name}</span>
+                    <span className="c">{formatCount(prompt.calls)}</span>
+                  </a>
+                );
+              })}
+            </Fragment>
+          ),
       )}
       {runs && runs.length > 0 && (
         <>

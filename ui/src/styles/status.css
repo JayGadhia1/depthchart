@@ -7,3 +7,5 @@
 .status-section .props dd { white-space: nowrap; }
 /* "Loading…" and "None" */
 .status-line { margin: 0; padding: 8px 16px; color: var(--text-3); }
+/* a fact under a section's rows that needs its words: the recording key for this session only, and why */
+.status-note { margin: 0; padding: 8px 16px; font-size: 12px; color: var(--text-3); border-bottom: 1px solid var(--line); }

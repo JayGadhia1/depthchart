@@ -45,6 +45,28 @@ describe('the README', () => {
   it('lists the feedback command with the others', () => {
     expect(section('Command line')).toContain('`depthchart feedback [--bug \\| --idea \\| --model]`');
   });
+
+  it('never tells people to run npx inside a project, where a cloned repository’s node_modules would answer (release review L1)', () => {
+    const install = section('Install');
+    expect(install).not.toMatch(/write `npx depthchart-cli` where/);
+    expect(install).toContain('cd ~ && npx depthchart-cli@0.3.0 --dir /path/to/your/project');
+    expect(install).toContain('Never run `npx depthchart-cli` inside a repository you do not trust.');
+    // nowhere else either
+    for (const doc of ['README.md', 'docs/guide.md', 'docs/cli.md', 'docs/windows.md', 'docs/limits.md']) {
+      expect(read(doc).match(/npx depthchart-cli(?!@0\.3\.0 --dir)(?!` inside a repository)/g), doc).toBeNull();
+    }
+  });
+
+  it('stays short for a newcomer, and links the full reference in docs/, which is there', () => {
+    expect(readme.split(/\s+/).filter(Boolean).length).toBeLessThan(2600);
+    for (const doc of ['docs/guide.md', 'docs/cli.md', 'docs/windows.md', 'docs/limits.md']) {
+      expect(readme, doc).toContain(`](${doc})`);
+      expect(existsSync(new URL(doc, ROOT)), doc).toBe(true);
+    }
+    // the stopping line, and where the full options are
+    expect(section('How it works, in brief')).toContain('An app still pointed at it then fails');
+    expect(read('docs/cli.md')).toContain('| `--include-repository` | replay |');
+  });
 });
 
 /** The ids of a form's fields, in order. */

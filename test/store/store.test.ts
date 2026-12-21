@@ -5,8 +5,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Recording } from '../../src/shared/types.js';
 import { casePath, InvalidIdError, isValidId, newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { DATA_FILE_BYTES } from '../../src/store/safeRead.js';
-import { createStore, isRecording, READ_BUDGET_BYTES, TooLargeToStoreError, type GroupsFile, type Store } from '../../src/store/store.js';
-import { tmpDir } from '../helpers.js';
+import { createSealer, sealerFor } from '../../src/store/seal.js';
+import { createStore, isRecording, keptDigest, READ_BUDGET_BYTES, TooLargeToStoreError, type GroupsFile, type Store } from '../../src/store/store.js';
+import { configFolderAt, tmpDir } from '../helpers.js';
 
 const rec = (over: Partial<Recording> = {}): Recording => ({
   version: 1,
@@ -106,7 +107,7 @@ it('init writes a .gitignore that ignores everything and creates no cases folder
 it('saves and reads back a recording', async () => {
   const r = rec();
   await store.saveRecording(r);
-  expect(await store.readCall(r.id)).toEqual({ recording: r, kept: false });
+  expect(await store.readCall(r.id)).toEqual({ recording: r, kept: false, keptHere: false });
   expect(await store.readCall(newRecordingId(new Date('2026-11-28T20:30:16.000Z')))).toBeNull();
 });
 
@@ -167,6 +168,78 @@ it('keep moves the file to depthchart/cases and adds the group name', async () =
   expect(await store.readCall(r.id)).toMatchObject({ kept: true });
   await store.keep(r.id, 'another-name'); // already kept: nothing changes
   expect((await store.readCall(r.id))!.recording.group).toBe('summarize-ticket');
+});
+
+it('keep notes in .depthchart/kept.json that this machine kept the call, with a digest of what it kept (round 3)', async () => {
+  const r = rec();
+  await store.saveRecording(r);
+  await store.keep(r.id, 'g');
+  const ledger = JSON.parse(await readFile(join(dir, '.depthchart', 'kept.json'), 'utf8'));
+  // (each entry also carries this machine's seal: see the next test)
+  expect(ledger).toEqual({ version: 1, kept: { [r.id]: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), seal: expect.any(String) } } });
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  // a rename of its prompt is no change to what was kept
+  await store.setCaseGroup(r.id, 'renamed');
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  // an edit is: the file is no longer what this machine kept
+  const file = JSON.parse(await readFile(casePath(dir, r.id), 'utf8'));
+  await writeFile(casePath(dir, r.id), JSON.stringify({ ...file, model: 'edited' }));
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+});
+
+// parts 1 and 2 joined: the ledger is in .depthchart, which a repository can commit with `git add -f`
+it('seals each entry of .depthchart/kept.json with this machine’s key; an entry a repository wrote vouches for nothing', async () => {
+  const r = rec();
+  await store.saveRecording(r);
+  await store.keep(r.id, 'g');
+  const ledgerFile = join(dir, '.depthchart', 'kept.json');
+  const ledger = JSON.parse(await readFile(ledgerFile, 'utf8'));
+  expect(ledger).toEqual({ version: 1, kept: { [r.id]: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), seal: expect.stringMatching(/^hmac-sha256:[0-9a-f]{64}$/) } } });
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  const { sha256, seal } = ledger.kept[r.id];
+
+  // a repository's case, with the right digest in a ledger it committed too: no seal, another key's, or another id's
+  const planted = rec({ id: newRecordingId(new Date('2026-11-28T20:31:00.000Z')) });
+  await writeFile(casePath(dir, planted.id), JSON.stringify({ ...planted, group: 'g' }, null, 2));
+  const digest = keptDigest({ ...planted, group: 'g' });
+  const other = createSealer(join(await tmpDir(), 'another-machine'));
+  for (const entry of [{ sha256: digest }, { sha256: digest, seal: other.sealKept(planted.id, digest) }, { sha256: digest, seal }]) {
+    await writeFile(ledgerFile, JSON.stringify({ version: 1, kept: { [r.id]: { sha256, seal }, [planted.id]: entry } }));
+    expect(await store.readCall(planted.id)).toMatchObject({ kept: true, keptHere: false });
+    // this machine's own entry still stands
+    expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: true });
+  }
+  // a seal moved to another digest, as an edit of the case would need, does not pass either
+  await writeFile(ledgerFile, JSON.stringify({ version: 1, kept: { [r.id]: { sha256: digest, seal } } }));
+  expect(await store.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+});
+
+it('never vouches for a kept case with a key for this session only', async () => {
+  const project = await tmpDir();
+  // a config folder inside the project (XDG_CONFIG_HOME, or APPDATA on Windows): a repository could hold a key of its own there
+  const restore = configFolderAt(join(project, 'config'));
+  try {
+    const sealer = sealerFor(project);
+    expect(sealer.problem()).not.toBeNull();
+    const session = createStore(project, { sealer });
+    await session.init();
+    const r = rec();
+    await session.saveRecording(r);
+    await session.keep(r.id, 'g');
+    expect(await session.readCall(r.id)).toMatchObject({ kept: true, keptHere: false });
+  } finally {
+    restore();
+  }
+});
+
+it('a kept case this machine did not keep, as a repository brings it, is not kept here; a recording is neither', async () => {
+  const planted = rec();
+  await mkdir(join(dir, 'depthchart', 'cases'), { recursive: true });
+  await writeFile(casePath(dir, planted.id), JSON.stringify({ ...planted, group: 'g' }));
+  expect(await store.readCall(planted.id)).toMatchObject({ kept: true, keptHere: false });
+  const own = rec({ id: newRecordingId(new Date('2026-11-28T20:31:00.000Z')) });
+  await store.saveRecording(own);
+  expect(await store.readCall(own.id)).toMatchObject({ kept: false, keptHere: false });
 });
 
 it('keep fails for a call that does not exist', async () => {
@@ -291,6 +364,19 @@ it.skipIf(process.platform === 'win32')('will not write through a .depthchart th
   await symlink(outside, join(project, '.depthchart'));
   await expect(createStore(project).init()).rejects.toThrow(/\.depthchart is a symbolic link/);
   expect(await readFile(join(outside, '.gitignore'), 'utf8')).toBe('node_modules\n');
+});
+
+it.skipIf(process.platform === 'win32')('will not save a recording through a .depthchart or a recordings folder made a link after the start (review L-5)', async () => {
+  for (const link of ['.depthchart', '.depthchart/recordings']) {
+    const project = await tmpDir();
+    const s = createStore(project);
+    await s.init();
+    const outside = await tmpDir();
+    await rm(join(project, link), { recursive: true, force: true });
+    await symlink(outside, join(project, link));
+    await expect(s.saveRecording(rec()), link).rejects.toThrow(/is a symbolic link/);
+    expect(await readdir(outside), link).toEqual([]);
+  }
 });
 
 it.skipIf(process.platform === 'win32')('will not keep into, or load from, a cases folder that is a symbolic link', async () => {

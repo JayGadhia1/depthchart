@@ -18,6 +18,7 @@ import {
   DEFAULT_CAP,
   ESTIMATE_MINUTES,
   estimateRequest,
+  repositoryChoiceShown,
   flowReducer,
   flowView,
   initialFlow,
@@ -30,11 +31,18 @@ import {
   selectionKey,
   targetErrors,
   targetKey,
+  againShown,
+  cheaperModel,
+  perMillion,
+  promptTokens,
+  suggestModels,
+  targetsOf,
   type Estimated,
   type Flow,
   type FlowAction,
   type Selection,
 } from '../ui/src/replay.js';
+import type { PricedModel } from '../src/shared/types.js';
 import { fakeNonStreamBody } from './fakes/provider.js';
 import { tmpDir } from './helpers.js';
 
@@ -46,7 +54,10 @@ function estimate(over: Partial<Estimate> = {}): Estimate {
     maxRequests: 12,
     cannotReplay: [],
     fromCases: 0,
+    fromRepository: 0,
     undercounted: 0,
+    rebuilt: 0,
+    fromCaseTurns: 0,
     perTarget: [],
     overCap: false,
     missingKeys: [],
@@ -146,6 +157,16 @@ it('is ready to run only for a fresh estimate the user has on screen', () => {
   expect(readiness({ ...fresh, starting: true })).toEqual({ ready: false, blockers: [] });
 });
 
+it('says nothing is sent when every call was left out because the folder came with it, not that none can be replayed (0.3.0)', () => {
+  const fresh = { estimateKey: 'k', key: 'k', keys: NO_KEYS, starting: false };
+  const reason = 'it was not recorded on this machine';
+  const all = estimate({ requests: 0, cannotReplay: [{ callId: 'c1', reason, fromRepository: true }, { callId: 'c2', reason, fromRepository: true }] });
+  expect(readiness({ ...fresh, estimate: all }).blockers).toEqual(['Every call was left out, so there is nothing to send.']);
+  // with one that cannot be sent at all, as before
+  const mixed = estimate({ requests: 0, cannotReplay: [{ callId: 'c1', reason, fromRepository: true }, { callId: 'c2', reason: 'it streams audio' }] });
+  expect(readiness({ ...fresh, estimate: mixed }).blockers).toEqual(['None of these calls can be replayed, so there is nothing to send.']);
+});
+
 it('is not ready while the run is over the cap, sends nothing, or lacks a key', () => {
   const fresh = { estimateKey: 'k', key: 'k', keys: NO_KEYS, starting: false };
   expect(readiness({ ...fresh, estimate: estimate({ requests: 0 }) }).blockers).toEqual([
@@ -217,6 +238,32 @@ it('builds the estimate request and its key from one selection, so the key names
     key: selectionKey(narrower),
   });
   expect(selectionKey(narrower)).not.toBe(selectionKey(ALL));
+});
+
+it('asks for the calls the folder came with only when they are ticked, and files the estimate under that choice (0.3.0)', () => {
+  const ticked: Selection = { ...ALL, includeRepository: true };
+  expect(estimateRequest('g1', CALLS, ticked)).toEqual({
+    body: { groupId: 'g1', callIds: ['c3', 'c2', 'c1'], targets: [{ provider: 'openai', model: 'fake-terse' }], includeRepository: true },
+    key: selectionKey(ticked),
+  });
+  // an estimate without them cannot start a run with them, nor the other way round
+  expect(selectionKey(ticked)).not.toBe(selectionKey(ALL));
+  // unticked is the default: the same choice as saying nothing
+  expect(selectionKey({ ...ALL, includeRepository: false })).toBe(selectionKey(ALL));
+  expect(estimateRequest('g1', CALLS, { ...ALL, includeRepository: false }).body).not.toHaveProperty('includeRepository');
+});
+
+it('offers to include the calls the folder came with only where there are some, or the estimate left some out', () => {
+  const ours = [{ id: 'c1' }];
+  const theirs = [{ id: 'c1', fromRepository: true as const }];
+  expect(repositoryChoiceShown(ours, null, false)).toBe(false);
+  expect(repositoryChoiceShown(theirs, null, false)).toBe(true);
+  const leftOut = estimate({ cannotReplay: [{ callId: 'c9', reason: 'it was not recorded on this machine', fromRepository: true }] });
+  expect(repositoryChoiceShown(ours, leftOut, false)).toBe(true);
+  // a call that cannot be replayed for another reason is not this choice
+  expect(repositoryChoiceShown(ours, estimate({ cannotReplay: [{ callId: 'c9', reason: 'it streams audio' }] }), false)).toBe(false);
+  // once ticked it stays, so it can be unticked
+  expect(repositoryChoiceShown(ours, null, true)).toBe(true);
 });
 
 const est = (key: string, confirm: string, over: Partial<Estimate> = {}): Estimated => ({
@@ -355,4 +402,103 @@ it('says an estimate lasts as long as the server keeps its code', async () => {
   expect(await refusal(confirm)).toBe('missing-keys');
   clock.ms += 2;
   expect(await refusal(confirm)).toBe('expired');
+});
+
+// ---- 0.3: the starter again, and the models to choose from
+
+const OPUS = { provider: 'anthropic' as const, model: 'claude-opus-5-5' };
+
+it('replays on the starter again, as one more target, unless a row already names it', () => {
+  const rows = [{ provider: 'anthropic' as const, model: 'claude-haiku-5-5' }];
+  expect(againShown(rows, OPUS)).toBe(true);
+  expect(targetsOf(rows, OPUS, true)).toEqual([...rows, OPUS]);
+  expect(targetsOf(rows, OPUS, false)).toEqual(rows);
+  // a row that names the starter is the baseline already: no second one
+  const named = [...rows, { provider: 'anthropic' as const, model: ' claude-opus-5-5 ' }];
+  expect(againShown(named, OPUS)).toBe(false);
+  expect(targetsOf(named, OPUS, true)).toEqual(named);
+  // the same id on another provider is another model
+  expect(againShown([{ provider: 'openai', model: 'claude-opus-5-5' }], OPUS)).toBe(true);
+  // no starter, nothing to replay again
+  expect(againShown(rows, null)).toBe(false);
+  expect(targetsOf(rows, null, true)).toEqual(rows);
+  // it changes the selection's key, so an estimate made without it cannot run with it
+  const key = (again: boolean) => selectionKey({ targets: targetsOf(rows, OPUS, again), calls: 'all', cap: null });
+  expect(key(true)).not.toBe(key(false));
+});
+
+const priced = (provider: PricedModel['provider'], model: string, inputPerMTok: number, outputPerMTok: number, over: Partial<PricedModel> = {}): PricedModel => ({
+  provider, model, inputPerMTok, outputPerMTok, source: 'bundled', asOf: '2026-12-17', priceCheck: null, ...over,
+});
+const MODELS = [
+  priced('anthropic', 'claude-opus-5-5', 4, 20),
+  priced('anthropic', 'claude-sonnet-5-5', 2, 10),
+  priced('anthropic', 'claude-haiku-5-5', 0.1, 0.5),
+  priced('anthropic', 'claude-haiku-4-5', 1, 5),
+  priced('openai', 'gpt-own', 1, 4, { source: 'override', priceCheck: 'unchecked' }),
+];
+// the classify calls of the real run: 419 in and 179 out each
+const TOKENS = { input: 419, output: 179 };
+
+it('writes a price per million tokens as people read it', () => {
+  expect(perMillion(priced('anthropic', 'a', 0.1, 0.5))).toBe('$0.10 in, $0.50 out');
+  expect(perMillion(priced('anthropic', 'a', 2, 10))).toBe('$2 in, $10 out');
+  expect(perMillion(priced('anthropic', 'a', 0.075, 1.25))).toBe('$0.075 in, $1.25 out');
+});
+
+it('averages the tokens of the starter’s calls that succeeded with counts, for costing the prompt on another model', () => {
+  const call = (model: string, inputTokens: number, outputTokens: number, status = 200): CallSummary => ({
+    id: `c-${model}-${inputTokens}`, recordedAt: '2026-12-01T12:00:00.000Z', kind: 'anthropic.messages', model, status, streamed: false, preview: '',
+    usage: { inputTokens, outputTokens, estimated: false }, totalMs: 1, groupId: 'g1', kept: false,
+  });
+  expect(promptTokens([call('claude-opus-5-5', 400, 200), call('claude-opus-5-5', 438, 158), call('claude-opus-5-5', 9999, 9999, 500), call('other', 1, 1)], OPUS)).toEqual({
+    input: 419,
+    output: 179,
+  });
+  expect(promptTokens([], OPUS)).toBeNull();
+  expect(promptTokens([{ ...call('claude-opus-5-5', 1, 1), usage: null }], OPUS)).toBeNull();
+});
+
+it('suggests priced models as you type, grouped by provider, cheapest first, each with its cost against the starter', () => {
+  const found = suggestModels('hai', MODELS, TOKENS, OPUS);
+  expect(found.groups.map((g) => [g.provider, g.items.map((i) => i.model)])).toEqual([['anthropic', ['claude-haiku-5-5', 'claude-haiku-4-5']]]);
+  const [haiku] = found.groups[0].items;
+  // $0.10 and $0.50 against $4 and $20 on the same tokens
+  expect(haiku.delta).toEqual({ text: '−97%', tone: 'good' });
+  expect(haiku.costPer1k).toBeCloseTo(((419 * 0.1 + 179 * 0.5) / 1e6) * 1000, 12);
+  // what was typed stays a choice, with no price on file
+  expect(found.asTyped).toBe('hai');
+  // a whole id needs no "as typed" row
+  expect(suggestModels('claude-haiku-5-5', MODELS, TOKENS, OPUS).asTyped).toBeNull();
+});
+
+it('lists every priced model when nothing is typed, the starter’s provider first, the starter marked, and says which providers have none', () => {
+  const all = suggestModels('', MODELS, TOKENS, OPUS);
+  expect(all.groups.map((g) => g.provider)).toEqual(['anthropic', 'openai']);
+  expect(all.groups[0].items.map((i) => [i.model, i.starter])).toEqual([
+    ['claude-haiku-5-5', false],
+    ['claude-haiku-4-5', false],
+    ['claude-sonnet-5-5', false],
+    ['claude-opus-5-5', true],
+  ]);
+  expect(all.groups[0].items[3].delta).toBeNull();
+  expect(all.unpriced).toEqual(['google']);
+  expect(all.asTyped).toBeNull();
+  // without token counts the list is still cheapest first, by price, with no costs
+  const bare = suggestModels('', MODELS, null, OPUS);
+  expect(bare.groups[0].items.map((i) => i.model)[0]).toBe('claude-haiku-5-5');
+  expect(bare.groups[0].items[0]).toMatchObject({ costPer1k: null, delta: null });
+});
+
+it('proposes the cheapest priced model of the starter’s provider as the next step, and nothing when none is cheaper', () => {
+  const next = cheaperModel(OPUS, MODELS, TOKENS);
+  expect(next).toMatchObject({ provider: 'anthropic', model: 'claude-haiku-5-5', delta: { text: '−97%', tone: 'good' } });
+  expect(next?.costPer1k).toBeCloseTo(((419 * 0.1 + 179 * 0.5) / 1e6) * 1000, 12);
+  // the cheapest already: nothing to propose
+  expect(cheaperModel({ provider: 'anthropic', model: 'claude-haiku-5-5' }, MODELS, TOKENS)).toBeNull();
+  // a starter with no price, or calls with no counts, cannot be compared
+  expect(cheaperModel({ provider: 'anthropic', model: 'claude-unknown' }, MODELS, TOKENS)).toBeNull();
+  expect(cheaperModel(OPUS, MODELS, null)).toBeNull();
+  // only the starter's own provider: a key the person already has
+  expect(cheaperModel({ provider: 'openai', model: 'gpt-own' }, [...MODELS, priced('anthropic', 'tiny', 0.01, 0.01)], TOKENS)).toBeNull();
 });

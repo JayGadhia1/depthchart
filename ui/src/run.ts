@@ -1,5 +1,7 @@
-import type { Answer, RunEvent, RunFile, RunView } from '../../src/shared/types.js';
-import { flagLabel, formatCount, formatSeconds, formatUsd, plural, priceNote, providerLabel, sharedIds } from './format.js';
+import type { Answer, CompareMode, RunEvent, RunFile, RunView } from '../../src/shared/types.js';
+import { changedOf, changeColumn, changeRangeText } from './compare.js';
+import { costDelta, timeDelta, type Delta } from './comparison.js';
+import { flagLabel, formatCount, formatSeconds, formatUsd, isAgain, percentText, plural, priceNote, providerLabel, sharedIds, type StarterModel } from './format.js';
 
 export type RunRow = RunView['rows'][number];
 export type RowResult = RunRow['results'][number];
@@ -16,6 +18,8 @@ export interface Verdict {
   flags: string[];
   /** Why it failed, was not replayed, or was not measured. */
   reason?: string;
+  /** An answer that differs: its change score, the share of words (or fields) changed, 0 to 1. */
+  share?: number;
 }
 
 // A cancelled run's missing answer may have been sent and not kept, so it is not called "not sent".
@@ -44,80 +48,182 @@ export function verdictOf(result: RowResult | undefined, status: RunStatus): Ver
   if (result.change === null) return { tone: 'neutral', label: 'not measured', flags: [], ...why };
   const flags = result.change.flags.map(flagLabel);
   if (flags.length > 0) return { tone: 'flagged', label: 'flagged', flags };
-  return result.change.score === 0 ? { tone: 'same', label: 'same', flags } : { tone: 'differs', label: 'differs', flags };
+  return result.change.score === 0 ? { tone: 'same', label: 'same', flags } : { tone: 'differs', label: 'differs', flags, share: result.change.score };
 }
 
 // ---- the grid: calls down, models across
 
 /**
- * One column of the grid: the recorded model (the starter) or a model replayed on. Its
- * summary row reads `lead`, then the p95 time drawn quieter, then how many the same.
+ * One column of the grid: the recorded model (the starter), the starter replayed on itself
+ * ("again", always second), or another model replayed on.
  */
 export interface Column {
   starter: boolean;
+  /** The starter's own model replayed: its column reads "again", where another's reads its provider. */
+  again: boolean;
   model: string;
   /** The provider in words; null for the starter, which is whatever the app called. */
   provider: string | null;
-  /** The provider is shown beside the model: its id is the starter's or another column's too. */
+  /** The provider is shown beside the model: another column has its id too (and it is not "again"). */
   named: boolean;
-  /** Cost per 1,000 calls (~ when it rests on estimated tokens), then the median time when there is one. */
-  lead: string[];
-  p95: string | null;
-  /**
-   * How many answers were the same. For the starter, whose answers are the ones compared
-   * with, how many of its recorded calls succeeded when some did not: its figures are theirs.
-   */
-  same: string | null;
-  /** Where the price came from. */
-  price: string | null;
+  /** Its model in the run view's targets; null for the starter. */
+  target: number | null;
+  /** The header's title: the whole id, and what the column is. */
+  title: string;
   /** The cost is shown with a ~. */
   estimated: boolean;
 }
 
-const seconds = (ms: number | null) => (ms === null ? [] : [formatSeconds(ms)]);
+/** The starter recorded on the run view's baseline, as a model to tell "again" by. */
+const starterOf = (view: RunView): StarterModel | null =>
+  view.baseline.model !== null && view.baseline.provider !== null ? { provider: view.baseline.provider, model: view.baseline.model } : null;
+
+/** The run's models in the grid's order: the starter's own replay first, then the others as the run lists them. */
+export function targetOrder(view: RunView): number[] {
+  const starter = starterOf(view);
+  const indexes = view.targets.map((_, i) => i);
+  return [...indexes.filter((i) => isAgain(view.targets[i].target, starter)), ...indexes.filter((i) => !isAgain(view.targets[i].target, starter))];
+}
 
 export function columnsOf(view: RunView): Column[] {
   const { baseline } = view;
+  const model = baseline.model ?? 'Recorded model';
   const starter: Column = {
     starter: true,
-    model: baseline.model ?? 'Recorded model',
+    again: false,
+    model,
     provider: null,
     named: false,
-    lead: [baseline.costPer1000 === null ? 'no price' : `${formatUsd(baseline.costPer1000, baseline.estimated)} per 1k`, ...seconds(baseline.medianMs)],
-    p95: baseline.p95Ms === null ? null : formatSeconds(baseline.p95Ms),
-    same: baseline.ok < baseline.calls ? `${formatCount(baseline.ok)} of ${plural(baseline.calls, 'call')} succeeded` : null,
-    price: priceNote(baseline.price),
+    target: null,
+    title: `${model}, recorded from your app`,
     estimated: baseline.estimated && baseline.costPer1000 !== null,
   };
-  const named = sharedIds(baseline.model, view.targets.map((t) => t.target));
-  const others = view.targets.map(
-    (t, i): Column => ({
-      starter: false,
-      model: t.target.model,
-      provider: providerLabel(t.target.provider),
-      named: named[i],
-      lead: [t.costPer1000 === null ? 'no price' : formatUsd(t.costPer1000, t.estimated), ...seconds(t.medianMs)],
-      p95: t.p95Ms === null ? null : formatSeconds(t.p95Ms),
-      same: `${formatCount(t.same)} same`,
-      price: priceNote(t.price),
-      estimated: t.estimated && t.costPer1000 !== null,
+  const own = starterOf(view);
+  // the provider is named where the starter or another model has the same id; the starter's own reads "again" instead
+  const shared = sharedIds(baseline.model, view.targets.map((t) => t.target));
+  return [
+    starter,
+    ...targetOrder(view).map((i): Column => {
+      const t = view.targets[i];
+      const again = isAgain(t.target, own);
+      return {
+        starter: false,
+        again,
+        model: t.target.model,
+        provider: providerLabel(t.target.provider),
+        named: !again && shared[i],
+        target: i,
+        title: again ? `${t.target.model} replayed: the starter’s own variation` : `${t.target.model} on ${providerLabel(t.target.provider)}`,
+        estimated: t.estimated && t.costPer1000 !== null,
+      };
     }),
-  );
-  return [starter, ...others];
+  ];
+}
+
+/** One cell of the grid's summary: a figure, its change from the starter's, and a title saying more. */
+export interface SummaryCell {
+  text: string;
+  delta: Delta | null;
+  title?: string;
+  /** A word, not a figure: drawn quieter. */
+  quiet?: boolean;
+}
+
+/** One labelled row of the grid's summary: a cell per column, the starter's first. */
+export interface SummaryRow {
+  label: string;
+  title?: string;
+  cells: SummaryCell[];
 }
 
 /**
- * A column's summary as parts, each kept whole, with a comma after all but the last: the
- * cost, the median time, the p95 time (drawn quieter) and how many the same. A narrow column
- * wraps between parts, never inside one, so the call beside them keeps its room.
+ * The grid's summary, as labelled rows with one figure per cell: the cost per 1,000 calls and
+ * the median time, each with its change from the starter's (the p95 time is in the time's
+ * title); how many answers are the same; when some differ, the median share of words (or
+ * fields) changed in them, with their range in its title; and, when answers failed, each model's
+ * first error and whether nothing more was sent to it after it, as the command line says them
+ * under its chart.
  */
-export function summaryParts(column: Column): Array<{ text: string; quiet: boolean }> {
-  const parts = [
-    ...column.lead.map((text) => ({ text, quiet: false })),
-    ...(column.p95 === null ? [] : [{ text: `p95 ${column.p95}`, quiet: true }]),
-    ...(column.same === null ? [] : [{ text: column.same, quiet: false }]),
+export function summaryRows(view: RunView): SummaryRow[] {
+  const { baseline } = view;
+  const order = targetOrder(view).map((i) => view.targets[i]);
+  const starter = { costPer1k: baseline.costPer1000, costEstimated: baseline.estimated, medianMs: baseline.medianMs };
+  const p95 = (ms: number | null) => (ms === null ? {} : { title: `p95 ${formatSeconds(ms)}` });
+  const cost = (costPer1000: number | null, estimated: boolean, price: RunView['baseline']['price'], delta: Delta | null): SummaryCell =>
+    costPer1000 === null
+      ? { text: '–', delta: null, title: priceNote(price), quiet: true }
+      : { text: formatUsd(costPer1000, estimated), delta, title: priceNote(price) };
+  const rows: SummaryRow[] = [
+    {
+      label: 'Cost per 1,000 calls',
+      cells: [
+        cost(baseline.costPer1000, baseline.estimated, baseline.price, null),
+        ...order.map((t) => cost(t.costPer1000, t.estimated, t.price, costDelta({ costPer1k: t.costPer1000, costEstimated: t.estimated, medianMs: t.medianMs }, starter))),
+      ],
+    },
+    {
+      label: 'Median time',
+      cells: [
+        { text: formatSeconds(baseline.medianMs), delta: null, ...p95(baseline.p95Ms) },
+        ...order.map((t) => ({
+          text: formatSeconds(t.medianMs),
+          delta: timeDelta({ costPer1k: t.costPer1000, costEstimated: t.estimated, medianMs: t.medianMs }, starter),
+          ...p95(t.p95Ms),
+        })),
+      ],
+    },
+    {
+      label: 'Same',
+      cells: [
+        {
+          text: baseline.ok < baseline.calls ? `${formatCount(baseline.ok)} of ${plural(baseline.calls, 'call')} succeeded` : `recorded, ${plural(baseline.calls, 'call')}`,
+          delta: null,
+          quiet: true,
+        },
+        ...order.map((t) => ({ text: `${formatCount(t.same)} of ${formatCount(t.same + t.differs + t.flagged + t.failed + t.notMeasured)}`, delta: null })),
+      ],
+    },
   ];
-  return parts.map((part, i) => (i < parts.length - 1 ? { ...part, text: `${part.text},` } : part));
+  if (order.some((t) => t.medianChange !== null)) {
+    const { label, title } = changeColumn(view.compare.mode);
+    rows.push({
+      label,
+      title,
+      cells: [
+        { text: '', delta: null },
+        ...order.map((t): SummaryCell => {
+          const range = changeRangeText(t.changeRange);
+          return t.medianChange === null ? { text: '', delta: null } : { text: percentText(t.medianChange), delta: null, ...(range && { title: range }) };
+        }),
+      ],
+    });
+  }
+  if (order.some((t) => t.firstError !== null)) {
+    rows.push({
+      label: 'First error',
+      cells: [{ text: '', delta: null }, ...order.map((t) => firstErrorCell(t.firstError))],
+    });
+  }
+  if (order.some((t) => t.firstError?.stopped)) {
+    rows.push({
+      label: 'After it',
+      cells: [
+        { text: '', delta: null },
+        ...order.map((t): SummaryCell => (t.firstError?.stopped ? { text: 'nothing more was sent', delta: null, title: STOPPED, quiet: true } : { text: '', delta: null })),
+      ],
+    });
+  }
+  return rows;
+}
+
+/** Said of a model that answered 401 or 403: the run stopped sending to it (src/cli/replay.ts says it so). */
+const STOPPED = 'Nothing more was sent to this model after it.';
+
+/** A model's first error, with its status: "401 Incorrect API key provided", whole in its title with what happened after it. */
+function firstErrorCell(error: RunView['targets'][number]['firstError']): SummaryCell {
+  if (error === null) return { text: '', delta: null };
+  const why = `${error.httpStatus === null ? '' : `${error.httpStatus} `}${error.reason.replace(/[\s.]+$/, '')}`;
+  return { text: why, delta: null, title: `First error: ${why}.${error.stopped ? ` ${STOPPED}` : ''}` };
 }
 
 /** What to say when recordings were deleted after the run; null when every one is still stored. */
@@ -157,14 +263,23 @@ export function carriedNotes(notes: readonly string[]): { dropped: string[]; set
   return { dropped: notes.filter((note) => !ownSetting(note)), set: notes.filter(ownSetting) };
 }
 
-/** A cell in words: the verdict, then the flags, or for a failure why. The full reason is in the pane below. */
+/**
+ * A cell in words: the verdict, then the flags, or for a failure why; an answer that differs
+ * says how much ("differs 12%", a thin space between). The full reason is in the pane below.
+ */
 export function cellText(verdict: Verdict): string {
+  if (verdict.tone === 'differs' && verdict.share !== undefined) return `${verdict.label} ${percentText(verdict.share)}`;
   const extra = verdict.tone === 'failed' && verdict.reason ? [verdict.reason] : verdict.flags;
   return [verdict.label, ...extra].join(', ');
 }
 
-/** A cell's title: its words, and the reason too where the words do not already give it. */
-export function cellTitle(verdict: Verdict): string {
+/**
+ * A cell's title: its words, and the reason too where the words do not already give it; for an
+ * answer that differs, what its share is a share of; on the first line, that only it was compared.
+ */
+export function cellTitle(verdict: Verdict, mode?: CompareMode): string {
+  if (verdict.tone === 'differs' && verdict.share !== undefined) return `${verdict.label}: ${percentText(verdict.share)} ${changedOf(mode ?? 'whole')}`;
+  if (verdict.tone === 'same' && mode === 'first-line') return 'same on the first line';
   const text = cellText(verdict);
   return verdict.reason && verdict.tone !== 'failed' ? `${text}: ${verdict.reason}` : text;
 }
@@ -227,6 +342,8 @@ export interface ChartRow {
 
 /** `status` is the run's status as the page knows it, which may be newer than the view. */
 export function rowsOf(view: RunView, status: RunStatus): ChartRow[] {
+  // in the columns' order: the starter's own replay first
+  const targets = targetOrder(view).map((i) => view.targets[i]);
   return view.rows.map((row) => {
     const deleted = row.recordedAt === '';
     const byTarget = new Map(row.results.map((r) => [r.targetId, r]));
@@ -236,7 +353,7 @@ export function rowsOf(view: RunView, status: RunStatus): ChartRow[] {
       recordedAt: row.recordedAt,
       deleted,
       recorded: describeAnswer(row.baseline, deleted),
-      cells: view.targets.map((t) => verdictOf(byTarget.get(t.target.id), status)),
+      cells: targets.map((t) => verdictOf(byTarget.get(t.target.id), status)),
     };
   });
 }
@@ -255,10 +372,10 @@ export interface RunProgress {
 }
 
 /**
- * How far a run has got. A finished run's own counts are final. A running run's file
- * is only written at the start and the end, so its progress comes from the latest
- * event, or from `answered`, the answers already fetched, when no event came (a
- * replay from the command line sends none to this page).
+ * How far a run has got. A finished run's own counts are final. A running run's counts
+ * are as the server last served them (it counts as answers arrive, and a replay from the
+ * command line writes its run.json about once a second), so its progress is the furthest of
+ * those, the latest event, and `answered`, the answers already fetched.
  */
 export function progressOf(run: RunFile, event: RunEvent | undefined, answered = 0): RunProgress {
   const { counts } = run;
@@ -271,6 +388,17 @@ export function progressOf(run: RunFile, event: RunEvent | undefined, answered =
     done: Math.max(event?.done ?? 0, answered, written),
     total: event?.total ?? counts.total,
   };
+}
+
+/**
+ * A run's answers in words for its page and its row: how far it has got, how many failed and,
+ * while it goes, how many requests were sent ("3 of 10 answers, 1 failed · 5 sent"). The counts
+ * move while it runs: the server serves them as they are (RunFile.counts).
+ */
+export function answersText(run: RunFile, progress: RunProgress): string {
+  const failed = run.counts.error > 0 ? `, ${formatCount(run.counts.error)} failed` : '';
+  const sent = progress.status === 'running' && run.counts.sent !== undefined ? ` · ${formatCount(run.counts.sent)} sent` : '';
+  return `${formatCount(progress.done)} of ${plural(progress.total, 'answer')}${failed}${sent}`;
 }
 
 /** Requests that were sent when a run stopped, whose answers it did not keep. */

@@ -2,32 +2,67 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { APICallError } from 'ai';
 import type { Grouper } from '../group/grouper.js';
+import { answerTexts, joinHoldsSecret, scrubSecrets } from '../record/redact.js';
 import { estimateUsage, extractUsage } from '../record/usage.js';
 import type { EventHub } from '../server/events.js';
-import type { Recording, Usage } from '../shared/types.js';
+import type { CallSummary, Recording, Usage } from '../shared/types.js';
 import { newRecordingId } from '../store/paths.js';
 import type { StoredCall } from '../store/store.js';
 import { answerOf } from './answer.js';
 import { changeBetween } from './change.js';
-import { convertedOutputLimit, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
+import { continues, indexConversations, rebuildConversation, type ConversationIndex } from './conversation.js';
+import { convertedOutputLimit, countedRequest, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
 import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TOOLS_OVERHEAD_TOKENS, type RequestCount } from './count.js';
 import type { Keys } from './keys.js';
-import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOverrides, priceFactors, priceFor, ratesFor, type Price } from './prices.js';
+import { ANSWER_TOO_LARGE, isAnswerTooLarge, readAnswer } from './limit.js';
+import {
+  BELOW_THRESHOLD,
+  checkProjectPrice,
+  costOf,
+  isLongPrompt,
+  isSearchModel,
+  loadPriceOverrides,
+  priceFactors,
+  priceFor,
+  ratesFor,
+  searchPriceNote,
+  type Price,
+} from './prices.js';
 import { createRunStore } from './runs.js';
+import { refusesKey } from './refusal.js';
 import { pathFor, replayable, replayAsks, sameFormatRequest } from './sameFormat.js';
 import { makeTarget, type Answer, type HttpRequest, type ReplayResult, type RunFile, type Target, type TargetProvider } from './types.js';
+import { mayResend, newWire, watchedFetch, type Wire } from './wire.js';
 
 export interface Estimate {
-  /** Replayable calls × targets: what the run would send. The cap counts these. */
+  /** Replayable calls × targets: what the run would send first. The cap must hold these. */
   requests: number;
   /**
-   * The most requests the run can send: a request that gets a 429, 500, 502, 503 or 529, or
-   * whose connection fails before any answer, is tried up to twice more.
+   * The most requests the run can send, retries included: a request that gets a 429, 500, 502,
+   * 503 or 529, or whose connection fails before any of the request is written, is tried up to
+   * twice more while the cap leaves room. Never more than the cap.
    */
   maxRequests: number;
-  cannotReplay: Array<{ callId: string; reason: string }>;
+  /** `fromRepository`: the call came with the folder, and is left out because the request did not include such calls. */
+  cannotReplay: Array<{ callId: string; reason: string; fromRepository?: true }>;
   /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
   fromCases: number;
+  /**
+   * How many of the calls counted came with the folder in .depthchart/recordings and were not
+   * recorded on this machine: included because the request asked (`includeRepository`), and costed as kept cases are.
+   */
+  fromRepository: number;
+  /**
+   * How many calls recorded here are written out from an earlier turn that is a kept case (no
+   * recording gives its id, as when the user kept it): the estimate costs them as kept cases.
+   */
+  fromCaseTurns: number;
+  /**
+   * How many of the calls counted continue a conversation kept at the provider
+   * (previous_response_id, item_reference) and were written out from this folder's recordings:
+   * the request sent is not the one recorded, byte for byte. The counts are of what is sent.
+   */
+  rebuilt: number;
   /**
    * How many calls recorded fewer input tokens than the request that will be sent holds,
    * by Depth Chart's own count; for those the larger count is used, marked as estimated.
@@ -66,7 +101,11 @@ export interface Estimate {
     imageNote: string | null;
     /** PDF pages the expected figure counts at PDF_PAGE_TOKENS each: the page objects each PDF shows, at least one. */
     documentPages: number;
-    /** Inline PDFs in kept cases. The worst case counts each at MAX_PDF_PAGES pages for the target's provider, whatever it shows. */
+    /**
+     * Inline PDFs the worst case counts at MAX_PDF_PAGES pages for the target's provider, whatever
+     * they show: those no provider's count vouches for (kept cases, recordings made here without
+     * reported usage), and those whose pages could not be counted, unless the count is the target's own.
+     */
     pdfDocuments: number;
     /** The part of `upToUsd` that allows for those PDFs' pages; null when there are none or `upToUsd` is null. */
     pdfAllowanceUsd: number | null;
@@ -88,9 +127,27 @@ export interface Estimate {
   confirm: string;
 }
 
+export interface EstimateOptions {
+  /**
+   * Also count the calls that came with the folder (StoredCall.fromRepository). Left out otherwise:
+   * nothing vouches for them, and they may have been put there to be replayed with the user's key.
+   */
+  includeRepository?: boolean;
+}
+
+/** Why a call the folder came with is not in the run, when such calls were not asked for. */
+export const LEFT_OUT_FROM_REPOSITORY =
+  'it was not recorded on this machine (it came with the folder, as from a repository), so it is left out unless calls from the repository are included';
+
 export interface Engine {
-  estimate(groupId: string, callIds: string[], targets: Target[], cap?: number): Promise<Estimate>;
+  estimate(groupId: string, callIds: string[], targets: Target[], cap?: number, options?: EstimateOptions): Promise<Estimate>;
   start(confirm: string): Promise<RunFile>;
+  /**
+   * A run this process is carrying out, as its run.json will say, with what it has sent,
+   * answered and failed so far; null for any other run (one finished, or one a replay from the
+   * command line is carrying out, whose run.json says how far it is).
+   */
+  progress(runId: string): RunFile | null;
   /** False when no run of that id is going on in this process, such as one a replay from the command line is carrying out. */
   cancel(runId: string): boolean;
   /** Cancels every run in progress and resolves once each has written its final run.json. */
@@ -112,6 +169,8 @@ export interface EngineDeps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** How long one attempt may take. 300 seconds unless replaced (tests). */
   requestTimeoutMs?: number;
+  /** How often a run in progress writes its counts so far to its run.json. Every second unless replaced (tests). */
+  progressEveryMs?: number;
 }
 
 /** The request to estimate was not one Depth Chart can run. The API answers 400. */
@@ -151,6 +210,8 @@ const RETRIED_STATUSES = new Set([429, 500, 502, 503, 529]);
 const BACKOFF_MS = 500;
 const MAX_RETRY_AFTER_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 300_000;
+/** A run going on rewrites its run.json this often when its counts moved, so the app and `status` see it move. */
+const PROGRESS_EVERY_MS = 1000;
 const MAX_REASON = 300;
 const CHANGED = 'the recorded call changed since the estimate, so it was not sent';
 
@@ -168,13 +229,20 @@ export function retryDelay(failedAttempts: number, retryAfter: string | null | u
   return Math.round(base + (random() * base) / 2);
 }
 
-/** Every occurrence of each key, also as it appears inside a JSON string, becomes [key]. Longest first, in case one key contains another. */
-function redactKeys(text: string, keys: string[]): string {
+/** What a key becomes in a reason, an answer or a run file. */
+const KEY_REDACTED = '[key]';
+
+/**
+ * Every occurrence of each key, also as it appears inside a JSON string, becomes [key]. Longest
+ * first, in case one key contains another. Whole keys only: safe on serialised JSON, where it is
+ * the last pass over each run file (pieces of a key are scrubbed from the value before).
+ */
+function redactWholeKeys(text: string, keys: string[]): string {
   let out = text;
   for (const key of [...keys].sort((a, b) => b.length - a.length)) {
-    out = out.replaceAll(key, '[key]');
+    out = out.replaceAll(key, KEY_REDACTED);
     const escaped = JSON.stringify(key).slice(1, -1);
-    if (escaped !== key) out = out.replaceAll(escaped, '[key]');
+    if (escaped !== key) out = out.replaceAll(escaped, KEY_REDACTED);
   }
   return out;
 }
@@ -195,10 +263,34 @@ function providerMessage(text: string): string {
   return text;
 }
 
-function checkedTargets(targets: unknown): Target[] {
-  if (!Array.isArray(targets) || targets.length === 0 || targets.length > MAX_TARGETS) {
+/**
+ * The model a prompt's calls were recorded on: the one most of them named, the most recent on a
+ * tie, as the board's starter is chosen. Null when none names one.
+ */
+function recordedModelOf(members: CallSummary[]): { provider: TargetProvider; model: string } | null {
+  const byModel = new Map<string, { count: number; last: string; kind: CallSummary['kind'] }>();
+  for (const call of members) {
+    if (call.model === null) continue;
+    const entry = byModel.get(call.model) ?? { count: 0, last: '', kind: call.kind };
+    entry.count += 1;
+    if (call.recordedAt > entry.last) entry.last = call.recordedAt;
+    byModel.set(call.model, entry);
+  }
+  let best: [string, { count: number; last: string; kind: CallSummary['kind'] }] | null = null;
+  for (const entry of byModel) if (!best || entry[1].count > best[1].count || (entry[1].count === best[1].count && entry[1].last > best[1].last)) best = entry;
+  return best && { provider: best[1].kind === 'anthropic.messages' ? 'anthropic' : 'openai', model: best[0] };
+}
+
+/**
+ * The models to replay on: one to MAX_TARGETS, and one more when it is the `recorded` model
+ * itself (the starter "again", a baseline of the model's own variation).
+ */
+function checkedTargets(targets: unknown, recorded: { provider: TargetProvider; model: string } | null = null): Target[] {
+  if (!Array.isArray(targets) || targets.length === 0 || targets.length > MAX_TARGETS + 1) {
     throw new InvalidRunRequestError(`choose one to ${MAX_TARGETS} models to replay on`);
   }
+  const again = recorded !== null && targets.some((t) => isObject(t) && t.provider === recorded.provider && t.model === recorded.model);
+  if (targets.length > MAX_TARGETS + (again ? 1 : 0)) throw new InvalidRunRequestError(`choose one to ${MAX_TARGETS} models to replay on`);
   const checked = targets.map((t) => {
     if (!isObject(t) || !PROVIDERS.includes(t.provider as TargetProvider)) throw new InvalidRunRequestError('a target names a provider Depth Chart cannot replay on');
     const model = t.model;
@@ -281,10 +373,11 @@ function rescaledNote({ calls, images, tools }: { calls: number; images: boolean
     ...(images ? ['each image and PDF page again at the most this model counts for one'] : []),
     ...(tools ? [`${TOOLS_OVERHEAD_TOKENS.toLocaleString('en-US')} tokens for this model’s instructions for tools, which another provider’s count leaves out`] : []),
   ];
+  // worded for any change of model: replaying on OpenAI or Google, Anthropic's own figure (the README gives it) means nothing
+  const allowance = `${Math.round((OTHER_MODEL_TOKENS - 1) * 100)}%`;
   return (
-    `The most it can cost counts the input of ${calls === 1 ? '1 call' : `${calls} calls`} recorded on another model at ${OTHER_MODEL_TOKENS}x the count reported for that model` +
-    `${extras.length > 0 ? `, adding ${extras.join(' and ')}` : ''}: ` +
-    'Anthropic says its newer tokenizers count about 30% more tokens for the same text than its earlier ones, and Depth Chart allows 35% for any change of model.'
+    `A different model can count more tokens for the same text; the most it can cost allows ${allowance} more input for ${calls === 1 ? 'the call' : `the ${calls} calls`} recorded on another model` +
+    `${extras.length > 0 ? `, and adds ${extras.join(' and ')}` : ''}.`
   );
 }
 
@@ -392,29 +485,80 @@ interface Pending {
 }
 
 interface ActiveRun {
+  /** The run as its run.json says; its counts move as answers are written. */
+  file: RunFile;
   controller: AbortController;
   /** Taken when the run started, so a key changed mid-run does not change where the run's requests go. */
   keys: Map<TargetProvider, string>;
   confirmed: Pending['confirmed'];
   reasons: Pending['reasons'];
-  /** Requests sent so far, retries included. */
+  /** Requests sent so far, retries included. Never more than `cap`. */
   sent: number;
+  /** The most requests the run may send, retries included. */
+  cap: number;
+  /** What the cap leaves for retries once every call has been sent once; each retry takes one. */
+  spare: number;
   /** Requests sent whose answer has not finished arriving. */
   inFlight: number;
   /** `inFlight` at the moment the run was stopped. */
   inFlightAtStop?: number;
+  /** Models that answered 401 or 403, by target id, with the first such answer: nothing more is sent to them. */
+  stopped: Map<string, { httpStatus: number; reason: string }>;
+  /** This folder's Responses answers by id, read the first time a call of the run needs them. */
+  conversations: () => Promise<ConversationIndex>;
 }
 
-/** Called as each request leaves; the function it returns, once that request's answer is in or abandoned. */
+/** A call as a replay sends it, or why it cannot be. */
+type Prepared =
+  | {
+      rec: Recording;
+      /** It is a kept case, or a turn written into it is one: costed as a kept case either way. */
+      kept: boolean;
+      /** A call recorded here, written out from an earlier turn that is a kept case. */
+      fromCaseTurn: boolean;
+      /** For the answer's notes: what was written out from earlier calls. */
+      notes: string[];
+      rebuilt: boolean;
+    }
+  | { reason: string };
+
+/**
+ * Called as each request leaves; the function it returns, once that request's answer is in or
+ * abandoned. Throws CapReachedError, and the request is not sent, when the run has sent all its
+ * cap allows.
+ */
 type Track = () => () => void;
 
-type Failure = { kind: 'failure'; retry: boolean; reason: string; httpStatus?: number; retryAfter?: string | null };
+/** The run has sent as many requests as its cap allows. Never expected: retries only take the room the cap leaves. */
+class CapReachedError extends Error {
+  name = 'CapReachedError';
+}
+
+/** One attempt: `onSend` is called as its request leaves, and `wire` notes what became of the request. */
+type Attempt<T> = (onSend: () => void, wire: Wire) => Promise<T | Failure>;
+
+/**
+ * `keyRefused`: the provider said the key, the account or the region cannot be used with this
+ * model, so nothing more is sent to it (see refusal.ts).
+ */
+type Failure = { kind: 'failure'; retry: boolean; reason: string; httpStatus?: number; retryAfter?: string | null; keyRefused?: boolean };
 
 /** What sending one call to one target came to, before it is scored and written. */
 type Sent =
   | { status: 'ok'; answer: Answer; usage: Usage | null; raw?: unknown; httpStatus?: number; notCarriedOver: string[]; libraryWarnings: string[]; totalMs: number }
-  | { status: 'error'; reason: string; httpStatus?: number; notCarriedOver: string[]; totalMs: number }
+  | { status: 'error'; reason: string; httpStatus?: number; keyRefused?: boolean; notCarriedOver: string[]; totalMs: number }
   | { status: 'cannot-replay'; reason: string };
+
+/** The models a run stopped sending to, as run.json lists them. */
+const stoppedOf = (run: ActiveRun): NonNullable<RunFile['stopped']> =>
+  [...run.stopped].map(([targetId, { httpStatus, reason }]) => ({ targetId, httpStatus, reason }));
+
+/** A run going on as its run.json says it so far: the answers written, the requests sent, and the models stopped. */
+const soFar = (run: ActiveRun): RunFile => ({
+  ...run.file,
+  counts: { ...run.file.counts, sent: run.sent },
+  ...(run.stopped.size > 0 && { stopped: stoppedOf(run) }),
+});
 
 export function createEngine(deps: EngineDeps): Engine {
   const now = deps.now ?? (() => new Date());
@@ -441,10 +585,37 @@ export function createEngine(deps: EngineDeps): Engine {
     for (const run of active.values()) for (const key of run.keys.values()) all.add(key);
     return [...all];
   };
-  const redact = (text: string) => redactKeys(text, keysInUse());
-  /** Redacted before it is cut short, so no part of a key survives the cut. */
-  const reasonOf = (text: string) => redact(text).replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
-  const runs = createRunStore(deps.dir, redact);
+  /** `value` with every key in use, and every piece of one (see PIECE_CHARS), as [key]. */
+  const scrub = <T>(value: T): T => scrubSecrets(value, keysInUse(), { replacement: KEY_REDACTED }).value;
+  /**
+   * Redacted before it is cut short, so no part of a key survives the cut. `context`: the whole
+   * answer the text was taken from, where the rest of a key cut in two may be.
+   */
+  const reasonOf = (text: string, context = '') => scrub([text, context])[0].replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
+  const runs = createRunStore(deps.dir, { value: scrub, text: (text) => redactWholeKeys(text, keysInUse()) });
+
+  /** Reads this folder's Responses answers once, when first asked. */
+  const conversationsOnce = (): (() => Promise<ConversationIndex>) => {
+    let index: Promise<ConversationIndex> | undefined;
+    return () => (index ??= indexConversations(deps.grouper.groups().flatMap((group) => deps.grouper.callsIn(group.id)), deps.readCall));
+  };
+
+  /**
+   * A call as a replay sends it: as recorded, or, when it leaves its conversation at the provider
+   * (previous_response_id, item_reference), with the conversation written out from this folder's
+   * recordings. A call that failed is left as it is: the gate says why it is not replayed.
+   */
+  async function prepare(call: StoredCall | null, conversations: () => Promise<ConversationIndex>): Promise<Prepared> {
+    const rec = call?.recording;
+    if (!call || !rec) return { reason: 'the recorded call could not be read' };
+    // a case this machine kept, as its sealed ledger says (keptHere), is its own recording; one it did not keep, or a
+    // recording the folder came with, is held to a kept case's rules: anyone could have written either
+    const unvouched = (call.kept && call.keptHere !== true) || call.fromRepository === true;
+    if (!continues(rec) || rec.response.status >= 400) return { rec, kept: unvouched, fromCaseTurn: false, notes: [], rebuilt: false };
+    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall, unvouched);
+    if (!rebuilt.ok) return { reason: rebuilt.reason };
+    return { rec: rebuilt.rec, kept: unvouched || rebuilt.fromKept, fromCaseTurn: !unvouched && rebuilt.fromKept, notes: rebuilt.notes, rebuilt: true };
+  }
 
   const emit = (run: RunFile, done: number) =>
     deps.events.emit({ type: 'run', runId: run.id, done, total: run.counts.total, status: run.status });
@@ -462,21 +633,38 @@ export function createEngine(deps: EngineDeps): Engine {
    * is cancelled. `attempt` calls `onSend` as each request leaves, so that every request is
    * counted, and known to be waiting for its answer, whatever then happens to it.
    */
-  async function withRetries<T extends { kind: string }>(attempt: (onSend: () => void) => Promise<T | Failure>, signal: AbortSignal, track: Track) {
+  async function withRetries<T extends { kind: string }>(attempt: Attempt<T>, signal: AbortSignal, run: ActiveRun, track: Track, target: Target) {
+    /** A model that refused this run's key, meanwhile, would refuse a retry too. */
+    const stoppedSince = (failure: Failure) => {
+      const stop = run.stopped.get(target.id);
+      return stop ? { ...failure, retry: false, reason: `${failure.reason}; not tried again: this model answered ${stop.httpStatus} to another request in this run` } : null;
+    };
     for (let n = 1; ; n += 1) {
       signal.throwIfAborted();
       const started = performance.now();
       const answered: Array<() => void> = [];
       let outcome: T | Failure;
       try {
-        outcome = await attempt(() => void answered.push(track()));
+        outcome = await attempt(() => void answered.push(track()), newWire());
       } finally {
         for (const done of answered) done();
       }
       const totalMs = Math.round(performance.now() - started);
       if (outcome.kind !== 'failure' || !(outcome as Failure).retry || n >= MAX_ATTEMPTS) return { outcome, totalMs };
+      // The cap counts every request. A retry takes only the room the first attempts leave, so
+      // every call the user confirmed is still sent once.
+      if (run.spare <= 0) {
+        const failure = outcome as Failure;
+        return { outcome: { ...failure, retry: false, reason: `${failure.reason}; not tried again: a retry would pass the run's cap of ${run.cap} requests` }, totalMs };
+      }
+      const before = stoppedSince(outcome as Failure);
+      if (before) return { outcome: before, totalMs };
+      run.spare -= 1;
       await sleep(retryDelay(n, (outcome as Failure).retryAfter, now().getTime()), signal);
       signal.throwIfAborted();
+      // the answer that stops the model may have come while this one waited to try again
+      const waited = stoppedSince(outcome as Failure);
+      if (waited) return { outcome: waited, totalMs };
     }
   }
 
@@ -506,39 +694,62 @@ export function createEngine(deps: EngineDeps): Engine {
     httpStatus,
   });
 
-  async function fetchOnce(req: HttpRequest, runSignal: AbortSignal, onSend: () => void): Promise<{ kind: 'body'; body: unknown; httpStatus: number } | Failure> {
+  /** A request that got no answer at all, not even a status line: sent again only when none of it was written. */
+  function noAnswer(err: unknown, wire: Wire): Failure {
+    // the client's own second try after a 421, stopped before any of it was written
+    if (wire.resendRefused) {
+      const status = wire.status ?? undefined;
+      const said = status === 421 ? '421 (misdirected request)' : String(status ?? 'with an error');
+      return { kind: 'failure', retry: false, reason: `the upstream answered ${said}; the request was not sent again`, ...(status !== undefined && { httpStatus: status }) };
+    }
+    const detail = `network error: ${causeOf(err)}`;
+    if (mayResend(wire, err)) return { kind: 'failure', retry: true, reason: reasonOf(detail) };
+    // what reached the provider cannot be known from here, so it is not claimed either way
+    return { kind: 'failure', retry: false, reason: reasonOf(`${detail}; Depth Chart could not tell whether this request reached the provider, so it was not sent again`) };
+  }
+
+  async function fetchOnce(req: HttpRequest, runSignal: AbortSignal, onSend: () => void, wire: Wire): Promise<{ kind: 'body'; body: unknown; httpStatus: number } | Failure> {
+    try {
+      onSend();
+    } catch (err) {
+      if (err instanceof CapReachedError) return { kind: 'failure', retry: false, reason: err.message };
+      throw err;
+    }
     const attempt = attemptSignal(runSignal);
     try {
       let res: Response;
       try {
-        onSend();
         // a redirect is never followed: a key in x-api-key would go wherever it pointed
-        res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, redirect: 'error', signal: attempt.signal });
+        res = await watchedFetch(wire, req.url, { method: req.method, headers: req.headers, body: req.body, redirect: 'error', signal: attempt.signal });
       } catch (err) {
         if (runSignal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
         if (causeOf(err) === 'unexpected redirect') {
           return { kind: 'failure', retry: false, reason: 'the upstream answered with a redirect, which Depth Chart does not follow with a key attached' };
         }
-        // no answer at all, not even a status line
-        return { kind: 'failure', retry: true, reason: reasonOf(`network error: ${causeOf(err)}`) };
+        return noAnswer(err, wire);
       }
       let text: string;
       try {
-        text = await res.text();
+        // never more than a recording may hold: an endless answer would take all the memory there is
+        text = await readAnswer(res);
       } catch (err) {
         if (runSignal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
+        if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, httpStatus: res.status };
         if (res.ok) return cutOff(causeOf(err), res.status);
         return { kind: 'failure', retry: RETRIED_STATUSES.has(res.status), reason: reasonOf(`network error: the answer was cut off (${causeOf(err)})`), httpStatus: res.status };
       }
       if (!res.ok) {
+        // a refused key is refused again: not tried again, and the model gets nothing more
+        const keyRefused = refusesKey(res.status, text);
         return {
           kind: 'failure',
-          retry: RETRIED_STATUSES.has(res.status),
-          reason: reasonOf(providerMessage(text)) || `the provider answered ${res.status}`,
+          retry: RETRIED_STATUSES.has(res.status) && !keyRefused,
+          reason: reasonOf(providerMessage(text), text) || `the provider answered ${res.status}`,
           httpStatus: res.status,
           retryAfter: res.headers.get('retry-after'),
+          keyRefused,
         };
       }
       try {
@@ -551,7 +762,8 @@ export function createEngine(deps: EngineDeps): Engine {
     }
   }
 
-  async function sendSameFormat(rec: Recording, target: Target, key: string, signal: AbortSignal, track: Track): Promise<Sent> {
+  async function sendSameFormat(rec: Recording, target: Target, key: string, run: ActiveRun, track: Track): Promise<Sent> {
+    const { signal } = run.controller;
     const upstream = target.provider === 'anthropic' ? deps.upstreams.anthropic : deps.upstreams.openai;
     let req: HttpRequest;
     try {
@@ -562,8 +774,8 @@ export function createEngine(deps: EngineDeps): Engine {
     // sameFormatRequest guarantees this too; checked again because the key depends on it
     if (req.url.origin !== upstream.origin) return { status: 'cannot-replay', reason: 'the request would not go to the configured upstream' };
     const notCarriedOver = req.adjusted ?? [];
-    const { outcome, totalMs } = await withRetries((onSend) => fetchOnce(req, signal, onSend), signal, track);
-    if (outcome.kind === 'failure') return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
+    const { outcome, totalMs } = await withRetries((onSend, wire) => fetchOnce(req, signal, onSend, wire), signal, run, track, target);
+    if (outcome.kind === 'failure') return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, keyRefused: outcome.keyRefused, notCarriedOver, totalMs };
     const { body, httpStatus } = outcome;
     let answer: Answer | null = null;
     let usage: Usage | null = null;
@@ -574,24 +786,36 @@ export function createEngine(deps: EngineDeps): Engine {
       // an odd body is reported below, not thrown
     }
     if (!answer) return { status: 'error', reason: 'the response is not an answer Depth Chart can read', httpStatus, notCarriedOver, totalMs };
-    return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    // An answer that quotes a key is kept scrubbed, but not its raw body: the key may be in it in
+    // pieces no scrubber finds. So too a key quoted in blocks or choices too short to find one by one.
+    const keys = keysInUse();
+    const quoted = scrubSecrets(body, keys).scrubbed || answerTexts(body).some((parts) => joinHoldsSecret(parts, keys));
+    if (!quoted) return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    // the answer is scrubbed beside the body it came from, so that a piece of a key in it is
+    // found from the piece the body holds elsewhere; then the body goes
+    const scrubbedAnswer = scrub({ answer, raw: body }).answer;
+    return { status: 'ok', answer: scrubbedAnswer, usage, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
   }
 
-  function sdkFailure(err: unknown): Failure {
+  function sdkFailure(err: unknown, wire: Wire): Failure {
+    // the package's read of the answer hit the cap (limitedResponse): the provider had answered
+    if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, ...(APICallError.isInstance(err) && err.statusCode !== undefined && { httpStatus: err.statusCode }) };
     if (!APICallError.isInstance(err)) return { kind: 'failure', retry: false, reason: reasonOf(messageOf(err)) };
     const status = err.statusCode;
-    const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message) || reasonOf(err.message);
+    const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message, err.responseBody ?? '') || reasonOf(err.message);
     if (status !== undefined && (status < 200 || status >= 300)) {
-      return { kind: 'failure', retry: RETRIED_STATUSES.has(status), reason: said, httpStatus: status, retryAfter: err.responseHeaders?.['retry-after'] };
+      const keyRefused = refusesKey(status, err.responseBody);
+      return { kind: 'failure', retry: RETRIED_STATUSES.has(status) && !keyRefused, reason: said, httpStatus: status, retryAfter: err.responseHeaders?.['retry-after'], keyRefused };
     }
     // a 2xx that could not be read whole: the provider did the work
     if (status !== undefined) return err.isRetryable ? cutOff(causeOf(err), status) : { kind: 'failure', retry: false, reason: said, httpStatus: status };
     // no status: the connection failed before any answer
-    if (err.isRetryable) return { kind: 'failure', retry: true, reason: reasonOf(`network error: ${err.message}`) };
+    if (err.isRetryable) return noAnswer(err, wire);
     return { kind: 'failure', retry: false, reason: said };
   }
 
-  async function sendConvertedCall(rec: Recording, target: Target, key: string, signal: AbortSignal, track: Track): Promise<Sent> {
+  async function sendConvertedCall(rec: Recording, target: Target, key: string, run: ActiveRun, track: Track): Promise<Sent> {
+    const { signal } = run.controller;
     let neutral: Neutral;
     try {
       neutral = forTarget(toNeutral(rec), target);
@@ -607,22 +831,25 @@ export function createEngine(deps: EngineDeps): Engine {
     // the TARGET's upstream: a key goes only where its own provider was configured
     const baseUrl =
       target.provider === 'openai' ? deps.upstreams.openai.href : target.provider === 'anthropic' ? deps.upstreams.anthropic.href : deps.googleBaseUrl;
-    const { outcome, totalMs } = await withRetries(async (onSend): Promise<{ kind: 'sdk'; result: SdkResult } | Failure> => {
+    const { outcome, totalMs } = await withRetries(async (onSend, wire): Promise<{ kind: 'sdk'; result: SdkResult } | Failure> => {
       const attempt = attemptSignal(signal);
       try {
-        return { kind: 'sdk', result: await sendConverted(neutral, target, { key, baseUrl, signal: attempt.signal, onSend }) };
+        return { kind: 'sdk', result: await sendConverted(neutral, target, { key, baseUrl, signal: attempt.signal, onSend, wire }) };
       } catch (err) {
         if (signal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
-        return sdkFailure(err);
+        return sdkFailure(err, wire);
       } finally {
         attempt.done();
       }
-    }, signal, track);
+    }, signal, run, track, target);
     if (outcome.kind === 'failure') {
-      return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
+      return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, keyRefused: outcome.keyRefused, notCarriedOver, totalMs };
     }
-    const { answer, usage, warnings } = outcome.result;
+    const { usage, warnings, raw } = outcome.result;
+    // The provider's body is not kept, but the rest of a key cut in two may be in it: the answer
+    // taken from it is scrubbed with it.
+    const { answer } = scrub({ answer: outcome.result.answer, raw });
     // kept apart: what Depth Chart could not carry, and what the target's library then changed
     return { status: 'ok', answer, usage, notCarriedOver, libraryWarnings: warnings, totalMs };
   }
@@ -642,10 +869,12 @@ export function createEngine(deps: EngineDeps): Engine {
   async function replayOne(callId: string, target: Target, runId: string, run: ActiveRun, overrides: Record<string, Price>): Promise<ReplayResult | null> {
     const { signal } = run.controller;
     const call = await deps.readCall(callId).catch(() => null);
-    const rec = call?.recording;
-    const kept = call?.kept === true;
+    const prepared = await prepare(call, run.conversations);
     if (signal.aborted) return null;
-    const head = { version: 1 as const, runId, callId, target, path: rec ? pathFor(rec, target) : ('converted' as const) };
+    const rec = 'rec' in prepared ? prepared.rec : undefined;
+    const kept = 'rec' in prepared && prepared.kept;
+    const notes = 'rec' in prepared ? prepared.notes : [];
+    const head = { version: 1 as const, runId, callId, target, path: call ? pathFor(call.recording, target) : ('converted' as const) };
     const notSent = (reason: string): ReplayResult => ({
       ...head,
       status: 'cannot-replay',
@@ -660,17 +889,49 @@ export function createEngine(deps: EngineDeps): Engine {
     // Only what the user confirmed is sent: the calls the estimate counted, as they were then.
     const confirmed = run.confirmed.get(callId);
     if (confirmed === undefined) {
-      return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (run.reasons.get(callId) ?? 'the estimate did not count this call'));
+      const said = run.reasons.get(callId);
+      // left out by choice, whatever it holds
+      if (said === LEFT_OUT_FROM_REPOSITORY) return notSent(said);
+      return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (said ?? 'the estimate did not count this call'));
     }
-    if (!rec) return notSent('the recorded call could not be read');
+    // an earlier turn gone since the estimate, say
+    if (!rec) return notSent('reason' in prepared ? prepared.reason : 'the recorded call could not be read');
     if (fingerprintOf(rec) !== confirmed) return notSent(CHANGED);
     const gate = replayable(rec, { kept });
     if (!gate.ok) return notSent(gate.reason);
 
+    // A model that refused this run's key once would refuse it again: nothing more goes to it.
+    // The provider's words are in run.json once, not in every answer.
+    const refused = (): ReplayResult | null => {
+      const stop = run.stopped.get(target.id);
+      if (!stop) return null;
+      return {
+        ...head,
+        status: 'error',
+        reason: `not sent: this model answered ${stop.httpStatus} to an earlier request in this run, so nothing more was sent to it`,
+        attempts: 0,
+        answer: null,
+        notCarriedOver: [],
+        timing: { totalMs: 0 },
+        usage: null,
+        costUsd: null,
+        change: score(rec, null).change,
+      };
+    };
+    const before = refused();
+    if (before) return before;
     const release = await limiters[target.provider].acquire(signal);
     if (!release) return null;
+    // the answer that stopped this model may have come while this call waited for its turn
+    const waited = refused();
+    if (waited) {
+      release();
+      return waited;
+    }
     let attempts = 0;
     const track: Track = () => {
+      // the last word on the cap, whatever decided to send: a request past it is not sent
+      if (run.sent >= run.cap) throw new CapReachedError(`not sent: the run had sent the ${run.cap} requests its cap allows`);
       attempts += 1;
       run.sent += 1;
       run.inFlight += 1;
@@ -679,7 +940,7 @@ export function createEngine(deps: EngineDeps): Engine {
     let sent: Sent;
     try {
       const key = run.keys.get(target.provider)!;
-      sent = head.path === 'same-format' ? await sendSameFormat(rec, target, key, signal, track) : await sendConvertedCall(rec, target, key, signal, track);
+      sent = head.path === 'same-format' ? await sendSameFormat(rec, target, key, run, track) : await sendConvertedCall(rec, target, key, run, track);
     } catch (err) {
       if (signal.aborted) return null;
       sent = { status: 'error', reason: reasonOf(`unexpected error: ${messageOf(err)}`), notCarriedOver: [], totalMs: 0 };
@@ -688,6 +949,9 @@ export function createEngine(deps: EngineDeps): Engine {
     }
 
     if (sent.status === 'cannot-replay') return notSent(sent.reason);
+    if (sent.status === 'error' && sent.keyRefused && sent.httpStatus !== undefined && !run.stopped.has(target.id)) {
+      run.stopped.set(target.id, { httpStatus: sent.httpStatus, reason: sent.reason });
+    }
     const { change, note } = score(rec, sent.status === 'ok' ? sent.answer : null);
     if (sent.status === 'error') {
       return {
@@ -697,7 +961,7 @@ export function createEngine(deps: EngineDeps): Engine {
         ...(sent.httpStatus !== undefined && { httpStatus: sent.httpStatus }),
         attempts,
         answer: null,
-        notCarriedOver: sent.notCarriedOver,
+        notCarriedOver: [...notes, ...sent.notCarriedOver],
         timing: { totalMs: sent.totalMs },
         usage: null,
         costUsd: null,
@@ -712,7 +976,7 @@ export function createEngine(deps: EngineDeps): Engine {
       attempts,
       answer: sent.answer,
       ...(sent.raw !== undefined && { raw: sent.raw }),
-      notCarriedOver: sent.notCarriedOver,
+      notCarriedOver: [...notes, ...sent.notCarriedOver],
       libraryWarnings: sent.libraryWarnings,
       timing: { totalMs: sent.totalMs },
       usage: sent.usage,
@@ -726,6 +990,18 @@ export function createEngine(deps: EngineDeps): Engine {
     const { signal } = run.controller;
     let failed = false;
     let done = 0;
+    // run.json says how far the run has gone, for a server reading a replay from the command line
+    let written = JSON.stringify(soFar(run));
+    let writing: Promise<void> = Promise.resolve();
+    const progress = setInterval(() => {
+      const now = soFar(run);
+      const text = JSON.stringify(now);
+      if (text === written) return;
+      written = text;
+      // one write after another; a write that fails is left to the final one
+      writing = writing.then(() => runs.writeRun(now)).catch(() => undefined);
+    }, deps.progressEveryMs ?? PROGRESS_EVERY_MS);
+    progress.unref();
     try {
       const overrides = await loadPriceOverrides(deps.dir);
       const queues = new Map<TargetProvider, Array<{ callId: string; target: Target }>>();
@@ -755,10 +1031,15 @@ export function createEngine(deps: EngineDeps): Engine {
       await Promise.all([...queues.values()].flatMap((queue) => Array.from({ length: Math.min(PER_PROVIDER, queue.length) }, () => worker(queue))));
     } catch {
       failed = true;
+    } finally {
+      clearInterval(progress);
     }
+    // the last word is the final run.json, written after any progress still being written
+    await writing;
 
     file.counts.cancelled = file.counts.total - done;
     file.counts.sent = run.sent;
+    if (run.stopped.size > 0) file.stopped = stoppedOf(run);
     if (signal.aborted) file.counts.inFlight = run.inFlightAtStop ?? 0;
     file.status = failed ? 'failed' : signal.aborted ? 'cancelled' : 'done';
     file.finishedAt = now().toISOString();
@@ -772,9 +1053,9 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   return {
-    async estimate(groupId, callIds, targets, cap) {
-      const chosenTargets = checkedTargets(targets);
+    async estimate(groupId, callIds, targets, cap, options = {}) {
       const members = typeof groupId === 'string' ? deps.grouper.callsIn(groupId) : [];
+      const chosenTargets = checkedTargets(targets, recordedModelOf(members));
       if (members.length === 0) throw new InvalidRunRequestError('no such group, or it has no calls');
       if (!Array.isArray(callIds) || callIds.length === 0) throw new InvalidRunRequestError('choose at least one call');
       const inGroup = new Set(members.map((m) => m.id));
@@ -783,6 +1064,17 @@ export function createEngine(deps: EngineDeps): Engine {
       const resolvedId = members[0].groupId;
       const groupName = deps.grouper.groups().find((g) => g.id === resolvedId)?.name ?? resolvedId;
       const limit = capOf(cap);
+      const overrides = await loadPriceOverrides(deps.dir);
+      // A search model bills each search on top of its tokens: only a project price with a note says
+      // what was counted. A call recorded on one is replayed on another model as any call: nothing is searched there.
+      for (const target of chosenTargets) {
+        if (isSearchModel(target.provider, target.model) && searchPriceNote(target.provider, target.model, overrides) === null) {
+          throw new InvalidRunRequestError(
+            `${target.provider}:${target.model} is an OpenAI search model, which bills each search on top of its tokens, and Depth Chart cannot price that; ` +
+              'to replay on it, price it in depthchart/prices.json with a "note" saying what the price includes',
+          );
+        }
+      }
 
       /**
        * The input tokens in the request a replay of `rec` on `target` sends: the same-format body
@@ -792,10 +1084,7 @@ export function createEngine(deps: EngineDeps): Engine {
         const each = IMAGE_TOKENS_AT_MOST[target.provider];
         const pages = MAX_PDF_PAGES[target.provider];
         try {
-          if (pathFor(rec, target) === 'converted') {
-            const { notCarriedOver: _notes, ...carried } = forTarget(toNeutral(rec), target);
-            return requestTokens(carried as unknown as Record<string, unknown>, each, pages);
-          }
+          if (pathFor(rec, target) === 'converted') return requestTokens(countedRequest(forTarget(toNeutral(rec), target), target), each, pages);
           const upstream = target.provider === 'anthropic' ? deps.upstreams.anthropic : deps.upstreams.openai;
           return requestTokens(JSON.parse(sameFormatRequest(rec, target, upstream, 'not-a-key').body), each, pages);
         } catch {
@@ -805,24 +1094,44 @@ export function createEngine(deps: EngineDeps): Engine {
 
       const cannotReplay: Estimate['cannotReplay'] = [];
       const confirmed = new Map<string, string>();
-      /** Each call that will be sent, with the token counts it recorded. */
+      /**
+       * Each call that will be sent, with the token counts it recorded. `kept`: nothing vouches for
+       * its counts, as for a kept case or a recording the folder came with, which anyone could have written.
+       */
       const counted: Array<{ rec: Recording; recorded: Usage; kept: boolean }> = [];
       let fromCases = 0;
+      let fromRepository = 0;
+      let fromCaseTurns = 0;
+      let rebuilt = 0;
+      const conversations = conversationsOnce();
       for (const id of chosen) {
         const call = await deps.readCall(id).catch(() => null);
-        const rec = call?.recording;
-        const gate = rec ? replayable(rec, { kept: call!.kept }) : ({ ok: false, reason: 'the recorded call could not be read' } as const);
-        const fingerprint = rec && gate.ok ? fingerprintOf(rec) : null;
+        if (call?.recording && call.fromRepository && options.includeRepository !== true) {
+          cannotReplay.push({ callId: id, reason: LEFT_OUT_FROM_REPOSITORY, fromRepository: true });
+          continue;
+        }
+        // what is counted and confirmed is what will be sent: a conversation written out in full
+        const prepared = await prepare(call, conversations);
+        if ('reason' in prepared) {
+          cannotReplay.push({ callId: id, reason: prepared.reason });
+          continue;
+        }
+        // `kept`: nothing vouches for its counts (a kept case, a recording the folder came with, or a turn of either)
+        const { rec, kept } = prepared;
+        const gate = replayable(rec, { kept });
+        const fingerprint = gate.ok ? fingerprintOf(rec) : null;
         if (!gate.ok) cannotReplay.push({ callId: id, reason: gate.reason });
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);
-          if (call!.kept) fromCases += 1;
-          counted.push({ rec: rec!, recorded: rec!.usage ?? estimateUsage(rec!.kind, rec!.request.body, rec!.response.body), kept: call!.kept });
+          if (call!.fromRepository) fromRepository += 1;
+          else if (prepared.fromCaseTurn) fromCaseTurns += 1;
+          else if (kept) fromCases += 1;
+          if (prepared.rebuilt) rebuilt += 1;
+          counted.push({ rec, recorded: rec.usage ?? estimateUsage(rec.kind, rec.request.body, rec.response.body), kept });
         }
       }
 
-      const overrides = await loadPriceOverrides(deps.dir);
       /** Calls whose recorded input count is below what they send, on at least one model. */
       const under = new Set<string>();
       const perTarget = chosenTargets.map((target) => {
@@ -855,7 +1164,13 @@ export function createEngine(deps: EngineDeps): Engine {
           // count reported for another model is taken at OTHER_MODEL_TOKENS times, as the target's
           // tokenizer may count more.
           const unvouched = kept || recorded.estimated;
-          if (unvouched) assumed.pdfs += sent.pdfs;
+          const sameModel = rec.provider === target.provider && rec.model === target.model;
+          // The PDFs the worst case counts at the most pages the target takes: every one, where no
+          // provider's count vouches for the call; else each whose pages could not be counted (none
+          // shows, or they sit in a stream that cannot be read), unless the count is this very model's.
+          const atMost = unvouched ? sent.pdfs : sameModel ? 0 : sent.uncountedPdfs;
+          const pdfAllowance = atMost * MAX_PDF_PAGES[target.provider] * (PDF_PAGE_TOKENS.text + PDF_PAGE_TOKENS.image);
+          assumed.pdfs += atMost;
           // reasoning the provider looks up by id is billed beyond the request's own bytes
           storedReasoning += sent.storedReasoning;
           const reasoning = sent.storedReasoning * STORED_REASONING_TOKENS;
@@ -864,18 +1179,17 @@ export function createEngine(deps: EngineDeps): Engine {
           // image: each is added again at the most the target counts for one, over the scaled count
           // that already holds it. Another provider's count leaves out the target's own
           // instructions for tools.
-          const sameModel = rec.provider === target.provider && rec.model === target.model;
           const pictures = (sent.images + sent.pages) * IMAGE_TOKENS_AT_MOST[target.provider];
           const tools = rec.provider === target.provider ? 0 : sent.toolsOverhead;
           const scaled = sameModel ? 0 : Math.ceil(claimed * OTHER_MODEL_TOKENS) + pictures + tools;
-          const bound = Math.max(inputTokens, sent.tokens, unvouched ? sent.ceiling : 0);
+          const bound = Math.max(inputTokens, sent.tokens, unvouched ? sent.ceiling : sent.tokens + pdfAllowance);
           if (scaled > bound) {
             rescaled.calls += 1;
             rescaled.images ||= pictures > 0;
             rescaled.tools ||= tools > 0;
           }
           ceilings.push(Math.max(scaled, bound) + reasoning);
-          pdfAllowances.push(unvouched ? sent.pdfs * MAX_PDF_PAGES[target.provider] * (PDF_PAGE_TOKENS.text + PDF_PAGE_TOKENS.image) : 0);
+          pdfAllowances.push(pdfAllowance);
           return { inputTokens, outputTokens: tokens(recorded.outputTokens), estimated: recorded.estimated || low || sent.unboundedFiles > 0 };
         });
         const price = priceFor(target.provider, target.model, overrides);
@@ -909,6 +1223,12 @@ export function createEngine(deps: EngineDeps): Engine {
               ]
             : []),
           ...(rescaled.calls > 0 ? [rescaledNote(rescaled)] : []),
+          ...(isSearchModel(target.provider, target.model)
+            ? [
+                `${target.provider}:${target.model} is an OpenAI search model; its price comes from depthchart/prices.json, whose note says: ` +
+                  searchPriceNote(target.provider, target.model, overrides),
+              ]
+            : []),
           ...[...priced].map((reason) => `The most it can cost prices ${reason}.`),
           ...(longPrompts > 0
             ? [
@@ -967,9 +1287,13 @@ export function createEngine(deps: EngineDeps): Engine {
       });
       return {
         requests,
-        maxRequests: requests * MAX_ATTEMPTS,
+        // retries count against the cap: the run sends no more than it, whatever fails
+        maxRequests: Math.max(requests, Math.min(requests * MAX_ATTEMPTS, limit)),
         cannotReplay,
         fromCases,
+        fromRepository,
+        fromCaseTurns,
+        rebuilt,
         undercounted,
         perTarget,
         overCap: requests > limit,
@@ -1007,12 +1331,17 @@ export function createEngine(deps: EngineDeps): Engine {
         counts: { total: entry.callIds.length * entry.targets.length, ok: 0, error: 0, cannotReplay: 0, cancelled: 0, sent: 0 },
       };
       const run: ActiveRun = {
+        file,
         controller: new AbortController(),
         keys: new Map(providersOf(entry.targets).map((p) => [p, deps.keys.get(p)!])),
         confirmed: entry.confirmed,
         reasons: entry.reasons,
         sent: 0,
         inFlight: 0,
+        cap: entry.cap,
+        spare: entry.cap - entry.requests,
+        stopped: new Map(),
+        conversations: conversationsOnce(),
       };
       // taken as the run stops, before the requests it abandons settle and leave the count
       run.controller.signal.addEventListener('abort', () => void (run.inFlightAtStop = run.inFlight), { once: true });
@@ -1030,6 +1359,11 @@ export function createEngine(deps: EngineDeps): Engine {
       const forget = () => void executing.delete(finished);
       finished.then(forget, forget);
       return started;
+    },
+
+    progress(runId) {
+      const run = active.get(runId);
+      return run ? structuredClone(soFar(run)) : null;
     },
 
     cancel(runId) {

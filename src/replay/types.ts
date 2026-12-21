@@ -56,6 +56,11 @@ export interface RunFile {
    */
   pid?: number;
   /**
+   * Set when a start has said that this run's prompt is gone and its calls are now in several
+   * prompts, so that no prompt shows it (see refileRuns): that is said once.
+   */
+  spreadNoticed?: true;
+  /**
    * `cancelled` counts the answers that were never finished; nothing is written for them.
    * `sent` counts every request sent, retries included. `inFlight`, written when a run was
    * stopped, counts the requests that had been sent and were waiting for their answers then:
@@ -63,6 +68,12 @@ export interface RunFile {
    * were added leave them out.
    */
   counts: { total: number; ok: number; error: number; cannotReplay: number; cancelled: number; sent?: number; inFlight?: number };
+  /**
+   * The models the run stopped sending to after one answered 401 or 403 (the key is not good
+   * for it), with that first answer's status and the provider's words. The rest of their calls
+   * are errors that were never sent. Left out when there were none, and by older runs.
+   */
+  stopped?: Array<{ targetId: string; httpStatus: number; reason: string }>;
 }
 
 /** `.depthchart/runs/<run id>/<call id>.<target id>.json`: one replayed answer. */

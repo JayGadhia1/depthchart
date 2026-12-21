@@ -6,7 +6,7 @@ import { makeTarget, type Target, type TargetProvider } from '../replay/types.js
 import type { FeedbackKind } from '../shared/feedback.js';
 import { CliUsageError, shown } from './io.js';
 
-export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay', 'feedback'] as const;
+export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay', 'trust', 'feedback'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 export const isCommand = (word: string): word is Command => (COMMANDS as readonly string[]).includes(word);
@@ -14,12 +14,27 @@ export const isCommand = (word: string): word is Command => (COMMANDS as readonl
 export const DEFAULT_PORT = 4664;
 export const DEFAULT_OPENAI_UPSTREAM = 'https://api.openai.com/v1';
 export const DEFAULT_ANTHROPIC_UPSTREAM = 'https://api.anthropic.com';
+/** Where replays on Google go unless --google-upstream says otherwise: the address Google's own library uses. */
+export const DEFAULT_GOOGLE_UPSTREAM = 'https://generativelanguage.googleapis.com/v1beta';
 const PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
 
 // the options several commands share
 const PORT = { port: { type: 'string' } } as const;
 const DIR = { dir: { type: 'string' } } as const;
 const UPSTREAMS = { 'openai-upstream': { type: 'string' }, 'anthropic-upstream': { type: 'string' } } as const;
+/** Where replays on Google go: start's and run's server replays from the app, and replay itself. */
+const GOOGLE_UPSTREAM = { 'google-upstream': { type: 'string' } } as const;
+/** An http or https address ending in /v1beta, as Google's own does: the library sends to the paths after it. */
+function googleUpstreamOf(values: { 'google-upstream'?: string }): string | null {
+  const given = values['google-upstream'];
+  if (given === undefined) return null;
+  const value = upstream(given, '--google-upstream');
+  const url = new URL(value);
+  // origin and path only: user info or a query can carry a key
+  const said = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  if (!/\/v1beta\/?$/.test(url.pathname)) throw new CliUsageError(`--google-upstream must end in /v1beta, as Google’s own address does: got ${shown(said)}`);
+  return value;
+}
 const JSON_OUT = { json: { type: 'boolean' } } as const;
 const HELP = { help: { type: 'boolean' } } as const;
 
@@ -106,6 +121,8 @@ export interface CliOptions {
   dir: string;
   openaiUpstream: string;
   anthropicUpstream: string;
+  /** Null when not given: Google's own address. Where the app's replays on Google go. */
+  googleUpstream: string | null;
   open: boolean;
   help: boolean;
 }
@@ -113,7 +130,7 @@ export interface CliOptions {
 /** `depthchart [start] [options]`, without the command word. */
 export function parseCliArgs(argv: string[], cwd: string): CliOptions {
   const { values, positionals } = read(() =>
-    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, 'no-open': { type: 'boolean' }, ...HELP } }),
+    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...GOOGLE_UPSTREAM, 'no-open': { type: 'boolean' }, ...HELP } }),
   );
   if (positionals.length > 0) {
     const [word] = positionals;
@@ -125,18 +142,21 @@ export function parseCliArgs(argv: string[], cwd: string): CliOptions {
     port: values.port === undefined ? DEFAULT_PORT : portOf(values.port),
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
+    googleUpstream: googleUpstreamOf(values),
     open: values['no-open'] !== true,
     help: values.help === true,
   };
 }
 
 /** One line per upstream that would carry an API key over plain http to another machine. */
-export function upstreamWarnings(opts: Pick<CliOptions, 'openaiUpstream' | 'anthropicUpstream'>): string[] {
+export function upstreamWarnings(opts: Pick<CliOptions, 'openaiUpstream' | 'anthropicUpstream'> & { googleUpstream?: string | null }): string[] {
   const warnings: string[] = [];
   for (const [label, value] of [
     ['OpenAI', opts.openaiUpstream],
     ['Anthropic', opts.anthropicUpstream],
+    ['Google', opts.googleUpstream],
   ] as const) {
+    if (!value) continue;
     const url = new URL(value);
     if (url.protocol === 'http:' && !isLoopback(url.hostname)) {
       // the origin only: no user info, path or query, any of which can carry a key
@@ -155,6 +175,8 @@ export interface RunOptions {
   /** Null when not given: then the command's own address, or the provider's (see `chooseUpstreams`). */
   openaiUpstream: string | null;
   anthropicUpstream: string | null;
+  /** Null when not given: Google's own address. Where replays on Google from the app go. */
+  googleUpstream: string | null;
   /** Everything after `--`, untouched. */
   command: string[];
   help: boolean;
@@ -165,7 +187,7 @@ export function parseRunArgs(argv: string[], cwd: string): RunOptions {
   const own = split === -1 ? argv : argv.slice(0, split);
   const command = split === -1 ? [] : argv.slice(split + 1);
   const { values, positionals } = read(() =>
-    parseArgs({ args: own, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...HELP } }),
+    parseArgs({ args: own, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, ...UPSTREAMS, ...GOOGLE_UPSTREAM, ...HELP } }),
   );
   if (positionals.length > 0) {
     throw new CliUsageError(`Put the command to run after --, as in: depthchart run -- ${positionals.map(shown).join(' ')}`);
@@ -181,6 +203,7 @@ export function parseRunArgs(argv: string[], cwd: string): RunOptions {
     dir: dirOf(values.dir, cwd),
     openaiUpstream: given('openai-upstream'),
     anthropicUpstream: given('anthropic-upstream'),
+    googleUpstream: googleUpstreamOf(values),
     command,
     help,
   };
@@ -201,7 +224,7 @@ export function parseFolderArgs(argv: string[], cwd: string): FolderOptions {
 }
 
 export interface CallsOptions extends FolderOptions {
-  /** A group's id or exact name. */
+  /** A group's id, its name, or a prefix of it, as typed (see findGroup). */
   group: string;
 }
 
@@ -231,9 +254,13 @@ export interface ReplayOptions {
   cap: number;
   yes: boolean;
   json: boolean;
+  /** Also replay the calls the folder came with, which this machine did not record (StoredCall.fromRepository). */
+  includeRepository: boolean;
   dir: string;
   openaiUpstream: string;
   anthropicUpstream: string;
+  /** Null when not given: Google's own address. Ends in /v1beta, as Google's does. */
+  googleUpstream: string | null;
   help: boolean;
 }
 
@@ -262,6 +289,8 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
         limit: { type: 'string' },
         cap: { type: 'string' },
         yes: { type: 'boolean' },
+        'include-repository': { type: 'boolean' },
+        ...GOOGLE_UPSTREAM,
         ...JSON_OUT,
         ...DIR,
         ...UPSTREAMS,
@@ -285,10 +314,29 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
     cap: values.cap === undefined ? DEFAULT_CAP : wholeNumber(values.cap, '--cap', MAX_CAP),
     yes: values.yes === true,
     json: values.json === true,
+    includeRepository: values['include-repository'] === true,
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
+    googleUpstream: googleUpstreamOf(values),
     help,
   };
+}
+
+// ---- trust -----------------------------------------------------------------------------
+
+export interface TrustOptions {
+  dir: string;
+  /** Do not ask before sealing. */
+  yes: boolean;
+  help: boolean;
+}
+
+export function parseTrustArgs(argv: string[], cwd: string): TrustOptions {
+  const { values, positionals } = read(() =>
+    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { yes: { type: 'boolean' }, ...DIR, ...HELP } }),
+  );
+  if (positionals.length > 0) throw new CliUsageError(`trust takes no arguments, got: ${shown(positionals[0])}`);
+  return { dir: dirOf(values.dir, cwd), yes: values.yes === true, help: values.help === true };
 }
 
 // ---- feedback --------------------------------------------------------------------------

@@ -307,6 +307,23 @@ describe('loadPriceOverrides', () => {
     expect(await loadPriceOverrides(dir)).toEqual({ 'openai:gpt-x': { inputPerMTok: 1.5, outputPerMTok: 6, asOf: '2026-12-01' } });
   });
 
+  it('keeps a note that says what a price includes, as text of at most 500 characters (round 2, L7)', async () => {
+    const dir = await tmpDir();
+    const price = { inputPerMTok: 2.5, outputPerMTok: 10, asOf: '2026-12-01' };
+    await write(
+      dir,
+      JSON.stringify({
+        'openai:gpt-4o-search-preview': { ...price, note: 'Includes $25 per 1,000 searches, one search a call.' },
+        'openai:empty-note': { ...price, note: '  ' },
+        'openai:long-note': { ...price, note: 'x'.repeat(501) },
+        'openai:number-note': { ...price, note: 7 },
+      }),
+    );
+    const prices = await loadPriceOverrides(dir);
+    expect(prices['openai:gpt-4o-search-preview']).toEqual({ ...price, note: 'Includes $25 per 1,000 searches, one search a call.' });
+    for (const key of ['openai:empty-note', 'openai:long-note', 'openai:number-note']) expect(prices[key], key).toEqual(price);
+  });
+
   it('is empty when the file is missing, unreadable or not an object', async () => {
     expect(await loadPriceOverrides(await tmpDir())).toEqual({});
     for (const content of ['not json', '[1, 2]', 'null', '"x"']) {
@@ -337,7 +354,11 @@ describe('loadPriceOverrides', () => {
 
   it('drops fields an entry should not have', async () => {
     const dir = await tmpDir();
-    await write(dir, JSON.stringify({ 'openai:x': { inputPerMTok: 1, outputPerMTok: 2, asOf: '2026-12-01', note: '<b>hi</b>' } }));
+    // what only bundled prices have, and anything else; a note is kept since round 2 (L7), as text
+    await write(
+      dir,
+      JSON.stringify({ 'openai:x': { inputPerMTok: 1, outputPerMTok: 2, asOf: '2026-12-01', cacheHit: 0, fast: { inputPerMTok: 0, outputPerMTok: 0 }, source: 'bundled', extra: '<b>hi</b>' } }),
+    );
     expect(await loadPriceOverrides(dir)).toEqual({ 'openai:x': { inputPerMTok: 1, outputPerMTok: 2, asOf: '2026-12-01' } });
   });
 

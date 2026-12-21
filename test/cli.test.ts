@@ -18,6 +18,7 @@ import {
   type CliIo,
 } from '../src/cli.js';
 import { isLoopback } from '../src/cli/args.js';
+import { helpFor } from '../src/cli/help.js';
 import { chooseUpstreams } from '../src/cli/run.js';
 import { makeTarget } from '../src/replay/types.js';
 import { VERSION } from '../src/version.js';
@@ -39,6 +40,7 @@ it('has the documented defaults', () => {
     dir: resolve('/work'),
     openaiUpstream: 'https://api.openai.com/v1',
     anthropicUpstream: 'https://api.anthropic.com',
+    googleUpstream: null,
     open: true,
     help: false,
   });
@@ -52,6 +54,7 @@ it('reads every flag', () => {
         '--dir', 'app',
         '--openai-upstream', 'https://openrouter.ai/api/v1',
         '--anthropic-upstream', 'http://127.0.0.1:4701',
+        '--google-upstream', 'http://127.0.0.1:4701/v1beta',
         '--no-open',
       ],
       '/work',
@@ -61,6 +64,7 @@ it('reads every flag', () => {
     dir: resolve('/work/app'),
     openaiUpstream: 'https://openrouter.ai/api/v1',
     anthropicUpstream: 'http://127.0.0.1:4701',
+    googleUpstream: 'http://127.0.0.1:4701/v1beta',
     open: false,
     help: false,
   });
@@ -85,7 +89,7 @@ it('rejects bad values', () => {
 });
 
 it('prints the addresses and never the token', () => {
-  const text = banner({ port: 4664, token: 'SECRET-TOKEN', url: 'http://127.0.0.1:4664', close: async () => {} });
+  const text = banner({ port: 4664, token: 'SECRET-TOKEN', url: 'http://127.0.0.1:4664', notes: [], close: async () => {} });
   const lines = text.split('\n').map((line) => line.trim());
   expect(lines).toContain('Depth Chart is recording.');
   expect(lines).toContain('UI:        http://127.0.0.1:4664');
@@ -137,10 +141,13 @@ it('--help documents every command, and <command> --help prints only that part',
   const parts: Record<string, { has: string[]; lacks: string[] }> = {
     start: { has: ['--port', '--no-open'], lacks: ['--on', 'depthchart replay'] },
     run: { has: ['-- <command', 'OPENAI_BASE_URL'], lacks: ['--no-open', '--on'] },
-    status: { has: ['--json', '--dir'], lacks: ['--on', '--port'] },
-    groups: { has: ['--json'], lacks: ['--on', '--port'] },
-    calls: { has: ['<prompt>', '--json'], lacks: ['--on', '<group>'] },
-    replay: { has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY'], lacks: ['--no-open', '--port'] },
+    status: { has: ['--json', '--dir', 'Recordings', 'Size'], lacks: ['--on', '--port'] },
+    groups: { has: ['--json', '--dir', 'KEPT', 'LAST SEEN', 'MODELS'], lacks: ['--on', '--port'] },
+    calls: { has: ['<prompt>', '--json', '--dir', 'newest first', 'TOKENS', 'PREVIEW'], lacks: ['--on', '<group>'] },
+    replay: {
+      has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY', '--google-upstream <url>', 'Exits 0', 'Exits 1', 'Exits 2'],
+      lacks: ['--no-open', '--port'],
+    },
     feedback: { has: ['--bug', '--idea', '--model', '--no-open'], lacks: ['--dir', '--port', '--on'] },
   };
   for (const [command, { has, lacks }] of Object.entries(parts)) {
@@ -149,6 +156,14 @@ it('--help documents every command, and <command> --help prints only that part',
     const text = t.out.join('\n');
     for (const want of has) expect(text, `${command} --help`).toContain(want);
     for (const unwanted of lacks) expect(text, `${command} --help`).not.toContain(unwanted);
+  }
+  // each of these says what its options do, on a line of their own (0.3, test A)
+  for (const command of ['status', 'groups', 'calls']) {
+    const t = capture();
+    await main([command, '--help'], t.io);
+    const text = t.out.join('\n');
+    expect(text, command).toMatch(/^ {2}--dir <path> +\S/m);
+    expect(text, command).toMatch(/^ {2}--json +\S/m);
   }
 });
 
@@ -194,6 +209,27 @@ it('a command after the options is pointed out', async () => {
   expect(t.err.join('\n')).toContain('depthchart status');
 });
 
+it('start and run take --google-upstream as replay does: where replays on Google go (0.3)', () => {
+  expect(parseCliArgs([], '/work').googleUpstream).toBeNull();
+  expect(parseCliArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
+  expect(parseRunArgs(['--', 'node'], '/work').googleUpstream).toBeNull();
+  expect(parseRunArgs(['--google-upstream', 'http://127.0.0.1:4962/v1beta', '--', 'node'], '/work').googleUpstream).toBe('http://127.0.0.1:4962/v1beta');
+  // an address that does not end in /v1beta, as Google's own does, would send to paths Google does not serve (release review I3)
+  for (const bad of ['file:///etc/passwd', 'not a url', 'http://127.0.0.1:4962', 'http://127.0.0.1:4962/v1', 'https://gateway.example/v1beta/models']) {
+    expect(() => parseCliArgs(['--google-upstream', bad], '/work'), bad).toThrow(CliUsageError);
+    expect(() => parseRunArgs(['--google-upstream', bad, '--', 'node'], '/work'), bad).toThrow(CliUsageError);
+    expect(() => parseReplayArgs(['g', '--on', 'google:m', '--google-upstream', bad], '/work'), bad).toThrow(CliUsageError);
+  }
+  expect(() => parseCliArgs(['--google-upstream', 'http://127.0.0.1:4962'], '/work')).toThrow(
+    '--google-upstream must end in /v1beta, as Google’s own address does: got http://127.0.0.1:4962',
+  );
+  // a gateway's path in front of it, and a final slash, are fine
+  expect(parseCliArgs(['--google-upstream', 'https://gateway.example/google/v1beta/'], '/work').googleUpstream).toBe('https://gateway.example/google/v1beta/');
+  for (const section of ['start', 'run'] as const) {
+    expect(helpFor(section), section).toContain('--google-upstream <url>');
+  }
+});
+
 it('reads run: its options before --, the command after it untouched', () => {
   // null: not given, so run can tell a flag from a default
   expect(parseRunArgs(['--dir', 'app', '--', 'node', 'app.js', '--port', '9', '--', 'x'], '/work')).toEqual({
@@ -201,6 +237,7 @@ it('reads run: its options before --, the command after it untouched', () => {
     dir: resolve('/work/app'),
     openaiUpstream: null,
     anthropicUpstream: null,
+    googleUpstream: null,
     command: ['node', 'app.js', '--port', '9', '--', 'x'],
     help: false,
   });
@@ -211,6 +248,7 @@ it('reads run: its options before --, the command after it untouched', () => {
     dir: resolve('/work'),
     openaiUpstream: 'http://127.0.0.1:4701/v1',
     anthropicUpstream: 'http://127.0.0.1:4701',
+    googleUpstream: null,
     command: ['npm', 'test'],
     help: false,
   });
@@ -323,6 +361,7 @@ it('reads calls: one group, by id or name', () => {
 it('reads replay: targets split at the first colon, limit, cap and the flags', () => {
   expect(parseReplayArgs(['support', '--on', 'openai:gpt-x', '--on', 'anthropic:claude-y'], '/work')).toEqual({
     group: 'support',
+    includeRepository: false,
     targets: [makeTarget('openai', 'gpt-x'), makeTarget('anthropic', 'claude-y')],
     limit: null,
     cap: 200,
@@ -330,15 +369,19 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     json: false,
     dir: resolve('/work'),
     ...DEFAULT_UPSTREAMS,
+    // Google's own address
+    googleUpstream: null,
     help: false,
   });
+  expect(parseReplayArgs(['g', '--on', 'google:gemini-x', '--google-upstream', 'http://127.0.0.1:4701/v1beta'], '/work').googleUpstream).toBe('http://127.0.0.1:4701/v1beta');
   expect(
     parseReplayArgs(
-      ['g', '--on', 'openai:ft:gpt-4o:org:abc', '--on', 'google:gemini-x', '--limit', '5', '--cap', '5000', '--yes', '--json', '--dir', 'app', '--openai-upstream', 'http://127.0.0.1:4701/v1'],
+      ['g', '--on', 'openai:ft:gpt-4o:org:abc', '--on', 'google:gemini-x', '--limit', '5', '--cap', '5000', '--yes', '--json', '--include-repository', '--dir', 'app', '--openai-upstream', 'http://127.0.0.1:4701/v1'],
       '/work',
     ),
   ).toEqual({
     group: 'g',
+    includeRepository: true,
     targets: [makeTarget('openai', 'ft:gpt-4o:org:abc'), makeTarget('google', 'gemini-x')],
     limit: 5,
     cap: 5000,
@@ -347,6 +390,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     dir: resolve('/work/app'),
     openaiUpstream: 'http://127.0.0.1:4701/v1',
     anthropicUpstream: 'https://api.anthropic.com',
+    googleUpstream: null,
     help: false,
   });
   expect(parseReplayArgs(['--help'], '/work').help).toBe(true);
@@ -373,6 +417,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     ['g', ...on('openai:m'), '--limit', '1.5'],
     ['g', ...on('openai:m'), '--port', '5000'],
     ['g', ...on('openai:m'), '--anthropic-upstream', 'ftp://example.test'],
+    ['g', ...on('google:m'), '--google-upstream', 'file:///etc/passwd'],
   ]) {
     expect(() => parseReplayArgs(argv, '/work'), JSON.stringify(argv)).toThrow(CliUsageError);
   }
@@ -397,7 +442,7 @@ it('every usage error exits 2 and says where the options are', async () => {
 
 // ---- output helpers ----------------------------------------------------------------
 
-it('the default question reads one line, and an input that has ended answers no', async () => {
+it('the default question reads one line, and an input that has ended answers null, not an empty line', async () => {
   const typed = new PassThrough();
   const shownTo = new PassThrough();
   const answer = readAnswer('Proceed? [y/N] ', typed, shownTo);
@@ -407,12 +452,18 @@ it('the default question reads one line, and an input that has ended answers no'
 
   const closed = new PassThrough();
   closed.end();
-  expect(await readAnswer('Proceed? [y/N] ', closed, new PassThrough())).toBe('');
+  expect(await readAnswer('Proceed? [y/N] ', closed, new PassThrough())).toBeNull();
 
   const silent = new PassThrough();
   const pending = readAnswer('Proceed? [y/N] ', silent, new PassThrough());
   silent.end('');
-  expect(await pending).toBe('');
+  expect(await pending).toBeNull();
+
+  // Enter with nothing typed is an answer: the default
+  const enter = new PassThrough();
+  const empty = readAnswer('Proceed? [y/N] ', enter, new PassThrough());
+  enter.write('\n');
+  expect(await empty).toBe('');
 });
 
 it('tables are plain aligned text', () => {

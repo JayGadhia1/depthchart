@@ -103,7 +103,7 @@ it('replays a group on other models: key, estimate, start, done, then the summar
   expect(list.body.map((r: any) => [r.id, r.status])).toEqual([[started.body.id, 'done']]);
 
   const view = (await api('GET', `/api/runs/${started.body.id}`)).body;
-  expect(Object.keys(view).sort()).toEqual(['baseline', 'rows', 'run', 'targets']);
+  expect(Object.keys(view).sort()).toEqual(['baseline', 'compare', 'rows', 'run', 'targets']);
   expect(view.run).toMatchObject({ id: started.body.id, status: 'done', counts: { total: 6, ok: 6, error: 0, cannotReplay: 0, cancelled: 0 } });
   expect(view.baseline).toMatchObject({ model: 'fake-small', calls: 3, estimated: false });
   expect(view.baseline.costUsd).toBeGreaterThan(0);
@@ -261,9 +261,10 @@ it('a session key is held in memory only and appears in no response, event or fi
   ]);
   await finished(run.id);
   const view = (await api('GET', `/api/runs/${run.id}`)).body;
-  const leaked = view.rows[0].results.find((r: any) => r.targetId.includes('leak-key'));
-  expect(leaked.status).toBe('error');
-  expect(leaked.reason).toContain('[key]');
+  // a model that answered 401 gets no more requests (0.3): the reason it gave is on the answer that was sent
+  const leaked = view.rows.flatMap((row: any) => row.results).filter((r: any) => r.targetId.includes('leak-key'));
+  expect(leaked.every((r: any) => r.status === 'error')).toBe(true);
+  expect(leaked.some((r: any) => r.reason.includes('[key]'))).toBe(true);
   expect(view.targets[1]).toMatchObject({ ok: 0, failed: 2 });
   await api('GET', '/api/runs');
   await api('GET', '/api/state');
@@ -323,6 +324,25 @@ it('cancels a run in progress', async () => {
   expect((await api('GET', `/api/runs/${NO_SUCH_RUN}`)).status).toBe(404);
   expect((await api('GET', '/api/runs/..%2F..%2Fetc')).status).toBe(404);
   expect((await api('GET', `/api/runs/${run.id}/extra`)).status).toBe(404);
+});
+
+it('the runs list and the run view count what was sent, answered and failed while the run is going (0.3, test D)', async () => {
+  const groupId = await recordGroup(3);
+  await api('POST', '/api/keys', { provider: 'openai', key: KEY });
+  await api('POST', '/api/keys', { provider: 'anthropic', key: `sk-ant-${KEY}` });
+  // three answers come back at once; three never do
+  const { run } = await replay(groupId, [
+    { provider: 'openai', model: 'fake-small' },
+    { provider: 'anthropic', model: 'fake-hang' },
+  ]);
+  const listed = await waitFor(async () => {
+    const mine = (await api('GET', '/api/runs')).body.find((r: any) => r.id === run.id);
+    return mine?.counts.ok === 3 && mine.counts.sent === 6 ? mine : null;
+  }, 5000);
+  expect(listed).toMatchObject({ status: 'running', counts: { total: 6, ok: 3, error: 0, sent: 6 } });
+  expect((await api('GET', `/api/runs/${run.id}`)).body.run).toMatchObject({ status: 'running', counts: { ok: 3, sent: 6 } });
+  await api('POST', `/api/runs/${run.id}/cancel`);
+  expect((await finished(run.id)).status).toBe('cancelled');
 });
 
 it('closing the server cancels runs that are still going, and their run.json says so', async () => {

@@ -5,7 +5,8 @@ import type { Readable, Writable } from 'node:stream';
 /** An argument a command cannot use. The command exits 2. */
 export class CliUsageError extends Error {}
 
-export type Signal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+/** SIGBREAK: Ctrl+Break, on Windows only. */
+export type Signal = 'SIGINT' | 'SIGTERM' | 'SIGHUP' | 'SIGBREAK';
 
 export interface Signals {
   on(signal: Signal, listener: () => void): unknown;
@@ -16,13 +17,16 @@ export interface Signals {
 export interface CliIo {
   out(line: string): void;
   err(line: string): void;
-  /** Asks one question and resolves with the line typed in answer; '' when the input ends first. */
-  ask(question: string): Promise<string>;
+  /**
+   * Asks one question and resolves with the line typed in answer ('' for Enter alone), or with
+   * null when there is no answer: the input ends first (nobody is there to type one), or Ctrl+C.
+   */
+  ask(question: string): Promise<string | null>;
   /** Where replay keys are read from, and what `run` hands its command. process.env unless replaced (tests). */
   env?: NodeJS.ProcessEnv;
   /** Where relative paths start, and where `run` runs its command. process.cwd() unless replaced. */
   cwd?: string;
-  /** Where SIGINT, SIGTERM and SIGHUP arrive. The process unless replaced (tests). */
+  /** Where SIGINT, SIGTERM, SIGHUP and (on Windows) SIGBREAK arrive. The process unless replaced (tests). */
   signals?: Signals;
   /** Opens a URL in the browser, for `start` and `feedback`. openBrowser (browser.ts) unless replaced (tests). */
   open?: (url: string) => void;
@@ -34,14 +38,14 @@ export interface CliIo {
 }
 
 /**
- * One line from `input`, after showing `question` on `output`. An input that ends,
- * and Ctrl+C at the question, answer '' so that whoever asked does nothing.
+ * One line from `input`, after showing `question` on `output`. An input that ends, and Ctrl+C
+ * at the question, answer null: no answer, so whoever asked does nothing, and can say why.
  */
-export function readAnswer(question: string, input: Readable, output: Writable): Promise<string> {
+export function readAnswer(question: string, input: Readable, output: Writable): Promise<string | null> {
   const terminal = Boolean((input as { isTTY?: boolean }).isTTY && (output as { isTTY?: boolean }).isTTY);
   const lines = createInterface({ input, output, terminal });
   return new Promise((resolve) => {
-    lines.once('close', () => resolve(''));
+    lines.once('close', () => resolve(null));
     lines.once('SIGINT', () => lines.close());
     lines.question(question, (answer) => {
       resolve(answer);

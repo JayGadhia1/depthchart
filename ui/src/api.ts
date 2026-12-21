@@ -2,10 +2,13 @@ import type {
   AppState,
   BoardRow,
   CallSummary,
+  CompareInfo,
+  CompareMode,
   Estimate,
   GroupSummary,
   KeySources,
   ListedRun,
+  PricedModel,
   Recording,
   RunFile,
   RunView,
@@ -25,6 +28,14 @@ export interface CallDetail {
   recording: Recording;
   groupId: string;
   kept: boolean;
+  /** It came with the folder and was not recorded on this machine: it cannot be kept as a test case. */
+  fromRepository: boolean;
+}
+
+/** GET /api/trust: how many recordings this machine did not seal, and why they cannot be trusted, if they cannot. */
+export interface TrustOffer {
+  recordings: number;
+  refused: string | null;
 }
 
 /** A request the server answered with an error. `status` lets a page tell "gone" (404) from other failures. */
@@ -75,7 +86,7 @@ export const api = {
   keys: () => request<KeySources>('GET', '/api/keys'),
   /** The one request that carries an API key: in its body, to this server only, which holds it in memory. */
   saveKey: (provider: TargetProvider, key: string) => request<{ ok: true }>('POST', '/api/keys', { provider, key }),
-  estimate: (body: { groupId: string; callIds: string[]; targets: Array<{ provider: TargetProvider; model: string }>; cap?: number }) =>
+  estimate: (body: { groupId: string; callIds: string[]; targets: Array<{ provider: TargetProvider; model: string }>; cap?: number; includeRepository?: boolean }) =>
     request<Estimate>('POST', '/api/runs/estimate', body),
   /** Starts the run an estimate described. The confirmation code is the only way to start one. */
   startRun: (confirm: string) => request<RunFile>('POST', '/api/runs', { confirm }),
@@ -87,6 +98,19 @@ export const api = {
   cancelRun: (id: string) => request<{ ok: true }>('POST', `/api/runs/${enc(id)}/cancel`),
   /** What Depth Chart has observed since it started. Reading it sends nothing to any provider. */
   status: () => request<StatusInfo>('GET', '/api/status'),
+  /** The recordings the folder came with that this machine did not seal, and whether they may be trusted. */
+  trustOffer: () => request<TrustOffer>('GET', '/api/trust'),
+  /**
+   * Seals them as recorded on this machine. `recordings` is the count the person was shown: the
+   * server refuses (409) when it is not the count now, so nothing unseen is trusted.
+   */
+  trust: (recordings: number) => request<{ sealed: number }>('POST', '/api/trust', { recordings }),
+  /** The models with a price, from Depth Chart's table and depthchart/prices.json. Nothing is asked of a provider. */
+  models: () => request<{ models: PricedModel[] }>('GET', '/api/models'),
+  /** What a prompt's answers are compared on, and what each choice gives, from stored answers. */
+  compare: (groupId: string) => request<CompareInfo>('GET', `/api/groups/${enc(groupId)}/compare`),
+  /** Sets what a prompt's answers are compared on; null for the usual rule. Nothing is sent to a provider. */
+  setCompare: (groupId: string, mode: CompareMode | null) => request<CompareInfo>('PUT', `/api/groups/${enc(groupId)}/compare`, { mode }),
 };
 
 /**

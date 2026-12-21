@@ -118,14 +118,15 @@ it('uses the prompt name when given, whatever the content', async () => {
   expect(g.groups()[0].name).toBe('checkout');
 });
 
-it('names a group after the first six words, at most 48 characters, uniquely', async () => {
+it('names a group after its first sentence, cut after a whole word with "…" when longer than 60 characters, uniquely', async () => {
   await g.assign(
     chatRec(
       'You are a support assistant for Acme Corp and you answer politely and briefly using short plain sentences every time okay',
       'q',
     ),
   );
-  expect(g.groups()[0].name).toBe('You are a support assistant for');
+  // 0.2.4: "You are a support assistant for"
+  expect(g.groups()[0].name).toBe('You are a support assistant for Acme Corp…');
   await g.assign(
     chatRec(
       'You are a support assistant for an entirely different company whose rules are strict, formal, long, detailed and written elsewhere today',
@@ -133,13 +134,20 @@ it('names a group after the first six words, at most 48 characters, uniquely', a
     ),
   );
   expect(g.groups().map((x) => x.name).sort()).toEqual([
-    'You are a support assistant for',
-    'You are a support assistant for 2',
+    'You are a support assistant for Acme Corp…',
+    'You are a support assistant for an entirely different…',
+  ]);
+  // two prompts that only share their first sentence, 30 characters or more
+  await g.assign(chatRec('You are the support assistant for Acme. Read the customer ticket carefully and write a short, friendly summary an agent can scan.', 'q'));
+  await g.assign(chatRec('You are the support assistant for Acme. Extract every invoice field from the document below and return strict JSON with the keys.', 'q'));
+  expect(g.groups().map((x) => x.name).filter((name) => name.startsWith('You are the support assistant for Acme.')).sort()).toEqual([
+    'You are the support assistant for Acme.',
+    'You are the support assistant for Acme. 2',
   ]);
   const wide = await g.assign(
     chatRec(`${'Supercalifragilistic '.repeat(6)}and then fourteen more ordinary words follow here so this counts as a long system prompt`, 'q'),
   );
-  expect(g.groups().find((x) => x.id === wide.groupId)!.name.length).toBeLessThanOrEqual(48);
+  expect(g.groups().find((x) => x.id === wide.groupId)!.name).toBe('Supercalifragilistic Supercalifragilistic…');
 });
 
 it('rename, merge and move persist and survive a reload', async () => {
@@ -156,6 +164,34 @@ it('rename, merge and move persist and survive a reload', async () => {
   const g3 = await reload();
   expect(g3.groups()).toHaveLength(1);
   expect(g3.groups()[0]).toMatchObject({ name: 'alpha', calls: 3 });
+});
+
+it('keeps what a prompt compares, across a reload and a merge, and forgets it when cleared', async () => {
+  const a = await add(chatRec(LONG, 'q'));
+  const b = await add(chatRec(LONG2, 'q'));
+  expect(g.groups().find((x) => x.id === a.groupId)?.compare).toBeUndefined();
+  await g.setCompare(a.groupId, 'first-line');
+  expect(g.groups().find((x) => x.id === a.groupId)?.compare).toBe('first-line');
+  const g2 = await reload();
+  expect(g2.groups().find((x) => x.id === a.groupId)?.compare).toBe('first-line');
+  // merged away, a prompt's old id sets the choice of the prompt that holds its calls
+  await g2.merge(b.groupId, a.groupId);
+  await g2.setCompare(b.groupId, 'tools');
+  expect(g2.groups()[0]).toMatchObject({ id: a.groupId, compare: 'tools' });
+  await g2.setCompare(a.groupId, null);
+  expect(g2.groups()[0].compare).toBeUndefined();
+  expect((await reload()).groups()[0].compare).toBeUndefined();
+  await expect(g2.setCompare('g-nope', 'whole')).rejects.toThrow();
+});
+
+it('drops a compare choice it does not know from groups.json, and keeps the prompt', async () => {
+  const a = await add(chatRec(LONG, 'q'));
+  const file = await store.readGroupsFile();
+  file.groups = file.groups.map((group) => ({ ...group, compare: '<script>' as never }));
+  await store.writeGroupsFile(file);
+  const fresh = await reload();
+  expect(fresh.groups().find((x) => x.id === a.groupId)).toMatchObject({ calls: 1 });
+  expect(fresh.groups()[0].compare).toBeUndefined();
 });
 
 it('rename rejects empty and duplicate names', async () => {
@@ -382,7 +418,7 @@ it('a kept case from the catch-all follows its template after a restart', async 
 });
 
 const BOT = 'You are the Acme Outdoor help bot. Answer briefly and politely.';
-const BOT_NAME = 'You are the Acme Outdoor help';
+const BOT_NAME = 'You are the Acme Outdoor help bot.';
 const botRec = (question: string) => anthropicRec({ system: BOT, messages: [{ role: 'user', content: question }] });
 
 it('names a catch-all after its short system prompt, and "Other calls" only when there is none', async () => {

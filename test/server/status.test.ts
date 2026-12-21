@@ -88,7 +88,7 @@ async function standIn(answer: (res: http.ServerResponse) => void): Promise<{ po
 
 it('reads the version from package.json', async () => {
   const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
-  expect(pkg.version).toBe('0.2.4');
+  expect(pkg.version).toBe('0.3.0');
   expect(VERSION).toBe(pkg.version);
 });
 
@@ -167,7 +167,7 @@ it('the size on disk counts the runs folder, in the status and in the state alik
 
   const app = await server({ dir });
   const status = await statusOf(app);
-  expect(status.storage).toEqual({ recordings: 0, kept: 0, groups: 0, runs: 1, bytes: expected });
+  expect(status.storage).toEqual({ recordings: 0, kept: 0, fromRepository: 0, groups: 0, runs: 1, bytes: expected });
   const state = await readJson(await fetch(`${app.url}/api/state`, { headers: { 'x-depthchart-token': app.token } }));
   expect(state.bytes).toBe(expected);
 });
@@ -307,7 +307,12 @@ it('writes .depthchart/server.json after listening and removes it on close', asy
     startedAt: expect.any(String),
     temporary: false,
     // where it forwards, without credentials: run compares the addresses it is handed with these
-    upstreams: { openai: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/), anthropic: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/) },
+    // and where its replays on Google go: Google's own address when none was given
+    upstreams: {
+      openai: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1$/),
+      anthropic: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/),
+      google: 'https://generativelanguage.googleapis.com/v1beta',
+    },
   });
   expect(await readInstance(dir)).toEqual(file);
   expect(await isLive(file, dir)).toBe(true);

@@ -25,6 +25,33 @@ it('says why the runs could not be read, rather than loading for ever', async ()
   expect(html).not.toContain('Loading');
 });
 
+// ---- the empty screen
+
+it('names the x-depthchart-prompt header in one line of the empty screen, and nowhere else in the app (0.3.0)', async () => {
+  const { Home } = await import('../ui/src/pages/Home.tsx' as string);
+  const state = {
+    recording: true,
+    dir: '/tmp/p',
+    port: 4664,
+    baseUrls: { openai: 'http://127.0.0.1:4664/openai/v1', anthropic: 'http://127.0.0.1:4664/anthropic' },
+    upstreams: { openai: 'https://api.openai.com/v1', anthropic: 'https://api.anthropic.com', google: 'https://generativelanguage.googleapis.com/v1beta' },
+    calls: 0,
+    fromRepository: 0,
+    bytes: 0,
+    version: '0.3.0',
+  };
+  const html = draw(Home, { state, prompts: [], boardKey: '', now });
+  expect(html.split('x-depthchart-prompt')).toHaveLength(2);
+  expect(html).toContain('Calls are grouped by prompt. To name a prompt yourself, send the <code>x-depthchart-prompt</code> header with its calls.');
+  // one line in the app's own words: no other screen says it again
+  const { readdir, readFile } = await import('node:fs/promises');
+  // as / on every system, Windows too
+  const files = (await readdir('ui/src', { recursive: true })).map((f) => f.replaceAll('\\', '/')).filter((f) => /\.tsx?$/.test(f));
+  const saying = [];
+  for (const file of files) if ((await readFile(`ui/src/${file}`, 'utf8')).includes('x-depthchart-prompt')) saying.push(file);
+  expect(saying).toEqual(['pages/Home.tsx']);
+});
+
 // ---- the Models tab
 
 const groupSummary: GroupSummary = { id: 'g1', name: 'Summarize', kind: 'openai.chat', calls: 24, kept: 0, lastSeen: '2026-12-16T15:28:00Z', models: ['gpt-5-mini'] };
@@ -41,6 +68,9 @@ const string = (over: Partial<BoardRow['strings'][number]> = {}): BoardRow['stri
   costPer1k: 0.31,
   costEstimated: false,
   medianMs: 820,
+  again: false,
+  medianChange: null,
+  changeRange: null,
   ...over,
 });
 const boardRow = (over: Partial<BoardRow> = {}): BoardRow => ({
@@ -217,10 +247,11 @@ const runFile: RunFile = {
 };
 const runView = (over: Partial<RunView> = {}): RunView => ({
   run: runFile,
-  baseline: { model: 'fake-model', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
+  baseline: { model: 'fake-model', provider: 'openai', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
   targets: [
-    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null },
+    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null, firstError: null, medianChange: null, changeRange: null },
   ],
+  compare: { chosen: null, mode: 'whole', choices: [] },
   rows: [
     {
       callId: 'c1',
@@ -239,28 +270,45 @@ it('says when the call in the address is not part of the run', async () => {
   expect(draw(RunGrid, { view: runView(), status: 'done', callId: 'nope' })).toContain('That call is not part of this run.');
 });
 
-it('writes the p95 time after the median in the summary row, in the quieter colour', async () => {
+it('sums the grid up in labelled rows, one figure per cell, the p95 time in the median’s title', async () => {
   const { RunGrid } = await runPage();
   const html = draw(RunGrid, { view: runView(), status: 'done' });
-  // each part kept whole, with a space between parts where a narrow column can wrap
-  expect(html).toContain('<span class="seg">$0.42 per 1k,</span> <span class="seg">1.24 s,</span> <span class="seg t2">p95 3.10 s</span>');
-  expect(html).toContain('<span class="seg">$0.31,</span> <span class="seg">0.82 s,</span> <span class="seg t2">p95 1.90 s,</span> <span class="seg">0 same</span>');
+  expect(html).toContain('<tr class="sum first"><td>Cost per 1,000 calls</td>');
+  expect(html).toContain('<td title="p95 3.10 s">1.24 s</td>');
+  expect(html).toContain('<td title="p95 1.90 s">0.82 s<span class="delta good">−34%</span></td>');
+  expect(html).toContain('<tr class="sum last"><td>Same</td><td class="t3">recorded, 1 call</td><td>0 of 1</td></tr>');
+  // "p95" is no longer written out in every cell (test A 12)
+  expect(html).not.toMatch(/>p95 /);
 });
 
-it('keeps the call readable when the grid is narrow: the call never under 240 px, the summary wrapping, the grid scrolling sideways', async () => {
+it('gives the grid fixed columns, cuts a long header or call short with its whole text in a title, and scrolls in its pane', async () => {
   const { RunGrid } = await runPage();
   const html = draw(RunGrid, { view: runView(), status: 'done' });
-  expect(html).toContain('<td class="call" title="Where is my order?"><span>Where is my order?</span></td>');
+  expect(html).toContain('<table class="grid n2" aria-label="Answers per call"><colgroup><col/><col class="mc"/><col class="mc"/></colgroup>');
+  expect(html).toContain('<th class="m" title="fake-terse on OpenAI">fake-terse</th>');
+  expect(html).toContain('<td class="call" title="Where is my order?">Where is my order?</td>');
   const { readFile } = await import('node:fs/promises');
   const css = await readFile('ui/src/styles/components.css', 'utf8');
-  // the cell takes the room left; its text block is at least 240 px wide, which the table must make room for
-  expect(css).toMatch(/\.grid td\.call\s*\{[^}]*width:\s*99%/);
-  expect(css).toMatch(/\.grid td\.call > span\s*\{[^}]*display:\s*block;[^}]*width:\s*240px;[^}]*min-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
-  // the summary's cells wrap between parts, never inside one
-  expect(css).toMatch(/\.grid \.sum td\s*\{[^}]*white-space:\s*normal/);
-  expect(css).toMatch(/\.grid \.sum \.seg\s*\{[^}]*white-space:\s*nowrap/);
-  // and what does not fit scrolls inside the pane, not the page
+  expect(css).toMatch(/\.grid\s*\{[^}]*table-layout:\s*fixed/);
+  expect(css).toMatch(/\.grid col\.mc\s*\{[^}]*width:\s*188px/);
+  // the call keeps at least 240 px: the table's least width grows with its columns
+  for (const [n, width] of [[2, 616], [3, 804], [4, 992], [5, 1180]]) expect(css).toContain(`.grid.n${n} { min-width: ${width}px; }`);
+  expect(css).toMatch(/\.grid th\.m, \.grid td\.call\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
+  // and what does not fit scrolls inside the pane, not the page, its cut edge faded
   expect(await readFile('ui/src/styles/shell.css', 'utf8')).toMatch(/\.pane\s*\{[^}]*overflow:\s*auto/);
+  expect(css).toMatch(/\.pane\.cut-r\s*\{[^}]*mask-image:/);
+});
+
+it('puts the starter replayed on itself second in the grid, headed "again"', async () => {
+  const { RunGrid } = await runPage();
+  const view = runView();
+  const again = { id: 'openai-fake-model', provider: 'openai' as const, model: 'fake-model' };
+  view.run = { ...view.run, targets: [...view.run.targets, again] };
+  view.targets = [...view.targets, { ...view.targets[0], target: again }];
+  view.rows[0].results.push({ ...view.rows[0].results[0], targetId: again.id });
+  const html = draw(RunGrid, { view, status: 'done' });
+  const heads = [...html.matchAll(/<th class="m[^"]*"[^>]*>(.*?)<\/th>/g)].map((m) => m[1]);
+  expect(heads).toEqual(['fake-model', 'fake-model<span class="again">again</span>', 'fake-terse']);
 });
 
 it('says what ~ means once under the grid when a cost is marked with it', async () => {
@@ -351,16 +399,40 @@ it('shows a model’s provider beside its id in the grid and over its answer whe
 
 it('says next to Cancel that closing the tab does not stop a run that is going', async () => {
   const { RunActions } = await runPage();
-  const going = draw(RunActions, { running: true, done: 3, total: 10, groupId: 'g1', cancelling: false, onCancel: () => undefined });
+  const going = draw(RunActions, { running: true, answers: '3 of 10 answers', groupId: 'g1', cancelling: false, onCancel: () => undefined });
   expect(going).toMatch(/<span class="t3">Closing this tab does not stop the run\.<\/span><button[^>]*>Cancel<\/button>/);
-  const ended = draw(RunActions, { running: false, done: 10, total: 10, groupId: 'g1', cancelling: false, onCancel: () => undefined });
+  const ended = draw(RunActions, { running: false, answers: '10 of 10 answers', groupId: 'g1', cancelling: false, onCancel: () => undefined });
   expect(ended).not.toContain('Closing this tab');
   expect(ended).toContain('Replay again');
 });
 
+it('counts the answers, the failures and, while the run goes, the requests sent beside Cancel (0.3.0)', async () => {
+  const { RunActions } = await runPage();
+  const going = draw(RunActions, { running: true, answers: '3 of 10 answers, 1 failed · 5 sent', groupId: 'g1', cancelling: false, onCancel: () => undefined });
+  expect(going).toContain('<span class="t3 num">3 of 10 answers, 1 failed · 5 sent</span>');
+});
+
+it('shows a running run’s requests sent and failures in the list of runs, as they move (0.3.0)', async () => {
+  const { RunsTable } = await runsPage();
+  const going: RunFile = { ...runFile, status: 'running', counts: { total: 10, ok: 2, error: 1, cannotReplay: 0, cancelled: 0, sent: 5 } };
+  const html = draw(RunsTable, { runs: [going], now, withPrompt: true });
+  expect(html).toContain('3 of 10<span class="t3">, 1 failed</span><span class="t3"> · 5 sent</span></td>');
+  // finished: no count of requests
+  expect(draw(RunsTable, { runs: [{ ...going, status: 'done' }], now, withPrompt: true })).not.toContain('sent');
+});
+
+it('draws a model’s first error in the run grid’s summary, whole in its title (0.3.0)', async () => {
+  const { RunGrid } = await runPage();
+  const view = runView();
+  view.targets = view.targets.map((t) => ({ ...t, firstError: { reason: 'Incorrect API key provided', httpStatus: 401, stopped: true } }));
+  const html = draw(RunGrid, { view, status: 'done' });
+  expect(html).toContain('<td title="First error: 401 Incorrect API key provided. Nothing more was sent to this model after it.">401 Incorrect API key provided</td>');
+  expect(html).toContain('<td class="t3" title="Nothing more was sent to this model after it.">nothing more was sent</td>');
+});
+
 it('offers no prompt to open or replay for a run whose prompt was deleted, and says so', async () => {
   const { RunActions } = await runPage();
-  const html = draw(RunActions, { running: false, done: 3, total: 3, groupId: '', cancelling: false, onCancel: () => undefined });
+  const html = draw(RunActions, { running: false, answers: '3 of 3 answers', groupId: '', cancelling: false, onCancel: () => undefined });
   expect(html).toContain('<span class="t3">Its prompt was deleted.</span>');
   expect(html).not.toContain('Open prompt');
   expect(html).not.toContain('Replay again');
@@ -388,7 +460,8 @@ it('knows the server’s words for what Depth Chart sets itself, so a change the
   const [engine, sameFormat, convert] = await Promise.all(['src/replay/engine.ts', 'src/replay/sameFormat.ts', 'src/replay/convert.ts'].map((f) => readFile(f, 'utf8')));
   expect(engine).toContain('none was recorded; sent as ${');
   expect(sameFormat).toContain("'n: sent as 1'");
-  expect(convert).toContain(': sent as plain JSON mode');
+  // the JSON schema is carried now (0.3), so a converted request has no "plain JSON mode" of Depth Chart's making
+  expect(convert).not.toContain('sent as plain JSON mode');
 });
 
 it('does not repeat a failed cell’s reason in its title', async () => {

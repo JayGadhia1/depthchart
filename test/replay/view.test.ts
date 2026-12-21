@@ -124,6 +124,40 @@ describe('per-target counts', () => {
   });
 });
 
+describe('why answers failed (0.3)', () => {
+  it('gives each model the first failure in the run’s order of calls, with the provider’s status, and none when nothing failed', () => {
+    const C = makeTarget('google', 'gemini-x');
+    const recs = [1, 2, 3].map((n) => recording(n));
+    const view = buildRunView(
+      run(3, [A, B, C]),
+      [
+        result(1, A),
+        result(2, A, { ...failed('fake failure'), httpStatus: 500, attempts: 3 }),
+        result(3, A, { ...failed('network error: other side closed'), attempts: 1 }),
+        // a model the run stopped sending to after a 401: its own words are in run.json
+        result(1, B, { ...failed('Incorrect API key provided: Bearer [key]'), httpStatus: 401, attempts: 1 }),
+        result(2, B, { ...failed('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it'), attempts: 0 }),
+        result(3, B, { ...failed('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it'), attempts: 0 }),
+        result(1, C),
+        result(2, C),
+        result(3, C),
+      ],
+      recs,
+      {},
+    );
+    const first = (t: Target) => view.targets.find((x) => x.target.id === t.id)!.firstError;
+    expect(first(A)).toEqual({ reason: 'fake failure', httpStatus: 500, stopped: false });
+    expect(first(C)).toBeNull();
+    // without a stop in run.json, the first answer that was sent
+    expect(first(B)).toEqual({ reason: 'Incorrect API key provided: Bearer [key]', httpStatus: 401, stopped: false });
+
+    const stopped = buildRunView({ ...run(3, [A, B, C]), stopped: [{ targetId: B.id, httpStatus: 401, reason: 'Incorrect API key provided: Bearer [key]' }] }, [
+      result(1, B, { ...failed('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it'), attempts: 0 }),
+    ], recs, {});
+    expect(stopped.targets.find((x) => x.target.id === B.id)!.firstError).toEqual({ reason: 'Incorrect API key provided: Bearer [key]', httpStatus: 401, stopped: true });
+  });
+});
+
 describe('costs', () => {
   it('costs each target from its answers, with the price and where it came from', () => {
     const view = buildRunView(run(3, [A, B]), [1, 2, 3].flatMap((n) => [result(n, A), result(n, B)]), [1, 2, 3].map((n) => recording(n)), PRICES);
@@ -386,5 +420,67 @@ describe('rows', () => {
   it('has no baseline answer for a recorded body it cannot read', () => {
     const view = buildRunView(run(1), [], [recording(1, { response: { status: 200, streamed: false, body: 'not json' } })], {});
     expect(view.rows[0].baseline).toBeNull();
+  });
+});
+
+// ---- what the prompt compares (0.3): worked out again from the stored answers, nothing sent
+
+describe('compare', () => {
+  const chat = (text: string) => ({ choices: [{ message: { role: 'assistant', content: text }, finish_reason: 'stop' }] });
+  /** A call recorded with `text` as its answer. */
+  const said = (n: number, text: string) => recording(n, { response: { status: 200, streamed: false, body: chat(text) } });
+  const answered = (n: number, target: Target, text: string, score: number) =>
+    result(n, target, { answer: { text, toolCalls: [], finish: 'stop' }, change: { score, flags: [] } });
+  // two calls: the label stays, the reason is reworded
+  const calls = [said(1, 'order_status\nThe customer asks where the order is.'), said(2, 'refund\nThe customer wants money back.')];
+  const results = [
+    answered(1, A, 'order_status\nThe customer wants to know where their order is.', 0.4),
+    answered(2, A, 'refund\nThe customer would like a refund for the boots.', 0.6),
+    answered(1, B, 'order_status\nThe customer asks where the order is.', 0),
+    answered(2, B, 'shipping\nThe customer wants money back.', 0.2),
+  ];
+
+  it('without a choice, keeps each answer’s stored change, and names what the usual rule compares', () => {
+    const view = buildRunView(run(2, [A, B]), results, calls, {});
+    expect(view.targets.map((t) => [t.same, t.differs])).toEqual([[0, 2], [1, 1]]);
+    expect(view.compare).toMatchObject({ chosen: null, mode: 'whole' });
+  });
+
+  it('on the first line, counts again from the stored answers: a reworded reason is the same', () => {
+    const view = buildRunView(run(2, [A, B]), results, calls, {}, 'first-line');
+    expect(view.targets.map((t) => [t.same, t.differs])).toEqual([[2, 0], [1, 1]]);
+    expect(view.compare).toMatchObject({ chosen: 'first-line', mode: 'first-line' });
+    const row = view.rows.find((r) => r.callId === idOf(1))!;
+    expect(row.results.map((r) => r.change)).toEqual([{ score: 0, flags: [] }, { score: 0, flags: [] }]);
+  });
+
+  it('says what each choice gives, for the menu', () => {
+    const { choices } = buildRunView(run(2, [A, B]), results, calls, {}).compare;
+    expect(choices).toEqual([
+      { mode: 'whole', available: true, same: 1, total: 4 },
+      { mode: 'first-line', available: true, same: 3, total: 4 },
+      { mode: 'json', available: false, same: 1, total: 4 },
+      { mode: 'tools', available: false, same: 4, total: 4 },
+    ]);
+  });
+
+  it('gives each model the median share changed of its answers that differ, and their range', () => {
+    const view = buildRunView(run(3, [A, B]), [...results, answered(3, A, 'x', 0.1)], [...calls, said(3, 'y')], {});
+    expect(view.targets[0]).toMatchObject({ medianChange: 0.4, changeRange: { low: 0.1, high: 0.6 } });
+    expect(view.targets[1]).toMatchObject({ medianChange: 0.2, changeRange: { low: 0.2, high: 0.2 } });
+    // nothing differs: nothing to give
+    const same = buildRunView(run(2, [A, B]), results, calls, {}, 'first-line');
+    expect(same.targets[0]).toMatchObject({ medianChange: null, changeRange: null });
+  });
+
+  it('keeps the stored change of an answer whose recording is gone', () => {
+    const view = buildRunView(run(2, [A]), results.slice(0, 2), [calls[1]], {}, 'first-line');
+    expect(view.rows.find((r) => r.callId === idOf(1))!.results[0].change).toEqual({ score: 0.4, flags: [] });
+    expect(view.targets[0]).toMatchObject({ same: 1, differs: 1 });
+  });
+
+  it('names the recorded model’s provider, so a replay on it can be told from another model', () => {
+    expect(buildRunView(run(1), [], [recording(1)], {}).baseline.provider).toBe('openai');
+    expect(buildRunView(run(1), [], [], {}).baseline.provider).toBeNull();
   });
 });

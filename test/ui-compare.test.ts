@@ -4,49 +4,25 @@ import { meterLabel, meterParts, meterSegments, type MeterCounts } from '../ui/s
 
 const counts = (c: Partial<MeterCounts>): MeterCounts => ({ same: 0, differs: 0, flagged: 0, failed: 0, ...c });
 
-// ---- the meter: a model's answers as one stacked bar, same / differs / flagged / failed
+// ---- the meter: how much of a model's answers are the same as the starter's, as the length of one bar
 
-it('draws each kind in proportion, with a gap between segments, filling the bar', () => {
-  const segments = meterSegments(counts({ same: 19, differs: 4, flagged: 1 }));
-  expect(segments.map((s) => s.kind)).toEqual(['same', 'differs', 'flagged']);
-  expect(segments[0].x).toBe(0);
-  for (let i = 1; i < segments.length; i++) {
-    expect(segments[i].x).toBeCloseTo(segments[i - 1].x + segments[i - 1].width + 1, 6);
-  }
-  const last = segments[segments.length - 1];
-  expect(last.x + last.width).toBeCloseTo(100, 6);
-  // widths and gaps add up to the whole bar
-  expect(segments.reduce((sum, s) => sum + s.width, 0) + (segments.length - 1) * 1).toBeCloseTo(100, 6);
-  // each width is in proportion to its count
-  const perAnswer = segments.map((s) => s.width / s.count);
-  for (const value of perAnswer) expect(value).toBeCloseTo(perAnswer[0], 6);
-});
-
-it('takes the gap between segments as a parameter', () => {
-  const segments = meterSegments(counts({ same: 15, differs: 6, flagged: 2, failed: 1 }), 0.8);
-  expect(segments).toHaveLength(4);
-  expect(segments[1].x - (segments[0].x + segments[0].width)).toBeCloseTo(0.8, 6);
-  expect(segments.reduce((sum, s) => sum + s.width, 0) + 3 * 0.8).toBeCloseTo(100, 6);
-});
-
-it('fills the bar with a single count that is not zero', () => {
-  expect(meterSegments(counts({ differs: 7 }))).toEqual([{ kind: 'differs', count: 7, x: 0, width: 100 }]);
+it('draws the share of answers that are the same as the bar’s length, the rest left as track', () => {
+  expect(meterSegments(counts({ same: 19, differs: 4, flagged: 1 }))).toEqual([{ kind: 'same', count: 19, x: 0, width: (19 / 24) * 100 }]);
   expect(meterSegments(counts({ same: 41 }))).toEqual([{ kind: 'same', count: 41, x: 0, width: 100 }]);
+  // answers not measured are part of the whole: they are not the same
+  expect(meterSegments(counts({ same: 6, differs: 2, notMeasured: 2 }))[0].width).toBeCloseTo(60, 6);
 });
 
-it('draws nothing for a zero count, and no segment at all when every count is zero', () => {
-  expect(meterSegments(counts({ same: 3, failed: 1 })).map((s) => s.kind)).toEqual(['same', 'failed']);
+it('draws nothing for 0 of N same: a bar that reads empty, never full, for the result furthest from the starter (test A 11)', () => {
+  expect(meterSegments(counts({ differs: 7 }))).toEqual([]);
+  expect(meterSegments(counts({ flagged: 3 }))).toEqual([]);
+  expect(meterSegments(counts({ failed: 2, notMeasured: 1 }))).toEqual([]);
   expect(meterSegments(counts({}))).toEqual([]);
-  expect(meterSegments(counts({ notMeasured: 4 }))).toEqual([]);
 });
 
-it('leaves the share that was not measured as empty track at the end', () => {
-  const segments = meterSegments(counts({ same: 6, differs: 2, notMeasured: 2 }));
-  expect(segments).toHaveLength(2);
-  const end = segments[1].x + segments[1].width;
-  // two of ten answers were not measured: a fifth of the bar (less the one gap) stays empty
-  expect(end).toBeCloseTo(100 - (2 / 10) * 99, 6);
-  expect(segments[0].width / 6).toBeCloseTo(segments[1].width / 2, 6);
+it('draws the small meter of a table row, 96 wide', () => {
+  // 19 same, 4 differ, 1 flagged of 24
+  expect(meterSegments(counts({ same: 19, differs: 4, flagged: 1 }), 1, 96)).toEqual([{ kind: 'same', count: 19, x: 0, width: 76 }]);
 });
 
 it('says what the bar shows, naming only the counts that are not zero', () => {
@@ -55,15 +31,6 @@ it('says what the bar shows, naming only the counts that are not zero', () => {
   expect(meterLabel(counts({ same: 41 }))).toBe('41 same');
   expect(meterLabel(counts({ same: 3, differs: 1, notMeasured: 2 }))).toBe('3 same, 1 differs, 2 not measured');
   expect(meterLabel(counts({}))).toBe('No answers yet');
-});
-
-it('draws the small meter of a table row: 96 wide with a gap of 1', () => {
-  // the mockup's first row: 19 same, 4 differ, 1 flagged of 24
-  const segments = meterSegments(counts({ same: 19, differs: 4, flagged: 1 }), 1, 96);
-  expect(segments[0].x).toBe(0);
-  const last = segments[segments.length - 1];
-  expect(last.x + last.width).toBeCloseTo(96, 6);
-  expect(segments.reduce((sum, s) => sum + s.width, 0) + 2).toBeCloseTo(96, 6);
 });
 
 it('gives the legend one entry per count that is not zero, in the bar’s order', () => {

@@ -15,7 +15,8 @@ import {
   progressOf,
   rowMatches,
   rowsOf,
-  summaryParts,
+  summaryRows,
+  answersText,
   verdictOf,
   withRunEvent,
   type RowResult,
@@ -56,11 +57,12 @@ const ok = (targetId: string, over: Partial<RowResult> = {}): RowResult => ({
 function view(over: Partial<RunView> = {}): RunView {
   return {
     run: runFile(),
-    baseline: { model: 'fake-model', calls: 2, ok: 2, costUsd: 0.001, costPer1000: 0.5, medianMs: 1200, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
+    baseline: { model: 'fake-model', provider: 'openai', calls: 2, ok: 2, costUsd: 0.001, costPer1000: 0.5, medianMs: 1200, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
     targets: [
-      { target: TERSE, ok: 2, same: 1, differs: 0, flagged: 1, notMeasured: 0, failed: 0, cannotReplay: 0, costUsd: 0.0002, costPer1000: 0.1, medianMs: 800, p95Ms: 900, estimated: false, price: { source: 'override', asOf: '2026-12-01' } },
-      { target: WORDY, ok: 1, same: 0, differs: 1, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: null, medianMs: 2400, p95Ms: 6000, estimated: false, price: null },
+      { target: TERSE, ok: 2, same: 1, differs: 0, flagged: 1, notMeasured: 0, failed: 0, cannotReplay: 0, costUsd: 0.0002, costPer1000: 0.1, medianMs: 800, p95Ms: 900, estimated: false, price: { source: 'override', asOf: '2026-12-01' }, firstError: null, medianChange: null, changeRange: null },
+      { target: WORDY, ok: 1, same: 0, differs: 1, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: null, medianMs: 2400, p95Ms: 6000, estimated: false, price: null, firstError: null, medianChange: 0.2, changeRange: { low: 0.2, high: 0.2 } },
     ],
+    compare: { chosen: null, mode: 'whole', choices: [] },
     rows: [
       {
         callId: 'c2',
@@ -91,7 +93,7 @@ function view(over: Partial<RunView> = {}): RunView {
 
 it('says same only for an answer with no change and no flag, and flagged, not differs, for one with a flag', () => {
   expect(verdictOf(ok('t'), 'done')).toEqual({ tone: 'same', label: 'same', flags: [] });
-  expect(verdictOf(ok('t', { change: { score: 0.3, flags: [] } }), 'done')).toEqual({ tone: 'differs', label: 'differs', flags: [] });
+  expect(verdictOf(ok('t', { change: { score: 0.3, flags: [] } }), 'done')).toEqual({ tone: 'differs', label: 'differs', flags: [], share: 0.3 });
   // the cell's word is the column head's bucket: a flagged answer is counted as flagged only
   expect(verdictOf(ok('t', { change: { score: 0, flags: ['extra-keys'] } }), 'done')).toEqual({
     tone: 'flagged',
@@ -132,82 +134,156 @@ it('says what became of an answer the run has not written', () => {
 
 // ---- the chart
 
-it('puts the recorded model first as the starter, then each model replayed on, each with its summary', () => {
+it('puts the recorded model first as the starter, then each model replayed on, in the run’s order', () => {
   const columns = columnsOf(view());
-  expect(columns.map((c) => [c.model, c.starter])).toEqual([
-    ['fake-model', true],
-    ['fake-terse', false],
-    ['fake-wordy', false],
+  expect(columns.map((c) => [c.model, c.starter, c.again, c.target])).toEqual([
+    ['fake-model', true, false, null],
+    ['fake-terse', false, false, 0],
+    ['fake-wordy', false, false, 1],
   ]);
-  // the summary row: cost per 1,000 calls and median time, then the p95 time (drawn quieter), then how many the same
-  expect(columns[0]).toEqual({
-    starter: true,
-    model: 'fake-model',
-    provider: null,
-    named: false,
-    lead: ['$0.50 per 1k', '1.20 s'],
-    p95: '3.10 s',
-    same: null,
-    price: 'no price known; add one in depthchart/prices.json',
-    estimated: false,
-  });
-  expect(columns[1]).toEqual({
-    starter: false,
-    model: 'fake-terse',
-    provider: 'OpenAI',
-    named: false,
-    lead: ['$0.10', '0.80 s'],
-    p95: '0.90 s',
-    same: '1 same',
-    price: 'your price from depthchart/prices.json, 2026-12-01',
-    estimated: false,
-  });
-  expect(columns[2]).toMatchObject({ provider: 'Google', lead: ['no price', '2.40 s'], p95: '6.00 s', same: '0 same', price: 'no price known; add one in depthchart/prices.json' });
+  // a header cut short keeps its whole id in its title, and says what the column is
+  expect(columns[0]).toMatchObject({ provider: null, named: false, title: 'fake-model, recorded from your app' });
+  expect(columns[1]).toMatchObject({ provider: 'OpenAI', named: false, title: 'fake-terse on OpenAI' });
+  expect(columns[2]).toMatchObject({ provider: 'Google', title: 'fake-wordy on Google' });
 });
 
-it('labels the recorded model’s price like the others’, and says when its figures leave out recorded calls that failed', () => {
+it('puts the starter replayed on itself second, as "again", and keeps the cells in the columns’ order', () => {
   const v = view();
-  v.baseline.price = { source: 'bundled', asOf: '2026-11-03' };
-  expect(columnsOf(v)[0]).toMatchObject({ price: 'bundled price, checked 2026-11-03', same: null });
-  v.baseline = { ...v.baseline, calls: 4, ok: 3 };
-  expect(columnsOf(v)[0]).toMatchObject({ same: '3 of 4 calls succeeded' });
+  const again = { id: 'openai-fake-model', provider: 'openai' as const, model: 'fake-model' };
+  v.targets = [...v.targets, { ...v.targets[0], target: again, same: 2, flagged: 0 }];
+  v.rows[0].results.push(ok(again.id, { change: { score: 0.12, flags: [] } }));
+  const columns = columnsOf(v);
+  expect(columns.map((c) => [c.model, c.again, c.target])).toEqual([
+    ['fake-model', false, null],
+    ['fake-model', true, 2],
+    ['fake-terse', false, 0],
+    ['fake-wordy', false, 1],
+  ]);
+  expect(columns[1]).toMatchObject({ named: false, title: 'fake-model replayed: the starter’s own variation' });
+  const [row] = rowsOf(v, 'done');
+  expect(row.cells.map((cell) => cell.label)).toEqual(['differs', 'flagged', 'failed']);
+  // the same id on another provider is another model, named by its provider
+  v.targets.push({ ...v.targets[0], target: { id: 'google-fake-model', provider: 'google', model: 'fake-model' } });
+  expect(columnsOf(v).map((c) => [c.again, c.named])).toEqual([[false, false], [true, false], [false, false], [false, false], [false, true]]);
 });
 
-it('names a model’s provider where its id is the recorded model’s or another model’s too', () => {
+it('names a model’s provider where its id is another model’s too', () => {
   const v = view();
   expect(columnsOf(v).map((c) => c.named)).toEqual([false, false, false]);
-  // fake-terse on two providers, and a third model with the recorded model's id
   const twin = { id: 'google-fake-terse', provider: 'google' as const, model: 'fake-terse' };
-  const same = { id: 'openai-fake-model', provider: 'openai' as const, model: 'fake-model' };
-  v.targets = [v.targets[0], { ...v.targets[1], target: twin }, { ...v.targets[1], target: same }];
-  expect(columnsOf(v).map((c) => c.named)).toEqual([false, true, true, true]);
+  v.targets = [v.targets[0], { ...v.targets[1], target: twin }];
+  expect(columnsOf(v).map((c) => c.named)).toEqual([false, true, true]);
 });
 
-it('breaks a summary into parts that wrap between them, never inside one: cost, median, p95 (quieter), how many the same', () => {
-  const [starter, terse] = columnsOf(view());
-  expect(summaryParts(starter)).toEqual([
-    { text: '$0.50 per 1k,', quiet: false },
-    { text: '1.20 s,', quiet: false },
-    { text: 'p95 3.10 s', quiet: true },
+it('sums the grid up in labelled rows, one figure per cell with its change from the starter, and p95 in the time’s title', () => {
+  const rows = summaryRows(view());
+  expect(rows.map((row) => row.label)).toEqual(['Cost per 1,000 calls', 'Median time', 'Same', 'Words changed']);
+  const [cost, time, same, words] = rows;
+  expect(cost.cells).toEqual([
+    { text: '$0.50', delta: null, title: 'no price known; add one in depthchart/prices.json' },
+    { text: '$0.10', delta: { text: '−80%', tone: 'good' }, title: 'your price from depthchart/prices.json, 2026-12-01' },
+    // no price: a dash, once per cell, and why in its title
+    { text: '–', delta: null, title: 'no price known; add one in depthchart/prices.json', quiet: true },
   ]);
-  expect(summaryParts(terse)).toEqual([
-    { text: '$0.10,', quiet: false },
-    { text: '0.80 s,', quiet: false },
-    { text: 'p95 0.90 s,', quiet: true },
-    { text: '1 same', quiet: false },
+  expect(time.cells).toEqual([
+    { text: '1.20 s', delta: null, title: 'p95 3.10 s' },
+    { text: '0.80 s', delta: { text: '−33%', tone: 'good' }, title: 'p95 0.90 s' },
+    { text: '2.40 s', delta: { text: '+100%', tone: 'bad' }, title: 'p95 6.00 s' },
   ]);
+  expect(same.cells).toEqual([
+    { text: 'recorded, 2 calls', delta: null, quiet: true },
+    { text: '1 of 2', delta: null },
+    { text: '0 of 2', delta: null },
+  ]);
+  expect(words).toEqual({
+    label: 'Words changed',
+    title: 'Median share of words removed or added, in the answers that differ',
+    cells: [
+      { text: '', delta: null },
+      { text: '', delta: null },
+      { text: '20%', delta: null, title: '20% in each answer that differs' },
+    ],
+  });
+  // nothing differs: no such row
+  const v = view();
+  v.targets = v.targets.map((t) => ({ ...t, medianChange: null, changeRange: null }));
+  expect(summaryRows(v).map((row) => row.label)).toEqual(['Cost per 1,000 calls', 'Median time', 'Same']);
+});
+
+it('says in the summary why answers failed on each model, as the command line does under its chart, and when nothing more was sent to it (0.3.0)', () => {
+  const v = view();
+  v.targets[1].firstError = { reason: 'Incorrect API key provided: Bearer [key].', httpStatus: 401, stopped: true };
+  const rows = summaryRows(v);
+  expect(rows.map((row) => row.label)).toEqual(['Cost per 1,000 calls', 'Median time', 'Same', 'Words changed', 'First error', 'After it']);
+  const [first, after] = rows.slice(-2);
+  expect(first.cells).toEqual([
+    { text: '', delta: null },
+    { text: '', delta: null },
+    {
+      text: '401 Incorrect API key provided: Bearer [key]',
+      delta: null,
+      title: 'First error: 401 Incorrect API key provided: Bearer [key]. Nothing more was sent to this model after it.',
+    },
+  ]);
+  expect(after.cells).toEqual([
+    { text: '', delta: null },
+    { text: '', delta: null },
+    { text: 'nothing more was sent', delta: null, title: 'Nothing more was sent to this model after it.', quiet: true },
+  ]);
+  // a failure with no status from the provider, after which the run went on sending: no second row
+  v.targets[1].firstError = { reason: 'network error: other side closed', httpStatus: null, stopped: false };
+  const again = summaryRows(v);
+  expect(again.map((row) => row.label)).not.toContain('After it');
+  expect(again.at(-1)!.cells[2]).toEqual({ text: 'network error: other side closed', delta: null, title: 'First error: network error: other side closed.' });
+});
+
+it('says how many answers failed and, while the run goes, how many requests were sent (0.3.0)', () => {
+  const going = runFile({ status: 'running', counts: { total: 10, ok: 2, error: 1, cannotReplay: 0, cancelled: 0, sent: 5 } });
+  expect(answersText(going, progressOf(going, undefined))).toBe('3 of 10 answers, 1 failed · 5 sent');
+  // the event is newer than the file: its progress counts, the file's failures and requests stand
+  expect(answersText(going, progressOf(going, { type: 'run', runId: 'r1', done: 4, total: 10, status: 'running' }))).toBe('4 of 10 answers, 1 failed · 5 sent');
+  const none = runFile({ status: 'running', counts: { total: 10, ok: 0, error: 0, cannotReplay: 0, cancelled: 0, sent: 3 } });
+  expect(answersText(none, progressOf(none, undefined))).toBe('0 of 10 answers · 3 sent');
+  // finished: what was answered and what failed; a run from before 0.3.0 has no count of requests
+  const done = runFile({ counts: { total: 4, ok: 3, error: 1, cannotReplay: 0, cancelled: 0, sent: 6 } });
+  expect(answersText(done, progressOf(done, undefined))).toBe('4 of 4 answers, 1 failed');
+  const older = runFile({ status: 'running', counts: { total: 4, ok: 1, error: 0, cannotReplay: 0, cancelled: 0 } });
+  expect(answersText(older, progressOf(older, undefined))).toBe('1 of 4 answers');
+});
+
+it('says in the summary when the starter’s figures leave out recorded calls that failed, and where its price came from', () => {
+  const v = view();
+  v.baseline.price = { source: 'bundled', asOf: '2026-11-03' };
+  v.baseline = { ...v.baseline, calls: 4, ok: 3 };
+  const [cost, , same] = summaryRows(v);
+  expect(cost.cells[0].title).toBe('bundled price, checked 2026-11-03');
+  expect(same.cells[0]).toEqual({ text: '3 of 4 calls succeeded', delta: null, quiet: true });
 });
 
 it('marks a cost built on estimated token counts with ~, the starter’s and each model’s, and says which carry one', () => {
   const v = view();
   v.baseline.estimated = true;
   v.targets[0].estimated = true;
-  const columns = columnsOf(v);
-  expect(columns[0]).toMatchObject({ lead: ['~$0.50 per 1k', '1.20 s'], estimated: true });
-  expect(columns[1]).toMatchObject({ lead: ['~$0.10', '0.80 s'], estimated: true });
+  const [cost] = summaryRows(v);
+  expect(cost.cells.map((cell) => cell.text)).toEqual(['~$0.50', '~$0.10', '–']);
+  // the difference rests on estimated counts: it says so in its title, not with a ~ before its sign
+  expect(cost.cells[1].delta).toEqual({ text: '−80%', tone: 'good', estimated: true });
+  expect(columnsOf(v).map((c) => c.estimated)).toEqual([true, true, false]);
   // an unknown cost is unknown, estimated or not, and carries no ~
   v.targets[1].estimated = true;
-  expect(columnsOf(v)[2]).toMatchObject({ lead: ['no price', '2.40 s'], estimated: false });
+  expect(columnsOf(v)[2].estimated).toBe(false);
+});
+
+it('writes how much an answer that differs changed in its cell, and what it is a share of in its title', () => {
+  const differs = verdictOf(ok('t', { change: { score: 0.123, flags: [] } }), 'done');
+  expect(differs).toEqual({ tone: 'differs', label: 'differs', flags: [], share: 0.123 });
+  expect(cellText(differs)).toBe('differs 12%');
+  expect(cellTitle(differs)).toBe('differs: 12% of the words removed or added');
+  expect(cellTitle(differs, 'first-line')).toBe('differs: 12% of the first line’s words removed or added');
+  expect(cellTitle(differs, 'json')).toBe('differs: 12% of the JSON fields differ');
+  const same = verdictOf(ok('t'), 'done');
+  expect(cellTitle(same, 'first-line')).toBe('same on the first line');
+  expect(cellTitle(same)).toBe('same');
 });
 
 it('titles a cell with its reason, unless its words already give it', () => {
@@ -225,9 +301,10 @@ it('says when recordings were deleted after the run, or when none is left', () =
   expect(deletedNote(v)).toBe('1 of 2 recordings was deleted after this run, so its recorded answer is not shown.');
   v.run.callIds = ['c1', 'c2', 'c3'];
   expect(deletedNote(v)).toBe('2 of 3 recordings were deleted after this run, so their recorded answers are not shown.');
-  v.baseline = { model: null, calls: 0, ok: 0, costUsd: null, costPer1000: null, medianMs: null, p95Ms: null, estimated: false, price: null, fastMode: 0 };
+  v.baseline = { model: null, provider: null, calls: 0, ok: 0, costUsd: null, costPer1000: null, medianMs: null, p95Ms: null, estimated: false, price: null, fastMode: 0 };
   expect(deletedNote(v)).toBe('The recordings were deleted after this run, so the recorded answers are not shown.');
-  expect(columnsOf(v)[0]).toMatchObject({ model: 'Recorded model', lead: ['no price'], p95: null });
+  expect(columnsOf(v)[0]).toMatchObject({ model: 'Recorded model' });
+  expect(summaryRows(v)[1].cells[0]).toEqual({ text: '–', delta: null });
 });
 
 it('says when the recorded times are from calls in fast mode, which a replay never asks for', () => {

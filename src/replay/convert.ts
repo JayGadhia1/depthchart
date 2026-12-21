@@ -19,13 +19,22 @@ import {
   type ToolSet,
 } from 'ai';
 import type { Recording, Usage } from '../shared/types.js';
-import { imageMediaType, parseDataUrl } from './count.js';
+import { imageMediaType, inlineFile, parseDataUrl } from './count.js';
+import { limitedResponse } from './limit.js';
 import type { Answer, Target } from './types.js';
+import { newWire, watchedFetch, type Wire } from './wire.js';
 
 // ---- the provider-neutral request ------------------------------------------
 
-/** An image is a base64 data URL or an http(s) URL, as recorded. */
-export type NeutralPart = { type: 'text'; text: string } | { type: 'image'; url: string };
+/**
+ * An image is a base64 data URL or an http(s) URL, as recorded. A file is an inline PDF, its
+ * bytes in base64: every target takes one (Anthropic as a document, OpenAI as a file, Google as
+ * inline data), and the estimate counts its pages.
+ */
+export type NeutralPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; url: string }
+  | { type: 'file'; mediaType: 'application/pdf'; data: string; filename?: string };
 
 export interface NeutralToolCall {
   type: 'tool-call';
@@ -57,6 +66,15 @@ export interface NeutralTool {
 
 export type NeutralToolChoice = 'auto' | 'none' | 'required' | { type: 'tool'; toolName: string };
 
+/** The JSON schema structured output asked the answer to follow, as recorded. */
+export interface NeutralJsonSchema {
+  schema: Record<string, unknown>;
+  name?: string;
+  description?: string;
+  /** OpenAI's strict mode, as recorded; a target is only asked for it when the recording was. */
+  strict?: boolean;
+}
+
 /**
  * A recorded request in a shape no provider owns. It is plain JSON and does
  * not use the AI SDK's types, so an SDK upgrade only touches `sendConverted`.
@@ -71,6 +89,8 @@ export interface Neutral {
   maxTokens?: number;
   stop?: string[];
   json?: boolean;
+  /** The schema the answer was asked to follow, with `json`; left out for JSON mode without one. */
+  jsonSchema?: NeutralJsonSchema;
   /** Request fields that were set and not sent, and things sent in a weaker form. */
   notCarriedOver: string[];
 }
@@ -109,6 +129,13 @@ function parseArguments(raw: unknown): unknown {
 function imageUrl(url: unknown): string | undefined {
   if (!isString(url)) return undefined;
   return /^data:[^;,]+;base64,/i.test(url) || (/^https?:\/\//i.test(url) && URL.canParse(url)) ? url : undefined;
+}
+
+/** An inline PDF as a neutral part, or undefined when the data is not one. */
+function pdfPart(data: unknown, mediaType: unknown, filename: unknown): NeutralPart | undefined {
+  const file = inlineFile(data, mediaType, filename);
+  if (file?.kind !== 'pdf') return undefined;
+  return { type: 'file', mediaType: 'application/pdf', data: file.bytes.toString('base64'), ...(isString(filename) && filename !== '' && { filename }) };
 }
 
 class Reader {
@@ -196,9 +223,22 @@ class Reader {
     };
   }
 
-  json(weaker?: string) {
+  json() {
     this.settings.json = true;
-    if (weaker) this.note(`${weaker}: sent as plain JSON mode`);
+  }
+
+  /**
+   * Structured output: JSON mode and the schema the answer was asked to follow. `field` names
+   * where it was recorded, for the note when no schema was.
+   */
+  jsonSchema(field: string, format: Record<string, unknown>) {
+    this.settings.json = true;
+    if (!isObject(format.schema)) return this.note(`${field}: no schema was recorded, so only JSON mode was asked for`);
+    const schema: NeutralJsonSchema = { schema: format.schema };
+    if (isString(format.name) && format.name !== '') schema.name = format.name;
+    if (isString(format.description) && format.description !== '') schema.description = format.description;
+    if (format.strict === true) schema.strict = true;
+    this.settings.jsonSchema = schema;
   }
 
   build(): Neutral {
@@ -217,7 +257,8 @@ class Reader {
 
 // ---- OpenAI Chat Completions -------------------------------------------------
 
-function chatParts(r: Reader, content: unknown): NeutralPart[] {
+/** `files`: a user's message, where an inline PDF is carried; anywhere else it is named as not carried. */
+function chatParts(r: Reader, content: unknown, files = false): NeutralPart[] {
   if (isString(content)) return content === '' ? [] : [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [];
   const parts: NeutralPart[] = [];
@@ -233,6 +274,8 @@ function chatParts(r: Reader, content: unknown): NeutralPart[] {
       if (url) parts.push({ type: 'image', url });
       else r.lostContent('messages', 'image_url');
       if (image.detail != null && image.detail !== 'auto') r.note('messages: image detail');
+    } else if (files && part.type === 'file' && isObject(part.file) && pdfPart(part.file.file_data, undefined, part.file.filename)) {
+      parts.push(pdfPart(part.file.file_data, undefined, part.file.filename)!);
     } else {
       r.lostContent('messages', part.type === 'text' ? undefined : part.type);
     }
@@ -254,7 +297,7 @@ function chatMessages(r: Reader, value: unknown) {
         r.addSystem('messages', chatParts(r, message.content).map((p) => (p.type === 'text' ? p.text : '')).join('\n'));
         break;
       case 'user':
-        r.addUser(chatParts(r, message.content));
+        r.addUser(chatParts(r, message.content, true));
         break;
       case 'assistant': {
         const content: Array<{ type: 'text'; text: string } | NeutralToolCall> = [];
@@ -314,17 +357,18 @@ function readChat(r: Reader, body: Record<string, unknown>) {
       else if (!Array.isArray(value)) r.note(field);
     },
     response_format: (value, field) => {
-      const type = isObject(value) ? value.type : undefined;
-      if (type === 'json_object') r.json();
-      else if (type === 'json_schema') r.json('response_format.json_schema');
-      else if (type !== 'text') r.note(field);
+      const format = isObject(value) ? value : {};
+      if (format.type === 'json_object') r.json();
+      else if (format.type === 'json_schema') r.jsonSchema('response_format.json_schema', isObject(format.json_schema) ? format.json_schema : {});
+      else if (format.type !== 'text') r.note(field);
     },
   });
 }
 
 // ---- OpenAI Responses --------------------------------------------------------
 
-function responsesParts(r: Reader, content: unknown): NeutralPart[] {
+/** `files`: a user's message, where an inline PDF is carried; anywhere else it is named as not carried. */
+function responsesParts(r: Reader, content: unknown, files = false): NeutralPart[] {
   if (isString(content)) return content === '' ? [] : [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [];
   const parts: NeutralPart[] = [];
@@ -340,6 +384,8 @@ function responsesParts(r: Reader, content: unknown): NeutralPart[] {
       if (url) parts.push({ type: 'image', url });
       else r.lostContent('input', 'input_image');
       if (part.detail != null && part.detail !== 'auto') r.note('input: image detail');
+    } else if (files && part.type === 'input_file' && pdfPart(part.file_data, undefined, part.filename)) {
+      parts.push(pdfPart(part.file_data, undefined, part.filename)!);
     } else {
       r.lostContent('input', part.type);
     }
@@ -354,7 +400,7 @@ function responsesInput(r: Reader, value: unknown) {
     if (!isObject(item)) {
       r.note('input: an unreadable item');
     } else if (item.type === undefined || item.type === 'message') {
-      const parts = responsesParts(r, item.content);
+      const parts = responsesParts(r, item.content, item.role === 'user');
       if (item.role === 'system' || item.role === 'developer') {
         r.addSystem('input', parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n'));
       } else if (item.role === 'user') {
@@ -409,7 +455,7 @@ function readResponses(r: Reader, body: Record<string, unknown>) {
         }
         const type = isObject(setting) ? setting.type : undefined;
         if (type === 'json_object') r.json();
-        else if (type === 'json_schema') r.json('text.format.json_schema');
+        else if (type === 'json_schema') r.jsonSchema('text.format.json_schema', setting as Record<string, unknown>);
         else if (type !== 'text') r.note('text.format');
       }
     },
@@ -431,8 +477,18 @@ function anthropicImage(r: Reader, block: Record<string, unknown>): NeutralPart 
   return undefined;
 }
 
-/** Text and images; anything else is named. Used for user content and for tool results. */
-function anthropicParts(r: Reader, content: unknown): NeutralPart[] {
+/** What a document block carries besides its file that a target is not given. */
+const DOCUMENT_EXTRAS: Array<[string, (value: unknown) => boolean]> = [
+  ['title', (value) => isString(value) && value !== ''],
+  ['context', (value) => isString(value) && value !== ''],
+  ['citations', (value) => isObject(value) && value.enabled === true],
+];
+
+/**
+ * Text and images, and in a user's message (`files`) an inline PDF; anything else is named. Used
+ * for user content and for tool results.
+ */
+function anthropicParts(r: Reader, content: unknown, files = false): NeutralPart[] {
   if (isString(content)) return content === '' ? [] : [{ type: 'text', text: content }];
   if (!Array.isArray(content)) return [];
   const parts: NeutralPart[] = [];
@@ -443,6 +499,9 @@ function anthropicParts(r: Reader, content: unknown): NeutralPart[] {
     } else if (block.type === 'image') {
       const image = anthropicImage(r, block);
       if (image) parts.push(image);
+    } else if (files && block.type === 'document' && isObject(block.source) && block.source.type === 'base64' && pdfPart(block.source.data, block.source.media_type, undefined)) {
+      parts.push(pdfPart(block.source.data, block.source.media_type, undefined)!);
+      for (const [key, set] of DOCUMENT_EXTRAS) if (set(block[key])) r.note(`messages: document ${key}`);
     } else r.lostContent('messages', block.type);
   }
   return parts;
@@ -464,7 +523,7 @@ function anthropicMessages(r: Reader, value: unknown) {
           r.addToolResult(block.tool_use_id, anthropicParts(r, block.content), block.is_error === true);
         } else rest.push(block);
       }
-      r.addUser(anthropicParts(r, rest));
+      r.addUser(anthropicParts(r, rest, true));
     } else if (message.role === 'assistant') {
       const content: Array<{ type: 'text'; text: string } | NeutralToolCall> = [];
       for (const block of blocks) {
@@ -523,9 +582,14 @@ function readAnthropic(r: Reader, body: Record<string, unknown>) {
       if (!isObject(value)) return r.note(field);
       for (const [key, setting] of Object.entries(value)) {
         if (setting == null) continue;
-        if (key === 'format' && isObject(setting) && setting.type === 'json_schema') r.json(`${field}.format.json_schema`);
+        if (key === 'format' && isObject(setting) && setting.type === 'json_schema') r.jsonSchema(`${field}.format.json_schema`, setting);
         else r.named(`${field}.${short(key)}`);
       }
+    },
+    // the structured outputs beta's name for output_config.format
+    output_format: (value, field) => {
+      if (isObject(value) && value.type === 'json_schema') r.jsonSchema(`${field}.json_schema`, value);
+      else r.note(field);
     },
   });
 }
@@ -608,14 +672,15 @@ const isRedirectRefusal = (err: unknown) => err instanceof TypeError && err.caus
  * redirect to another origin. Both refusals are plain errors, so the engine
  * does not retry them as network failures.
  */
-export function fetchOnlyTo(origin: string, onSend?: () => void): typeof fetch {
+export function fetchOnlyTo(origin: string, onSend?: () => void, wire: Wire = newWire()): typeof fetch {
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.origin !== origin) throw new Error(`refused to send a key to ${url.origin}; it goes only to ${origin}`);
     // counted as it leaves: a request is sent, and may be billed, whatever happens to it next
     onSend?.();
     try {
-      return await globalThis.fetch(input, { ...init, redirect: 'error' });
+      // one dispatch per attempt, and read through the cap, however the package reads it
+      return limitedResponse(await watchedFetch(wire, input, { ...init, redirect: 'error' }));
     } catch (err) {
       if (isRedirectRefusal(err)) throw new Error(`${origin} answered with a redirect, which is not followed with a key`);
       throw err;
@@ -628,7 +693,7 @@ export function fetchOnlyTo(origin: string, onSend?: () => void): typeof fetch {
  * Anthropic: that default reads OPENAI_BASE_URL / ANTHROPIC_BASE_URL, and the
  * key may only go to the upstream the server was started with.
  */
-function languageModel(target: Target, key: string, baseUrl: string | undefined, onSend?: () => void): LanguageModel {
+function languageModel(target: Target, key: string, baseUrl: string | undefined, onSend?: () => void, wire?: Wire): LanguageModel {
   const required = (name: string) => {
     if (!baseUrl) throw new Error(`a converted call to ${name} needs the base URL of the configured upstream`);
     return baseUrl.replace(/\/+$/, '');
@@ -638,12 +703,12 @@ function languageModel(target: Target, key: string, baseUrl: string | undefined,
       // The configured upstream already ends in /v1, as the package expects. Chat Completions,
       // because an OpenAI-compatible upstream may have nothing else.
       const base = required('OpenAI');
-      return createOpenAI({ apiKey: key, baseURL: base, fetch: fetchOnlyTo(new URL(base).origin, onSend) }).chat(target.model);
+      return createOpenAI({ apiKey: key, baseURL: base, fetch: fetchOnlyTo(new URL(base).origin, onSend, wire) }).chat(target.model);
     }
     case 'anthropic': {
       // The configured upstream is the host (https://api.anthropic.com); the package wants .../v1.
       const base = required('Anthropic');
-      return createAnthropic({ apiKey: key, baseURL: `${base}/v1`, fetch: fetchOnlyTo(new URL(base).origin, onSend) })(target.model);
+      return createAnthropic({ apiKey: key, baseURL: `${base}/v1`, fetch: fetchOnlyTo(new URL(base).origin, onSend, wire) })(target.model);
     }
     case 'google':
       // Ends in /v1beta. Omitted in production: the package then uses Google's own address and reads no
@@ -651,7 +716,7 @@ function languageModel(target: Target, key: string, baseUrl: string | undefined,
       return createGoogleGenerativeAI({
         apiKey: key,
         baseURL: baseUrl,
-        fetch: fetchOnlyTo(baseUrl ? new URL(baseUrl).origin : GOOGLE_ORIGIN, onSend),
+        fetch: fetchOnlyTo(baseUrl ? new URL(baseUrl).origin : GOOGLE_ORIGIN, onSend, wire),
       })(target.model);
   }
 }
@@ -659,12 +724,52 @@ function languageModel(target: Target, key: string, baseUrl: string | undefined,
 /** Recorded image URLs go to the provider as URLs; this machine never fetches an address from a recording. */
 const neverDownload: Experimental_DownloadFunction = async (requested) => requested.map(() => null);
 
-/** JSON mode, but the answer stays text: an answer that is not JSON is a difference to show, not an error. */
-const jsonModeKeepingText: OutputInterface<string, string, never> = {
-  ...Output.text(),
-  name: 'json-text',
-  responseFormat: Promise.resolve({ type: 'json' }),
-};
+/**
+ * JSON mode, with the recorded schema when there is one, but the answer stays text: an answer
+ * that is not JSON, or does not follow the schema, is a difference to show, not an error.
+ */
+function jsonKeepingText(schema: NeutralJsonSchema | undefined): OutputInterface<string, string, never> {
+  return {
+    ...Output.text(),
+    name: 'json-text',
+    responseFormat: Promise.resolve(
+      schema
+        ? { type: 'json' as const, schema: schema.schema as JSONSchema7, ...(schema.name && { name: schema.name }), ...(schema.description && { description: schema.description }) }
+        : { type: 'json' as const },
+    ),
+  };
+}
+
+/** The note on an answer whose JSON schema Anthropic's library sent as a tool rather than as an output format. */
+export const JSON_TOOL_NOTE =
+  'JSON schema: sent to this model as a tool the answer must call, which the target’s library does for a model it does not know to take a schema directly';
+
+/**
+ * The converted request as the estimate counts it: what it carries. To Anthropic, the target's
+ * library may send the JSON schema as a tool the answer must call, so it is counted as one, and
+ * so given the allowance for the instructions a provider adds for tools.
+ */
+export function countedRequest(neutral: Neutral, target: Target): Record<string, unknown> {
+  const { notCarriedOver: _notes, jsonSchema, ...carried } = neutral;
+  if (!jsonSchema) return carried;
+  if (target.provider !== 'anthropic') return { ...carried, jsonSchema };
+  return { ...carried, tools: [...carried.tools, { name: 'json', description: 'Respond with a JSON object.', parameters: jsonSchema.schema }] };
+}
+
+/** Whether a request body sent to Anthropic carried the JSON schema as the library's own `json` tool. */
+function sentJsonTool(neutral: Neutral, body: unknown): boolean {
+  const parsed = typeof body === 'string' ? safeParse(body) : body;
+  if (!isObject(parsed) || !Array.isArray(parsed.tools)) return false;
+  return parsed.tools.some((t) => isObject(t) && t.name === 'json') && !neutral.tools.some((t) => t.name === 'json');
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
 
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -688,7 +793,7 @@ function imageFile(url: string): { data: { type: 'data'; data: string } | { type
 
 function toolOutput(result: NeutralToolResult): ToolResultPart['output'] {
   const [first, ...more] = result.content;
-  if (more.length === 0 && first?.type !== 'image') {
+  if (more.length === 0 && (first === undefined || first.type === 'text')) {
     const value = first ? first.text : '';
     return result.isError ? { type: 'error-text', value } : { type: 'text', value };
   }
@@ -696,6 +801,7 @@ function toolOutput(result: NeutralToolResult): ToolResultPart['output'] {
     type: 'content',
     value: result.content.map((part) => {
       if (part.type === 'text') return { type: 'text' as const, text: part.text };
+      if (part.type === 'file') return { type: 'file-data' as const, data: part.data, mediaType: part.mediaType };
       const { data, mediaType } = imageFile(part.url);
       return data.type === 'data'
         ? { type: 'file-data' as const, data: data.data, mediaType }
@@ -709,7 +815,11 @@ function toModelMessage(message: NeutralMessage): ModelMessage {
     case 'user':
       return {
         role: 'user',
-        content: message.content.map((part) => (part.type === 'text' ? part : { type: 'file' as const, ...imageFile(part.url) })),
+        content: message.content.map((part) => {
+          if (part.type === 'text') return part;
+          if (part.type === 'image') return { type: 'file' as const, ...imageFile(part.url) };
+          return { type: 'file' as const, data: { type: 'data' as const, data: part.data }, mediaType: part.mediaType, ...(part.filename && { filename: part.filename }) };
+        }),
       };
     case 'assistant':
       return {
@@ -781,6 +891,16 @@ function describeWarning(warning: CallWarning): string | null {
   return w.feature ? `${w.feature}: ${detail}` : detail;
 }
 
+export interface SendOptions {
+  key: string;
+  baseUrl?: string;
+  signal: AbortSignal;
+  /** Called as the request leaves; a throw stops it from being sent. */
+  onSend?: () => void;
+  /** Where what became of the request on its connection is noted. */
+  wire?: Wire;
+}
+
 /**
  * Sends a neutral request to the target with the provider's own package.
  * One attempt (the engine retries); errors from the provider are thrown as the
@@ -789,7 +909,7 @@ function describeWarning(warning: CallWarning): string | null {
 export async function sendConverted(
   neutral: Neutral,
   target: Target,
-  opts: { key: string; baseUrl?: string; signal: AbortSignal; onSend?: () => void },
+  opts: SendOptions,
 ): Promise<SdkResult> {
   try {
     return await generate(neutral, target, opts);
@@ -805,10 +925,10 @@ export async function sendConverted(
   }
 }
 
-async function generate(neutral: Neutral, target: Target, opts: { key: string; baseUrl?: string; signal: AbortSignal; onSend?: () => void }): Promise<SdkResult> {
+async function generate(neutral: Neutral, target: Target, opts: SendOptions): Promise<SdkResult> {
   const tools = neutral.tools.length > 0 ? toolSet(neutral.tools) : undefined;
   const result = await generateText({
-    model: languageModel(target, opts.key, opts.baseUrl, opts.onSend),
+    model: languageModel(target, opts.key, opts.baseUrl, opts.onSend, opts.wire),
     instructions: neutral.system === '' ? undefined : neutral.system,
     messages: neutral.messages.map(toModelMessage),
     tools,
@@ -817,13 +937,15 @@ async function generate(neutral: Neutral, target: Target, opts: { key: string; b
     topP: neutral.topP,
     maxOutputTokens: convertedOutputLimit(neutral, target),
     stopSequences: neutral.stop,
-    output: neutral.json ? jsonModeKeepingText : undefined,
+    output: neutral.json ? jsonKeepingText(neutral.jsonSchema) : undefined,
+    // a schema recorded without strict mode is not made strict: the target could refuse it
+    ...(target.provider === 'openai' && neutral.jsonSchema && { providerOptions: { openai: { strictJsonSchema: neutral.jsonSchema.strict === true } } }),
     stopWhen: isStepCount(1),
     maxRetries: 0,
     abortSignal: opts.signal,
     telemetry: { isEnabled: false },
     experimental_download: neverDownload,
-    include: { responseBody: true },
+    include: { requestBody: true, responseBody: true },
     // the warnings are returned below rather than printed
     onWarning: () => {},
   });
@@ -836,6 +958,9 @@ async function generate(neutral: Neutral, target: Target, opts: { key: string; b
     },
     usage: usageFrom(result.usage),
     raw: result.finalStep.response.body,
-    warnings: (result.warnings ?? []).map(describeWarning).filter(isString),
+    warnings: [
+      ...(target.provider === 'anthropic' && neutral.jsonSchema && sentJsonTool(neutral, result.finalStep.request?.body) ? [JSON_TOOL_NOTE] : []),
+      ...(result.warnings ?? []).map(describeWarning).filter(isString),
+    ],
   };
 }

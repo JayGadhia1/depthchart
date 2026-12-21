@@ -35,6 +35,10 @@ export function resultPath(projectDir: string, runId: string, callId: string, ta
 const isTarget = (x: unknown) =>
   isObject(x) && typeof x.id === 'string' && TARGET_ID.test(x.id) && PROVIDERS.has(x.provider) && typeof x.model === 'string';
 
+/** A model a run stopped sending to, as run.json lists it. */
+const isStop = (x: unknown) =>
+  isObject(x) && typeof x.targetId === 'string' && TARGET_ID.test(x.targetId) && Number.isSafeInteger(x.httpStatus) && typeof x.reason === 'string';
+
 const isAnswer = (x: unknown) => isObject(x) && typeof x.text === 'string' && Array.isArray(x.toolCalls) && typeof x.finish === 'string';
 
 /** A cost is worked out from these: a usage of the wrong shape would cost $0 instead of "unknown". */
@@ -60,7 +64,8 @@ function isRunFile(x: unknown): x is RunFile {
     (x.pid === undefined || (Number.isSafeInteger(x.pid) && x.pid > 0)) &&
     isObject(x.counts) &&
     COUNTS.every((name) => typeof x.counts[name] === 'number') &&
-    OPTIONAL_COUNTS.every((name) => x.counts[name] === undefined || typeof x.counts[name] === 'number')
+    OPTIONAL_COUNTS.every((name) => x.counts[name] === undefined || typeof x.counts[name] === 'number') &&
+    (x.stopped === undefined || (Array.isArray(x.stopped) && x.stopped.every(isStop)))
   );
 }
 
@@ -144,10 +149,11 @@ export async function failRun(store: RunStore, run: RunFile): Promise<RunFile> {
 }
 
 /**
- * run.json is written when a run starts and when it ends, so a run cut off by a crash
- * says `running` for ever. Marks each such run failed; one still going in another process
- * is left alone. Call it before the server listens, so that none of the server's own runs
- * can be in progress. `bootedAt`: when the machine started, in ms.
+ * run.json says `running` from the start of a run until its end, with its counts so far
+ * rewritten as it goes, so a run cut off by a crash says `running` for ever. Marks each such
+ * run failed; one still going in another process is left alone. Call it before the server
+ * listens, so that none of the server's own runs can be in progress. `bootedAt`: when the
+ * machine started, in ms.
  */
 export async function failInterruptedRuns(store: RunStore, bootedAt = bootTime()): Promise<void> {
   for (const run of await store.listRuns()) {
@@ -160,11 +166,76 @@ export async function failInterruptedRuns(store: RunStore, bootedAt = bootTime()
   }
 }
 
+/** How a run store keeps keys out of what it writes. */
+export interface Redaction {
+  /** Applied to each run and result before it is written: keys, and pieces of keys, taken out of every string. */
+  value?<T>(value: T): T;
+  /** Applied last, to the text written: whole keys only, as a JSON text can hold them. */
+  text?(text: string): string;
+}
+
+/** What refileRuns reads of the prompts: which prompt holds a group's calls, and a call's. */
+export interface PromptsNow {
+  heldBy(groupId: string): string | undefined;
+  call(id: string): { groupId: string } | undefined;
+  groups(): Array<{ id: string; name: string }>;
+  /** A prompt kept with no calls until the calls it would hold are trusted: its runs stay where they are. */
+  awaitingTrust?(groupId: string): boolean;
+}
+
+/** Runs a notice names, at most. */
+const NAMED_RUNS = 5;
+
 /**
- * Run and result files. Every text written passes through `redact` last, so
- * nothing a provider sent back can put a key on disk.
+ * A start that groups calls differently from the version that wrote groups.json (an upgrade)
+ * can drop a prompt, and a run filed under it would show with no prompt and on no board.
+ * Files each such finished run under the one prompt that holds its calls now, as deleting
+ * calls does. A run whose calls are now in more than one prompt is left as it was, and the
+ * notice returned names it, once: the run records that it was said. Null when there is
+ * nothing to say. A run still going, or one filed as a deleted prompt's, is left alone.
  */
-export function createRunStore(projectDir: string, redact: (text: string) => string = (text) => text): RunStore {
+export async function refileRuns(store: RunStore, prompts: PromptsNow): Promise<string | null> {
+  const names = new Map(prompts.groups().map((group) => [group.id, group.name]));
+  const scattered: Array<{ run: RunFile; prompts: number }> = [];
+  for (const run of await store.listRuns()) {
+    if (run.status === 'running' || run.groupId === '' || prompts.heldBy(run.groupId) !== undefined || prompts.awaitingTrust?.(run.groupId)) continue;
+    const holders = new Set(run.callIds.flatMap((id) => prompts.call(id)?.groupId ?? []));
+    const { spreadNoticed, ...rest } = run;
+    try {
+      if (holders.size > 1) {
+        if (spreadNoticed) continue;
+        await store.writeRun({ ...run, spreadNoticed: true });
+        scattered.push({ run, prompts: holders.size });
+        continue;
+      }
+      const [holder] = holders;
+      const name = holder === undefined ? undefined : names.get(holder);
+      if (name === undefined) continue;
+      await store.writeRun({ ...rest, groupId: holder!, groupName: name });
+    } catch {
+      // one run folder that cannot be written must not stop Depth Chart from starting
+    }
+  }
+  if (scattered.length === 0) return null;
+  const named = scattered.slice(0, NAMED_RUNS).map(({ run }) => `"${run.groupName}" (${run.id})`);
+  const more = scattered.length > NAMED_RUNS ? ` and ${scattered.length - NAMED_RUNS} more` : '';
+  if (scattered.length === 1) {
+    return (
+      `The run of ${named[0]} replayed calls that this version groups into ${scattered[0].prompts} prompts, so no prompt shows it. ` +
+      'Open it with "Go to prompt or run".'
+    );
+  }
+  return (
+    `${scattered.length} runs replayed calls that this version groups into more than one prompt each, so no prompt shows them: ` +
+    `${named.join(', ')}${more}. Open them with "Go to prompt or run".`
+  );
+}
+
+/**
+ * Run and result files. Every value written passes through `redact.value`, and its text through
+ * `redact.text` last, so nothing a provider sent back can put a key on disk.
+ */
+export function createRunStore(projectDir: string, redact: Redaction = {}): RunStore {
   const depthchartDir = join(projectDir, DEPTHCHART_DIR);
   const runsDir = join(projectDir, RUNS_DIR);
 
@@ -178,7 +249,10 @@ export function createRunStore(projectDir: string, redact: (text: string) => str
   const linked = async (runId?: string) =>
     (await isSymlink(depthchartDir)) || (await isSymlink(runsDir)) || (runId !== undefined && (await isSymlink(runPath(projectDir, runId))));
 
-  const write = (file: string, value: unknown) => writeAtomic(file, redact(JSON.stringify(value, null, 2)));
+  const write = (file: string, value: unknown) => {
+    const text = JSON.stringify(redact.value ? redact.value(value) : value, null, 2);
+    return writeAtomic(file, redact.text ? redact.text(text) : text);
+  };
   /**
    * Each run folder's bytes, kept with the folder's modification time. Every write here, and a
    * replay's in another process, renames a file into the folder, which moves that time on.

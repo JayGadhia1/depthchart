@@ -130,6 +130,32 @@ function keptProblem(rec: Recording, body: Record<string, unknown>): string | nu
   return null;
 }
 
+/**
+ * OpenAI request fields that turn on a feature billed beyond the text tokens the estimate prices:
+ * audio output (priced at audio rates, far above text), web search (a fee for each search), and
+ * predicted outputs (rejected prediction tokens are billed as output). A call that sets one is
+ * not replayed: its cost could not be bounded. Null means not set; text-only modalities ask for nothing.
+ */
+const UNPRICED_FIELDS: Array<{ field: string; asks: (value: unknown) => boolean; what: string }> = [
+  { field: 'modalities', asks: (v) => !(Array.isArray(v) && v.every((m) => m === 'text')), what: 'audio output' },
+  { field: 'audio', asks: () => true, what: 'audio output' },
+  { field: 'web_search_options', asks: () => true, what: 'web search, billed for each search' },
+  { field: 'prediction', asks: () => true, what: 'predicted outputs, whose rejected tokens are billed' },
+];
+
+/** Why an OpenAI call asks for a billed feature Depth Chart cannot price, or null. */
+function unpriced(rec: Recording, body: Record<string, unknown>): string | null {
+  if (rec.provider !== 'openai') return null;
+  // an earlier audio answer given by its id: the provider reads it back, billed at audio rates
+  if (Array.isArray(body.messages) && body.messages.some((message) => isObject(message) && message.audio != null)) {
+    return 'it refers to an earlier audio answer kept at the provider (audio.id), billed at audio rates, which Depth Chart cannot price';
+  }
+  for (const { field, asks, what } of UNPRICED_FIELDS) {
+    if (body[field] != null && asks(body[field])) return `it asks for ${what} (${field}), which Depth Chart cannot price`;
+  }
+  return null;
+}
+
 /** Why a call holds content Depth Chart cannot cost before sending, or null. */
 function uncostable(kind: EndpointKind, body: Record<string, unknown>): string | null {
   if (kind === 'openai.responses' && Array.isArray(body.input)) {
@@ -205,7 +231,7 @@ export function replayable(rec: Recording, opts: { kept?: boolean } = {}): Repla
   const stored = storedAtProvider([body.messages, body.input, body.system, body.instructions]);
   if (stored) return { ok: false, reason: stored };
   // on both paths, before any conversion: nothing is sent that the estimate did not cost
-  const problem = uncostable(rec.kind, body);
+  const problem = uncostable(rec.kind, body) ?? unpriced(rec, body);
   if (problem) return { ok: false, reason: problem };
   const kept = opts.kept ? keptProblem(rec, body) : null;
   if (kept) return { ok: false, reason: kept };
@@ -256,6 +282,18 @@ function forwardedQuery(search: string): string {
 
 const BEARER_SINCE = '2026-10-21';
 
+/**
+ * Where a replay of each kind is sent: OpenAI's paths relative to its upstream (which ends in /v1),
+ * Anthropic's from the API root. Never the recorded path: on an Azure-style upstream a recorded
+ * `/deployments/<name>/chat/completions` would pick the model that is billed, whatever the target,
+ * and a recording (a kept case from a repository) can name any deployment.
+ */
+export const STANDARD_PATH: Record<EndpointKind, string> = {
+  'openai.chat': '/chat/completions',
+  'openai.responses': '/responses',
+  'anthropic.messages': '/v1/messages',
+};
+
 /** The betas for what a replay drops (fast mode, fallbacks): sent alone they do nothing, so none is sent. */
 const DROPPED_BETAS = [/^fast-mode-/i, /^server-side-fallback-/i];
 
@@ -274,7 +312,8 @@ export function sameFormatRequest(rec: Recording, target: Target, upstream: URL,
 
   const { pathname, search } = splitRequestUrl(rec.path);
   const route: Route = { provider: rec.provider, prefix: '', upstream };
-  const url = resolveUpstream(route, pathname, forwardedQuery(search));
+  const standard = STANDARD_PATH[rec.kind];
+  const url = resolveUpstream(route, standard, forwardedQuery(search));
   // resolveUpstream already guarantees this; checked again because everything here depends on it.
   if (url.origin !== upstream.origin || url.username !== '' || url.password !== '') {
     throw new Error('request would not go to the configured upstream');
@@ -285,6 +324,8 @@ export function sameFormatRequest(rec: Recording, target: Target, upstream: URL,
   delete body.stream_options;
   // Fields that make one replay cost more than one call; the recording is an untrusted file.
   const adjusted: string[] = [];
+  // the recorded path is not said: a path segment can hold a secret
+  if (pathname !== standard) adjusted.push(`path: sent to the standard ${standard}, not the recorded one`);
   if ('n' in body && body.n !== 1) {
     body.n = 1;
     adjusted.push('n: sent as 1');

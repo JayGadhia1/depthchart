@@ -155,8 +155,75 @@ function flattenCalls(calls: Answer['toolCalls']): Map<string, unknown> {
   return out;
 }
 
-/** How much `replayed` differs from the recorded `baseline`: a score from 0 (same) to 1, and what went wrong. */
-export function changeBetween(baseline: Answer, replayed: Answer | null): Change {
+/**
+ * What a prompt's answers are compared on, as the person chose for it: the whole answer
+ * (its text word by word, and any tool calls), its first non-empty line, the values of its
+ * JSON fields, or its tool calls alone. With no choice, each answer is compared by the usual
+ * rule: tool calls when either side has any, the fields when the recorded text is JSON, the
+ * text word by word otherwise.
+ */
+export type CompareMode = 'whole' | 'first-line' | 'json' | 'tools';
+export const COMPARE_MODES: readonly CompareMode[] = ['whole', 'first-line', 'json', 'tools'];
+export const isCompareMode = (x: unknown): x is CompareMode => typeof x === 'string' && (COMPARE_MODES as readonly string[]).includes(x);
+
+/** The first line of a text that is not blank, with its whitespace made single; empty when there is none. */
+export function firstLine(text: string): string {
+  for (const line of text.split(/\r?\n|\r/)) {
+    const shown = normalised(line);
+    if (shown !== '') return shown;
+  }
+  return '';
+}
+
+/** The share of words a word diff marks changed between two texts: 0 only when they read the same. */
+function textChange(a: string, b: string): number {
+  return normalised(a) === normalised(b) ? 0 : Math.max(0.001, orderedChange(tokensOf(a), tokensOf(b)));
+}
+
+/** The tool calls compared, and the flags that say a different tool was called or none. */
+function toolChange(baseline: Answer, replayed: Answer, flag: (f: Flag) => void): number {
+  if (baseline.toolCalls.length === 0 && replayed.toolCalls.length === 0) return 0;
+  // the same tools, each as many times, compare as a set: the order of parallel calls means nothing
+  const asSet = sameNames(baseline.toolCalls, replayed.toolCalls);
+  if (baseline.toolCalls.length === 0) flag('unexpected-tool-call');
+  else if (replayed.toolCalls.length === 0) flag('missing-tool-call');
+  else if (!asSet && baseline.toolCalls[0]!.name !== replayed.toolCalls[0]!.name) flag('different-tool');
+  const [a, b] = asSet ? [sortedCalls(baseline.toolCalls), sortedCalls(replayed.toolCalls)] : [baseline.toolCalls, replayed.toolCalls];
+  return leafChange(flattenCalls(a), flattenCalls(b));
+}
+
+/** The JSON fields compared, when the recorded text is JSON; undefined when it is not. */
+function jsonChange(baseline: Answer, replayed: Answer, flag: (f: Flag) => void): number | undefined {
+  const base = parseStructured(baseline.text);
+  if (base === undefined) return undefined;
+  const next = parseStructured(replayed.text);
+  if (next === undefined) {
+    flag('invalid-json');
+    return 1;
+  }
+  const a = flatten(base);
+  const b = flatten(next);
+  keyFlags(a, b).forEach(flag);
+  return leafChange(a, b);
+}
+
+/** The text compared word by word, flagged when it is much longer or shorter than a recorded text long enough to say. */
+function wholeTextChange(baseline: Answer, replayed: Answer, replayedEmpty: boolean, flag: (f: Flag) => void): number {
+  // only text that reads the same is the same; a change in where whitespace falls still counts
+  const measure = textChange(baseline.text, replayed.text);
+  if (!replayedEmpty && baseline.text.length >= MIN_LENGTH_CHARS) {
+    if (replayed.text.length > baseline.text.length * 2) flag('much-longer');
+    else if (replayed.text.length < baseline.text.length / 2) flag('much-shorter');
+  }
+  return measure;
+}
+
+/**
+ * How much `replayed` differs from the recorded `baseline`: a score from 0 (same) to 1, and
+ * what went wrong. `mode` is what the prompt compares (CompareMode); without one, the usual
+ * rule. Whatever is compared, a failed, refused, cut-off or empty answer is flagged.
+ */
+export function changeBetween(baseline: Answer, replayed: Answer | null, mode?: CompareMode): Change {
   if (replayed === null) return { score: 1, flags: ['failed'] };
 
   const flags: Flag[] = [];
@@ -169,39 +236,38 @@ export function changeBetween(baseline: Answer, replayed: Answer | null): Change
   if (replayedEmpty && !baselineEmpty) flag('empty');
 
   let measure: number;
-  if (baseline.toolCalls.length > 0 || replayed.toolCalls.length > 0) {
-    // the same tools, each as many times, compare as a set: the order of parallel calls means nothing
-    const asSet = sameNames(baseline.toolCalls, replayed.toolCalls);
-    if (baseline.toolCalls.length === 0) flag('unexpected-tool-call');
-    else if (replayed.toolCalls.length === 0) flag('missing-tool-call');
-    else if (!asSet && baseline.toolCalls[0]!.name !== replayed.toolCalls[0]!.name) flag('different-tool');
-    const [a, b] = asSet ? [sortedCalls(baseline.toolCalls), sortedCalls(replayed.toolCalls)] : [baseline.toolCalls, replayed.toolCalls];
-    measure = leafChange(flattenCalls(a), flattenCalls(b));
+  if (mode === 'first-line') {
+    measure = textChange(firstLine(baseline.text), firstLine(replayed.text));
+  } else if (mode === 'tools') {
+    measure = toolChange(baseline, replayed, flag);
+  } else if (mode === 'json') {
+    measure = jsonChange(baseline, replayed, flag) ?? wholeTextChange(baseline, replayed, replayedEmpty, flag);
+  } else if (mode === 'whole') {
+    const text = wholeTextChange(baseline, replayed, replayedEmpty, flag);
+    measure = Math.max(text, toolChange(baseline, replayed, flag));
+  } else if (baseline.toolCalls.length > 0 || replayed.toolCalls.length > 0) {
+    measure = toolChange(baseline, replayed, flag);
   } else {
-    const base = parseStructured(baseline.text);
-    if (base !== undefined) {
-      const next = parseStructured(replayed.text);
-      if (next === undefined) {
-        flag('invalid-json');
-        measure = 1;
-      } else {
-        const a = flatten(base);
-        const b = flatten(next);
-        keyFlags(a, b).forEach(flag);
-        measure = leafChange(a, b);
-      }
-    } else {
-      // only text that reads the same is the same; a change in where whitespace falls still counts
-      measure = normalised(baseline.text) === normalised(replayed.text) ? 0 : Math.max(0.001, orderedChange(tokensOf(baseline.text), tokensOf(replayed.text)));
-      if (!replayedEmpty && baseline.text.length >= MIN_LENGTH_CHARS) {
-        if (replayed.text.length > baseline.text.length * 2) flag('much-longer');
-        else if (replayed.text.length < baseline.text.length / 2) flag('much-shorter');
-      }
-    }
+    measure = jsonChange(baseline, replayed, flag) ?? wholeTextChange(baseline, replayed, replayedEmpty, flag);
   }
   // a change too small to show in three decimals is still not "the same"
   const score = flags.some((f) => SCORES_ONE.has(f)) ? 1 : measure > 0 ? Math.max(0.001, round(measure)) : 0;
   return { score, flags };
+}
+
+const hasTools = (answer: Answer) => answer.toolCalls.length > 0;
+const isJson = (answer: Answer) => answer.text !== '' && parseStructured(answer.text) !== undefined;
+
+/** What the usual rule compares for a prompt, named after its recorded answers: tool calls, JSON fields, or the whole answer. */
+export function usualMode(answers: readonly Answer[]): CompareMode {
+  if (answers.some(hasTools)) return 'tools';
+  if (answers.some(isJson)) return 'json';
+  return 'whole';
+}
+
+/** Which modes can say something about these answers: JSON fields only for JSON, tool calls only where some were made. */
+export function modesFor(answers: readonly Answer[]): Record<CompareMode, boolean> {
+  return { whole: true, 'first-line': true, json: answers.some(isJson), tools: answers.some(hasTools) };
 }
 
 /** Flagged answers first, then the largest change first; ties keep their order. Does not change `rows`. */

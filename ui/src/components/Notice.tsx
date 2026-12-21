@@ -11,17 +11,21 @@ export function Notice({
   level,
   onDismiss,
   announce = true,
+  action,
   children,
 }: {
   level: 'error' | 'info';
   onDismiss?: () => void;
   announce?: boolean;
+  /** A control at the line's right end: what the notice offers to do. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className={`notice ${level}`} role={announce ? (level === 'error' ? 'alert' : 'status') : undefined}>
       <Icon name={level === 'error' ? 'x' : 'pulse'} />
       <div className="text">{children}</div>
+      {action}
       {onDismiss && (
         <Button variant="quiet" onClick={onDismiss}>
           Dismiss

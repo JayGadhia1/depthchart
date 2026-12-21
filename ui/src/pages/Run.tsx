@@ -1,8 +1,10 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { Answer, RunEvent, RunView } from '../../../src/shared/types';
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { Answer, CompareMode, RunEvent, RunView } from '../../../src/shared/types';
 import { api, isNotFound } from '../api';
 import { Blank } from '../components/Blank';
 import { Button } from '../components/Button';
+import { CompareMenu } from '../components/CompareMenu';
+import { cx } from '../components/cx';
 import { DiffText } from '../components/DiffText';
 import { Notice } from '../components/Notice';
 import { Side, SideBySide, SplitPane } from '../components/SplitPane';
@@ -10,9 +12,12 @@ import { Table } from '../components/Table';
 import { Tabs } from '../components/Tabs';
 import { TopBar } from '../components/TopBar';
 import { Verdict } from '../components/Verdict';
+import { changedOf } from '../compare';
+import type { Delta } from '../comparison';
 import { argumentsText } from '../conversation';
-import { callHref, errorText, formatCount, formatSeconds, formatTime, formatUsd, groupHref, plural, providerLabel, runHref, sharedIds, TILDE_NOTE, timeAgo } from '../format';
+import { callHref, errorText, formatSeconds, formatTime, formatUsd, groupHref, percentText, plural, providerLabel, runHref, TILDE_NOTE, timeAgo } from '../format';
 import {
+  answersText,
   carriedNotes,
   cellText,
   cellTitle,
@@ -27,9 +32,10 @@ import {
   progressOf,
   rowMatches,
   rowsOf,
-  summaryParts,
+  summaryRows,
   verdictOf,
   type ChartRow,
+  type Column,
   type Refetcher,
   type RowFilter,
   type RowResult,
@@ -124,6 +130,15 @@ export function Run({ id, callId, event, now }: { id: string; callId?: string; e
 
   const { run } = view;
   const note = endNote(progress);
+  // the prompt's choice: set for the prompt that holds the run's calls, then the view again, from stored answers
+  const chooseCompare = async (mode: CompareMode) => {
+    try {
+      await api.setCompare(run.groupId, mode);
+      refetcher.current?.final();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
   const deleted = deletedNote(view);
   const fast = fastModeNote(view);
   return (
@@ -136,8 +151,7 @@ export function Run({ id, callId, event, now }: { id: string; callId?: string; e
         actions={
           <RunActions
             running={running}
-            done={progress.done}
-            total={progress.total}
+            answers={answersText(run, progress)}
             groupId={run.groupId}
             cancelling={cancel.busy}
             onCancel={() => void stop()}
@@ -149,36 +163,33 @@ export function Run({ id, callId, event, now }: { id: string; callId?: string; e
       {note && <Notice level={note.level}>{note.text}</Notice>}
       {deleted && <Notice level="info">{deleted}</Notice>}
       {fast && <Notice level="info">{fast}</Notice>}
-      <RunGrid key={run.id} view={view} status={progress.status} callId={callId} />
+      <RunGrid key={run.id} view={view} status={progress.status} callId={callId} onCompare={run.groupId === '' ? undefined : chooseCompare} />
     </>
   );
 }
 
 /**
- * The run's actions in the top bar: how far it has got, its prompt, and Cancel while it
- * goes (with a quiet word that the tab is not what keeps it going), or Replay again. A run
- * whose prompt was deleted has an empty group id and no prompt to open or replay.
+ * The run's actions in the top bar: how far it has got (`answers`, from answersText: the answers,
+ * the failures and, while it goes, the requests sent), its prompt, and Cancel while it goes (with
+ * a quiet word that the tab is not what keeps it going), or Replay again. A run whose prompt was
+ * deleted has an empty group id and no prompt to open or replay.
  */
 export function RunActions({
   running,
-  done,
-  total,
+  answers,
   groupId,
   cancelling,
   onCancel,
 }: {
   running: boolean;
-  done: number;
-  total: number;
+  answers: string;
   groupId: string;
   cancelling: boolean;
   onCancel: () => void;
 }) {
   return (
     <>
-      <span className="t3 num">
-        {formatCount(done)} of {plural(total, 'answer')}
-      </span>
+      <span className="t3 num">{answers}</span>
       {groupId === '' ? (
         <span className="t3">Its prompt was deleted.</span>
       ) : (
@@ -213,12 +224,25 @@ const FILTERS: Array<{ id: RowFilter; label: string }> = [
 ];
 
 /** The tabs, the grid and the pane below. Memoised, so that progress events alone do not redraw thousands of rows. */
-export const RunGrid = memo(function RunGrid({ view, status, callId }: { view: RunView; status: RunStatus; callId?: string }) {
+export const RunGrid = memo(function RunGrid({
+  view,
+  status,
+  callId,
+  onCompare,
+}: {
+  view: RunView;
+  status: RunStatus;
+  callId?: string;
+  /** Sets what the prompt compares; absent for a run whose prompt was deleted. */
+  onCompare?: (mode: CompareMode) => void;
+}) {
   const [filter, setFilter] = useState<RowFilter>('all');
   const [shown, setShown] = useState(ROWS_STEP);
   const [col, setCol] = useState(0);
   const body = useRef<HTMLTableSectionElement>(null);
   const columns = useMemo(() => columnsOf(view), [view]);
+  const summary = useMemo(() => summaryRows(view), [view]);
+  const mode = view.compare.mode;
   const rows = useMemo(() => rowsOf(view, status), [view, status]);
   const counts = useMemo(() => filterCounts(rows), [rows]);
   const visible = useMemo(() => rows.filter((row) => rowMatches(row, filter)), [rows, filter]);
@@ -258,39 +282,46 @@ export const RunGrid = memo(function RunGrid({ view, status, callId }: { view: R
   return (
     <>
       {unknownCall && <Notice level="info">That call is not part of this run.</Notice>}
-      <Tabs label="Show" items={tabs} current={filter} onSelect={(id) => setFilter(id as RowFilter)} />
+      <Tabs label="Show" items={tabs} current={filter} onSelect={(id) => setFilter(id as RowFilter)}>
+        {onCompare && <CompareMenu info={view.compare} onChoose={onCompare} />}
+      </Tabs>
       <SplitPane
         below={
           selectedRow &&
-          selected && <Answers view={view} row={selectedRow} col={selected.col} status={status} />
+          selected && <Answers view={view} row={selectedRow} column={columns[selected.col + 1]} status={status} />
         }
       >
-        <Table label="Answers per call" className="grid">
+        {/* fixed widths: each model's column the same, the call taking the rest; past the pane's width it scrolls */}
+        <Table label="Answers per call" className={`grid n${columns.length}`}>
+          <colgroup>
+            <col />
+            {columns.map((_, index) => (
+              <col key={index} className="mc" />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th>Call</th>
               {columns.map((column, index) => (
-                <th key={index} className={column.starter ? 'm st' : 'm'} title={column.provider ?? 'recorded from your app'}>
+                <th key={index} className={column.starter ? 'm st' : 'm'} title={column.title}>
                   {column.model}
-                  {column.named && <span className="t3 prov">{column.provider}</span>}
+                  {column.again ? <span className="again">again</span> : column.named && <span className="t3 prov">{column.provider}</span>}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody ref={body} onKeyDown={onKeyDown}>
-            <tr className="sum">
-              <td>{plural(view.run.callIds.length, 'call')}</td>
-              {columns.map((column, index) => (
-                <td key={index} className="num" title={column.price ?? undefined}>
-                  {summaryParts(column).map((part, i) => (
-                    <Fragment key={i}>
-                      {i > 0 && ' '}
-                      <span className={part.quiet ? 'seg t2' : 'seg'}>{part.text}</span>
-                    </Fragment>
-                  ))}
-                </td>
-              ))}
-            </tr>
+            {summary.map((line, r) => (
+              <tr key={line.label} className={cx('sum', r === 0 && 'first', r === summary.length - 1 && 'last')}>
+                <td title={line.title}>{line.label}</td>
+                {line.cells.map((cell, index) => (
+                  <td key={index} className={cell.quiet ? 't3' : undefined} title={cell.title}>
+                    {cell.text}
+                    <DeltaText delta={cell.delta} />
+                  </td>
+                ))}
+              </tr>
+            ))}
             {visible.length === 0 && (
               <tr>
                 <td colSpan={columns.length + 1} className="none">
@@ -299,7 +330,15 @@ export const RunGrid = memo(function RunGrid({ view, status, callId }: { view: R
               </tr>
             )}
             {visible.slice(0, shown).map((row, r) => (
-              <GridRow key={row.callId} row={row} index={r} selectedCol={selected?.row === r ? selected.col : null} tabbable={selected ? selected.row === r : r === 0} onSelect={select} />
+              <GridRow
+                key={row.callId}
+                row={row}
+                index={r}
+                mode={mode}
+                selectedCol={selected?.row === r ? selected.col : null}
+                tabbable={selected ? selected.row === r : r === 0}
+                onSelect={select}
+              />
             ))}
             {visible.length > shown && (
               <tr className="add-row">
@@ -318,16 +357,30 @@ export const RunGrid = memo(function RunGrid({ view, status, callId }: { view: R
   );
 });
 
+/** A figure's difference from the starter's, after it: `good` cheaper or faster, `bad` dearer or slower. */
+function DeltaText({ delta }: { delta: Delta | null }) {
+  return (
+    delta && (
+      <span className={`delta ${delta.tone}`} title={delta.estimated ? 'Rests on token counts Depth Chart estimated' : undefined}>
+        {delta.text}
+      </span>
+    )
+  );
+}
+
 /** One call's row: what was recorded, then a cell per model, each a button that selects it. */
 function GridRow({
   row,
   index,
+  mode,
   selectedCol,
   tabbable,
   onSelect,
 }: {
   row: ChartRow;
   index: number;
+  /** What the prompt compares, for each cell's title. */
+  mode: CompareMode;
   selectedCol: number | null;
   /** The row whose cell takes the Tab key: the selected one, or the first. */
   tabbable: boolean;
@@ -337,7 +390,7 @@ function GridRow({
     <tr className={selectedCol !== null ? 'on' : undefined}>
       {/* the call keeps at least 240 px; past that the grid scrolls sideways in its pane */}
       <td className="call" title={row.label}>
-        <span>{row.label}</span>
+        {row.label}
       </td>
       <td className="t3">{row.deleted ? 'deleted' : row.recorded === 'not readable' ? 'not readable' : 'recorded'}</td>
       {row.cells.map((cell, c) => {
@@ -350,7 +403,7 @@ function GridRow({
               data-cell={`${index}-${c}`}
               tabIndex={tabbable && (selectedCol ?? 0) === c ? 0 : -1}
               aria-pressed={selectedCol === c}
-              title={cellTitle(cell)}
+              title={cellTitle(cell, mode)}
               onClick={() => onSelect(index, c, false)}
             >
               <Verdict tone={cell.tone}>{text}</Verdict>
@@ -362,15 +415,19 @@ function GridRow({
   );
 }
 
-/** The starter's answer and the selected model's, side by side, with the words that changed marked. */
-function Answers({ view, row, col, status }: { view: RunView; row: ChartRow; col: number; status: RunStatus }) {
+/**
+ * The starter's answer and the selected model's, side by side, with the words that changed
+ * marked. The starter replayed on itself is headed "again". Compared on the first line, only
+ * that line is marked; the rest of each answer is set quieter and left unmarked.
+ */
+function Answers({ view, row, column, status }: { view: RunView; row: ChartRow; column: Column | undefined; status: RunStatus }) {
   const recorded = view.rows.find((r) => r.callId === row.callId);
-  const target = view.targets[col];
-  if (!recorded || !target) return null;
+  const target = column?.target == null ? undefined : view.targets[column.target];
+  if (!recorded || !target || !column) return null;
   const result = recorded.results.find((r) => r.targetId === target.target.id);
   const baseline = recorded.baseline;
   const starterModel = view.baseline.model ?? 'Recorded model';
-  const named = sharedIds(view.baseline.model, view.targets.map((t) => t.target))[col];
+  const firstLine = view.compare.mode === 'first-line';
   return (
     <SideBySide label="Answers side by side">
       <Side
@@ -382,7 +439,7 @@ function Answers({ view, row, col, status }: { view: RunView; row: ChartRow; col
         aside={row.deleted ? undefined : <a href={callHref(row.callId)}>Open the call</a>}
       >
         {baseline ? (
-          <AnswerBody answer={baseline} other={result?.answer ?? null} side="from" />
+          <AnswerBody answer={baseline} other={result?.answer ?? null} side="from" firstLine={firstLine} />
         ) : (
           <p className="answer t3">
             {row.deleted ? 'The recording was deleted after the run, so the answer beside it is not marked.' : 'The recorded answer could not be read, so the answer beside it is not marked.'}
@@ -391,11 +448,18 @@ function Answers({ view, row, col, status }: { view: RunView; row: ChartRow; col
       </Side>
       <Side
         head={
-          <>
-            <span className="mono">{target.target.model}</span>
-            {named && <span className="t3 prov">{providerLabel(target.target.provider)}</span>}
-            replayed
-          </>
+          column.again ? (
+            <>
+              <span className="mono">{target.target.model}</span>
+              <span className="again">again</span>
+            </>
+          ) : (
+            <>
+              <span className="mono">{target.target.model}</span>
+              {column.named && <span className="t3 prov">{providerLabel(target.target.provider)}</span>}
+              replayed
+            </>
+          )
         }
         aside={
           result && result.status !== 'cannot-replay'
@@ -403,24 +467,45 @@ function Answers({ view, row, col, status }: { view: RunView; row: ChartRow; col
             : undefined
         }
       >
-        <TargetAnswer result={result} baseline={baseline} status={status} />
+        <TargetAnswer result={result} baseline={baseline} status={status} mode={view.compare.mode} />
       </Side>
     </SideBySide>
   );
 }
 
 /**
+ * A text cut after its first line that is not blank: that line (with whatever blank lines come
+ * before it), and the rest. The rest is empty when the text has one line.
+ */
+function splitFirstLine(text: string): { head: string; rest: string } {
+  const match = text.match(/^(\s*[^\r\n]*)([\s\S]*)$/);
+  return match ? { head: match[1], rest: match[2] } : { head: text, rest: '' };
+}
+
+/**
  * An answer as text and tool calls. `other` is the answer it is compared with: on the
  * starter's side the words the other left out are marked, on the replayed side the
- * words it added.
+ * words it added. With `firstLine`, only the first line is compared and marked; the rest
+ * is set quieter.
  */
-function AnswerBody({ answer, other, side }: { answer: Answer; other: Answer | null; side: 'from' | 'to' }) {
+function AnswerBody({ answer, other, side, firstLine = false }: { answer: Answer; other: Answer | null; side: 'from' | 'to'; firstLine?: boolean }) {
   const empty = answer.text === '' && answer.toolCalls.length === 0;
+  const text = () => {
+    if (!other) return <p className="answer">{answer.text}</p>;
+    if (!firstLine) return <DiffText side={side} {...pair(answer.text, other.text, side)} />;
+    const mine = splitFirstLine(answer.text);
+    const theirs = splitFirstLine(other.text);
+    return (
+      <p className="answer">
+        <DiffText inline side={side} {...pair(mine.head, theirs.head, side)} />
+        {mine.rest !== '' && <span className="rest">{mine.rest}</span>}
+      </p>
+    );
+  };
   return (
     <>
       {empty && <p className="answer t3">(empty answer)</p>}
-      {answer.text !== '' &&
-        (other ? <DiffText side={side} {...pair(answer.text, other.text, side)} /> : <p className="answer">{answer.text}</p>)}
+      {answer.text !== '' && text()}
       {answer.toolCalls.length > 0 && (
         <div className="lines">
           {answer.toolCalls.map((call, i) => {
@@ -446,17 +531,24 @@ function AnswerBody({ answer, other, side }: { answer: Answer; other: Answer | n
 const pair = (shown: string, other: string, side: 'from' | 'to') => (side === 'from' ? { from: shown, to: other } : { from: other, to: shown });
 
 /** The selected model's answer, or why there is none, then its flags, reasons and notes as plain lines. */
-function TargetAnswer({ result, baseline, status }: { result: RowResult | undefined; baseline: Answer | null; status: RunStatus }) {
+function TargetAnswer({ result, baseline, status, mode }: { result: RowResult | undefined; baseline: Answer | null; status: RunStatus; mode: CompareMode }) {
   if (!result) return <p className="answer t3">{missingAnswerText(status)}</p>;
   const verdict = verdictOf(result, status);
   const { dropped, set } = carriedNotes(result.notCarriedOver);
+  const firstLine = mode === 'first-line' && (verdict.tone === 'same' || verdict.tone === 'differs');
   return (
     <>
-      {result.answer && <AnswerBody answer={result.answer} other={baseline} side="to" />}
+      {result.answer && <AnswerBody answer={result.answer} other={baseline} side="to" firstLine={mode === 'first-line'} />}
       <div className="lines">
         <p>
           <Verdict tone={verdict.tone}>{verdict.label}</Verdict>
           {verdict.flags.length > 0 && <span className="t2">: {verdict.flags.join(', ')}</span>}
+          {verdict.share !== undefined && (
+            <span className="t2">
+              , {percentText(verdict.share)} {changedOf(mode)}
+            </span>
+          )}
+          {firstLine && <span className="t2">{verdict.share === undefined ? ' on the first line' : ''}; the rest is not compared</span>}
         </p>
         {result.status === 'cannot-replay' && <p>Not replayed: {result.reason ?? 'no reason was given'}.</p>}
         {result.status === 'error' && <p className="bad">Failed: {result.reason ?? 'no reason was given'}.</p>}

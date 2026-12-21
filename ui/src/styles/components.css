@@ -5,12 +5,12 @@
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--edge); background: var(--bg); font-weight: 500; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--btn); border-color: var(--btn); color: var(--btn-text); } .btn.primary:hover { opacity: .88; }
-.btn.quiet { border-color: transparent; color: var(--text-2); } .btn.quiet:hover { color: var(--text); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--text-2); } .btn.quiet:hover { color: var(--text); background: var(--hover); }
 .btn.icon { width: 28px; padding: 0; justify-content: center; }
 /* unavailable (disabled), or only waiting on a request (aria-disabled, which keeps the focus) */
 .btn:disabled, .btn[aria-disabled="true"] { cursor: not-allowed; opacity: .5; }
 .btn:disabled:hover, .btn[aria-disabled="true"]:hover { background: var(--bg); }
-.btn.quiet:disabled:hover, .btn.quiet[aria-disabled="true"]:hover { color: var(--text-2); }
+.btn.quiet:disabled:hover, .btn.quiet[aria-disabled="true"]:hover { color: var(--text-2); background: transparent; }
 .btn.primary:disabled:hover, .btn.primary[aria-disabled="true"]:hover { background: var(--btn); opacity: .5; }
 
 /* A row of controls in one frame: a provider and a model id, say. */
@@ -39,7 +39,7 @@ td.wide { width: 99%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rank { width: 22px; display: inline-block; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .starter { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; font-size: 12px; color: var(--accent); } .starter svg.i { width: 12px; height: 12px; fill: currentColor; stroke: none; }
 .meter { display: inline-block; vertical-align: middle; width: 96px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--line-2); margin-right: 10px; }
-.meter .a { fill: var(--bar-same); } .meter .b { fill: var(--bar-differs); } .meter .c { fill: var(--bar-flag); } .meter .d { fill: var(--bar-fail); }
+.meter .a { fill: var(--bar-same); }
 .v { display: inline-flex; align-items: center; gap: 5px; } .v svg.i { width: 13px; height: 13px; stroke-width: 1.8; }
 /* not replayed, not measured, waiting: grey like "same", and measured on the selected cell like it */
 .v.same { color: var(--same); } .v.differs { color: var(--differs); } .v.flag { color: var(--flag); } .v.fail { color: var(--fail); } .v.none { color: var(--same); }
@@ -51,15 +51,45 @@ td.cur { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-w
 .grid td.cell { padding-top: 0; padding-bottom: 0; }
 .grid th.m { font-family: var(--mono); font-weight: 500; color: var(--text-2); } .grid th.m.st { color: var(--text); }
 /* a model's provider, after its id where another model shares that id: a quiet word, not code */
-.prov { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; } .diff-head .prov { margin-left: 0; }
-.grid .sum td { height: 30px; font-size: 12px; color: var(--text-2); background: var(--side); }
-/* In a narrow window the summary wraps between its parts, never inside one, and the call
-   keeps a block at least 240 px wide, which the table must make room for: when the columns
-   still do not fit, the grid scrolls sideways in its pane instead of squeezing the call. */
-.grid .sum td { white-space: normal; padding-top: 4px; padding-bottom: 4px; line-height: 1.35; }
-.grid .sum .seg { white-space: nowrap; }
-.grid td.call { width: 99%; }
-.grid td.call > span { display: block; width: 240px; min-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.prov { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; } .diff-head .prov, .diff-head .again { margin-left: 0; }
+/* The run grid: fixed columns, each model's 188 px wide, the call taking the rest and at least
+   240 px of it (the table's least width, by how many columns it has); past the pane's width it
+   scrolls sideways inside the pane. A long header or call ends in an ellipsis, whole in its title. */
+.grid { table-layout: fixed; }
+.grid col.mc { width: 188px; }
+.grid.n2 { min-width: 616px; } .grid.n3 { min-width: 804px; } .grid.n4 { min-width: 992px; } .grid.n5 { min-width: 1180px; }
+.grid th.m, .grid td.call { overflow: hidden; text-overflow: ellipsis; }
+.grid td.cell { overflow: hidden; }
+/* the summary: labelled rows, one figure per cell, a hairline only under the last */
+.grid .sum td { height: 26px; font-size: 12px; color: var(--text); background: var(--side); border-bottom-color: transparent; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.grid .sum td:first-child, .grid .sum td.t3 { color: var(--text-3); }
+.grid .sum.first td { height: 30px; padding-top: 4px; }
+.grid .sum.last td { height: 30px; padding-bottom: 4px; border-bottom-color: var(--line); }
+/* the starter replayed on itself: "again", a quiet word after its id, where another model's provider would be */
+.again { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; color: var(--text-3); }
+/* a prompt of calls the folder came with, not this machine: "not recorded here", a quiet word after its name */
+.not-here { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+/* in a table cell that cuts its text short, the name is cut and the quiet words stay whole */
+td .named { display: flex; align-items: baseline; min-width: 0; } td .named > a { min-width: 0; overflow: hidden; text-overflow: ellipsis; } td .named .not-here { flex: none; }
+.goto-list .row .not-here { flex: none; margin-left: 0; } .goto-list .row[aria-selected="true"] .not-here { color: var(--text-2); }
+/* in a narrow window the name keeps the line, and the quiet words go under it, never clipped */
+@media (max-width: 640px) {
+  /* the list of prompts keeps room for a name; the table scrolls sideways instead */
+  td.wide.prompt { min-width: 12em; max-width: 16em; }
+  td .named { flex-wrap: wrap; min-width: 12em; }
+  td .named > a { flex: 1 1 100%; }
+  td .named .not-here { margin-left: 0; }
+}
+/* in the Models tab it is the line the others are read against: under the starter, unranked, a stronger hairline under it */
+tr.ref td { color: var(--text-2); border-bottom-color: var(--line-2); }
+tr.ref td .mono { color: var(--text-2); }
+/* the next step on a prompt nothing has been replayed on */
+tr.next td { color: var(--text-2); } tr.next .mono { color: var(--text-2); } tr.next .btn { height: 26px; }
+/* A table wider than its pane: the pane scrolls sideways, and the edge where it is cut fades
+   (Table.tsx marks it), so it is plain that there is more. */
+.pane.cut-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+.pane.cut-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+.pane.cut-l.cut-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 /* what a table says when it has no rows, or none that match */
 td.none { color: var(--text-3); }
 /* one quiet line under a table: what a ~ on it means */
@@ -78,6 +108,8 @@ pre { margin: 0; padding: 10px 12px; background: var(--code); border: 1px solid 
 .diff-head a { color: var(--text-2); } .diff-head a:hover { color: var(--text); }
 /* model answers keep their own line breaks */
 .answer { padding: 14px 16px 20px; font-size: 13.5px; line-height: 1.65; max-width: 68ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* compared on the first line: the rest of each answer is set quieter and not marked */
+.answer .rest { color: var(--text-3); }
 /* added words are underlined as well as tinted, so the mark does not rest on colour alone */
 ins { text-decoration: underline; text-decoration-color: var(--add-ink); text-decoration-thickness: 1px; text-underline-offset: 2px; background: var(--add); color: var(--add-ink); border-radius: 2px; padding: 1px 0; }
 del { text-decoration: line-through; background: var(--del); color: var(--del-ink); border-radius: 2px; padding: 1px 0; }
@@ -87,7 +119,8 @@ del { text-decoration: line-through; background: var(--del); color: var(--del-in
 
 /* ---------- dialog and menu: the only things that float ---------- */
 .scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: start center; padding-top: 12vh; z-index: 10; overflow-y: auto; }
-.dialog { width: 640px; max-width: calc(100vw - 32px); margin-bottom: 32px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+.dialog { width: 640px; max-width: calc(100vw - 32px); margin-bottom: 32px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); }
+.dialog.confirm { width: 480px; }
 .dialog h2 { margin: 0; padding: 14px 16px 2px; font-size: 14px; font-weight: 600; } .dialog .sub { margin: 0; padding: 0 16px 12px; color: var(--text-2); }
 .dialog .rows { display: grid; gap: 8px; padding: 0 16px 14px; }
 .dialog .rows > .btn { justify-self: start; }
@@ -104,7 +137,42 @@ del { text-decoration: line-through; background: var(--del); color: var(--del-in
 .est td.mono { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 /* the quiet lines under it, one per fact, set close together as secondary text */
 .est-notes { padding-bottom: 6px; } .est-notes .line.t3 { padding-bottom: 6px; font-size: 12px; }
-.dialog .foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--side); } .dialog .foot .note { flex: 1; font-size: 12px; color: var(--text-3); }
+/* in sight: the worst case; folded under "How this is estimated": the rest of the fine print */
+.worst { margin: 0; padding: 4px 16px 6px; font-size: 12px; color: var(--text-2); }
+.how { padding: 0 16px 12px; }
+.how summary { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; font-size: 12px; color: var(--text-3); cursor: pointer; list-style: none; border-radius: 4px; }
+.how summary::-webkit-details-marker { display: none; }
+.how summary:hover { color: var(--text-2); }
+.how summary svg.i { width: 12px; height: 12px; transition: transform .12s; }
+.how[open] summary svg.i { transform: rotate(90deg); }
+.how p { margin: 6px 0 0; font-size: 12px; color: var(--text-3); }
+/* a checkbox in the app's manner: the main button's colours when ticked */
+.check { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.check input { appearance: none; -webkit-appearance: none; display: grid; place-items: center; flex: none; width: 14px; height: 14px; margin: 0; border: 1px solid var(--edge); border-radius: 4px; background: var(--bg); cursor: pointer; }
+.check input:checked { background: var(--btn); border-color: var(--btn); }
+.check input:checked::after { content: ""; width: 7px; height: 3.5px; border: solid var(--btn-text); border-width: 0 0 1.6px 1.6px; transform: translateY(-1px) rotate(-45deg); }
+.check .t3 { font-size: 12px; }
+/* the model picker: a known model's price inside its field, and the suggestions under it, floating */
+.field .price { flex: none; padding: 0 8px; font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.combo { position: relative; }
+.sugg { position: absolute; left: 0; right: 0; top: 34px; z-index: 30; max-height: 336px; overflow-y: auto; padding: 4px; background: var(--raised); border-radius: 8px; box-shadow: var(--shadow); }
+.sugg[hidden] { display: none; }
+.sg-h { display: flex; align-items: center; gap: 12px; height: 26px; padding: 0 8px; font-size: 12px; color: var(--text-3); }
+.sg-h b { font-weight: 500; color: var(--text-2); }
+.sg-r { display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 8px; border-radius: 6px; color: var(--text-2); cursor: pointer; }
+.sg-r:hover { background: var(--hover); }
+.sg-r.on { background: var(--sel); }
+.sg-r .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); } .sg-r .mono b { font-weight: 700; }
+.sg-r .pr, .sg-h .pr { flex: none; margin-left: auto; width: 128px; text-align: right; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.sg-r .dl, .sg-h .dl { flex: none; width: 64px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* on the raised list the selection is darker than on the page, so the quiet price steps up one */
+.sg-r.on .pr { color: var(--text-2); }
+.sg-r .starter { margin-left: 0; }
+.sg-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.sg-foot { display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 8px; font-size: 12px; color: var(--text-3); } .sg-foot .sp { flex: 1; }
+/* a key the estimate waits for says so beside its field, a shade stronger than the hint */
+.labelled__hint.waits { color: var(--text-2); }
+.dialog .foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--side); border-radius: 0 0 10px 10px; } .dialog .foot .note { flex: 1; font-size: 12px; color: var(--text-3); }
 /* a provider's key, asked for where it is missing */
 .keyrow { display: flex; align-items: center; gap: 8px; } .keyrow .field { flex: 1; } .keyrow .t3 { white-space: nowrap; }
 
@@ -120,6 +188,7 @@ del { text-decoration: line-through; background: var(--del); color: var(--del-in
 .goto-empty { margin: 0; padding: 12px 16px 16px; color: var(--text-3); }
 /* the input keeps the focus; the frame shows it */
 .goto-input:focus-within { box-shadow: inset 0 -2px 0 var(--accent); }
+
 
 /* The menu is fixed, so the top bar (which scrolls sideways on a narrow screen) cannot clip
    it, and the browser places it from its button's box (CSS anchor positioning: the code may
@@ -140,15 +209,27 @@ del { text-decoration: line-through; background: var(--del); color: var(--del-in
 .menu-pop button:hover, .menu-pop button:focus-visible { background: var(--hover); color: var(--text); }
 .menu-pop button:focus-visible { outline-offset: -2px; }
 
+/* What a prompt compares: a quiet label and choice at the right of a tab row. Its menu anchors
+   to its own button (--cmp), not to the top bar's More (--more). */
+.cmp-l { font-size: 12px; color: var(--text-3); }
+.menu.cmp > button { anchor-name: --cmp; height: 26px; padding: 0 6px 0 8px; gap: 4px; }
+.menu.cmp > button svg.i { width: 12px; height: 12px; color: var(--text-3); }
+.menu.cmp .menu-pop { position-anchor: --cmp; width: 280px; }
+.menu-pop .ck { display: inline-flex; width: 14px; margin-right: 8px; flex: none; color: var(--text); }
+.menu-pop .aside { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.menu-pop button:hover .aside, .menu-pop button:focus-visible .aside { color: var(--text-2); }
+.menu-pop button:disabled { color: var(--text-3); cursor: default; } .menu-pop button:disabled:hover { background: transparent; color: var(--text-3); }
+
 /* ---------- nothing yet ---------- */
 .blank { margin: auto; width: 520px; max-width: calc(100% - 32px); padding: 24px 0 64px; }
 .blank h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; } .blank p { margin: 0 0 16px; color: var(--text-2); }
 .blank .line { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .blank .line pre { flex: 1; padding: 7px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .blank .wait { display: flex; align-items: center; gap: 8px; margin-top: 16px; color: var(--text-2); } .blank .wait .dot { animation: blink 1.6s steps(2, jump-none) infinite; }
+.blank p.tip { margin: 12px 0 0; font-size: 12px; } .blank code { font: 12px var(--mono); }
 @keyframes blink { 50% { opacity: .3; } }
 
 /* ---------- small screens ---------- */
 @media (max-width: 900px) {
   .diff { grid-template-columns: minmax(0, 1fr); height: auto; } .diff > div + div { border-left: 0; border-top: 1px solid var(--line); }
 }
-@media (prefers-reduced-motion: reduce) { .blank .wait .dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .blank .wait .dot { animation: none; } .how summary svg.i { transition: none; } }

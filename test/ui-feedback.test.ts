@@ -19,6 +19,7 @@ const state: AppState = {
   baseUrls: { openai: 'http://127.0.0.1:4664/openai/v1', anthropic: 'http://127.0.0.1:4664/anthropic' },
   upstreams: { openai: 'https://api.openai.com/v1', anthropic: 'https://api.anthropic.com', google: 'https://generativelanguage.googleapis.com/v1beta' },
   calls: 12,
+  fromRepository: 0,
   bytes: 4096,
   version: '0.2.1',
 };

@@ -18,6 +18,48 @@ export async function tmpDir(): Promise<string> {
   return realpath(await mkdtemp(join(tmpdir(), 'depthchart-test-')));
 }
 
+/** Sets an environment variable, or removes it for `undefined` (assigning undefined would store the word). */
+function setEnv(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+/**
+ * Points the user's config folder at `dir`, where Depth Chart looks for it on every system:
+ * XDG_CONFIG_HOME, and APPDATA on Windows. Returns what puts both back.
+ */
+export function configFolderAt(dir: string): () => void {
+  const was = { xdg: process.env.XDG_CONFIG_HOME, appdata: process.env.APPDATA };
+  process.env.XDG_CONFIG_HOME = dir;
+  process.env.APPDATA = dir;
+  return () => {
+    setEnv('XDG_CONFIG_HOME', was.xdg);
+    setEnv('APPDATA', was.appdata);
+  };
+}
+
+/**
+ * Makes `home` the user's home folder (HOME, and USERPROFILE on Windows), with no config folder
+ * named, so Depth Chart takes its default one in it: `configDir`, ~/.config/depthchart, or
+ * %USERPROFILE%\AppData\Roaming\depthchart on Windows. `restore` puts everything back.
+ */
+export function homeAt(home: string): { configDir: string; restore: () => void } {
+  const was = { home: process.env.HOME, profile: process.env.USERPROFILE, xdg: process.env.XDG_CONFIG_HOME, appdata: process.env.APPDATA };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  delete process.env.XDG_CONFIG_HOME;
+  delete process.env.APPDATA;
+  return {
+    configDir: process.platform === 'win32' ? join(home, 'AppData', 'Roaming', 'depthchart') : join(home, '.config', 'depthchart'),
+    restore: () => {
+      setEnv('HOME', was.home);
+      setEnv('USERPROFILE', was.profile);
+      setEnv('XDG_CONFIG_HOME', was.xdg);
+      setEnv('APPDATA', was.appdata);
+    },
+  };
+}
+
 /** Polls every 20 ms and resolves with the first truthy value. */
 export async function waitFor<T>(fn: () => T | Promise<T>, timeoutMs = 2000): Promise<NonNullable<T>> {
   const deadline = Date.now() + timeoutMs;

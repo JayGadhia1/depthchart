@@ -1,4 +1,5 @@
 import { formatCount, groupHref, runHref, shortAgo, type HashHref } from './format.js';
+import { promptLabel } from './prompt.js';
 
 /** One place "Go to prompt or run" can take you. */
 export interface GoToItem {
@@ -8,6 +9,8 @@ export interface GoToItem {
   href: HashHref;
   /** A prompt's call count, or how long ago a run started. */
   meta: string;
+  /** A prompt of calls the folder came with: its name is followed by a quiet "not recorded here". */
+  notHere?: true;
 }
 
 /**
@@ -42,13 +45,16 @@ function rank(name: string, needle: string): number {
  * runs newest first). With nothing typed, every prompt then every run.
  */
 export function goToResults(
-  prompts: ReadonlyArray<{ id: string; name: string; calls: number }>,
+  prompts: ReadonlyArray<{ id: string; name: string; calls: number; fromRepository?: true }>,
   runs: ReadonlyArray<{ id: string; groupName: string; createdAt: string }>,
   query: string,
   now: Date,
 ): GoToItem[] {
   const items: GoToItem[] = [
-    ...prompts.map((p): GoToItem => ({ kind: 'prompt', id: p.id, name: p.name, href: groupHref(p.id), meta: `${formatCount(p.calls)} ${p.calls === 1 ? 'call' : 'calls'}` })),
+    ...prompts.map((p): GoToItem => {
+      const { name, notHere } = promptLabel(p);
+      return { kind: 'prompt', id: p.id, name, href: groupHref(p.id), meta: `${formatCount(p.calls)} ${p.calls === 1 ? 'call' : 'calls'}`, ...(notHere && { notHere: true as const }) };
+    }),
     ...runs.map((r): GoToItem => ({ kind: 'run', id: r.id, name: r.groupName, href: runHref(r.id), meta: shortAgo(r.createdAt, now) })),
   ];
   const needle = query.trim().toLocaleLowerCase();
