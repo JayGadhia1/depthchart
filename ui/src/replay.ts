@@ -1,5 +1,6 @@
-import type { Estimate, KeySources, TargetProvider } from '../../src/shared/types.js';
-import { formatCount, formatUsd, modelInText, plural, providerLabel, sharedIds } from './format.js';
+import type { CallSummary, Estimate, KeySources, PricedModel, TargetProvider } from '../../src/shared/types.js';
+import { costDelta, type Delta } from './comparison.js';
+import { formatCount, formatUsd, isAgain, modelInText, plural, providerLabel, sharedIds, type StarterModel } from './format.js';
 
 // The server's limits (src/replay/engine.ts). It checks them again; these let the page say so before
 // asking. test/ui-replay.test.ts compares each with the server's.
@@ -47,6 +48,20 @@ export function targetErrors(drafts: TargetDraft[]): Array<string | undefined> {
     return undefined;
   });
 }
+
+/**
+ * Whether the dialog offers to replay on the starter again: there is a starter, and no row
+ * names it already (a row that does is the baseline itself).
+ */
+export const againShown = (rows: readonly TargetDraft[], starter: StarterModel | null): boolean =>
+  starter !== null && !rows.some((row) => targetKey(row.provider, row.model) === targetKey(starter.provider, starter.model));
+
+/**
+ * The models a run replays on: the rows, then the starter again when it is ticked and offered.
+ * It is an ordinary target from here on: in the selection's key, the estimate and the run.
+ */
+export const targetsOf = (rows: readonly TargetDraft[], starter: StarterModel | null, again: boolean): TargetDraft[] =>
+  again && starter !== null && againShown(rows, starter) ? [...rows, { provider: starter.provider, model: starter.model }] : [...rows];
 
 /** Equal for two selections that would send the same run. An estimate is good only for the key it was made for. */
 export const selectionKey = (selection: Selection) =>
@@ -267,10 +282,10 @@ const dayText = (iso: string) => {
 
 type PerTarget = Estimate['perTarget'][number];
 
-/** How a sentence names each model: by its id, with its provider where two share one. */
-function names(perTarget: PerTarget[]): (t: PerTarget) => string {
+/** How a sentence names each model: by its id, with "again" for the starter's own, and its provider where two share one. */
+function names(perTarget: PerTarget[], starter: StarterModel | null = null): (t: PerTarget) => string {
   const shared = sharedIds(null, perTarget.map((t) => t.target));
-  return (t) => modelInText(t.target, shared[perTarget.indexOf(t)]);
+  return (t) => modelInText(t.target, shared[perTarget.indexOf(t)], isAgain(t.target, starter));
 }
 
 /**
@@ -284,9 +299,9 @@ function priceSource(t: PerTarget): { where: string; label: string | null } | nu
   return { where: 'depthchart/prices.json', label };
 }
 
-/** Where the estimate's prices came from, each source named once (with its models, when there are several), and the models that have none. */
-export function priceSources(estimate: Estimate): string {
-  const model = names(estimate.perTarget);
+/** Where the estimate's prices came from, and the models that have none, as two sentences; each empty when there is nothing to say. */
+function priceSentences(estimate: Estimate, starter: StarterModel | null = null): { sources: string; unpriced: string } {
+  const model = names(estimate.perTarget, starter);
   const sources = new Map<string, string[]>();
   for (const t of estimate.perTarget) {
     const source = priceSource(t);
@@ -297,65 +312,105 @@ export function priceSources(estimate: Estimate): string {
   // "…, not checked, for a" when the sources differ; "…, not checked." when there is one
   const named = [...sources].map(([name, models]) => (sources.size === 1 ? name.replace(/,$/, '') : `${name} for ${joinNames(models)}`));
   const unpriced = estimate.perTarget.filter((t) => t.costUsd === null).map(model);
-  return [
-    ...(named.length > 0 ? [`Prices from ${named.join('; ')}.`] : []),
-    ...(unpriced.length > 0 ? [`None on file for ${joinNames(unpriced)}: add it to depthchart/prices.json.`] : []),
-  ].join(' ');
+  return {
+    sources: named.length > 0 ? `Prices from ${named.join('; ')}.` : '',
+    unpriced: unpriced.length > 0 ? `None on file for ${joinNames(unpriced)}: add it to depthchart/prices.json.` : '',
+  };
+}
+
+/** Where the estimate's prices came from, each source named once (with its models, when there are several), and the models that have none. */
+export function priceSources(estimate: Estimate): string {
+  const { sources, unpriced } = priceSentences(estimate);
+  return [sources, unpriced].filter(Boolean).join(' ');
 }
 
 /** Said under an estimate with a figure marked ~: here a count can be estimated for more reasons than elsewhere. */
 export const ESTIMATE_TILDE_NOTE =
   '~ marks a cost built on token counts Depth Chart estimated: where the provider reported none, where the request holds more than was recorded, or where an image or a document is assumed.';
 
-/** The worst case: what each priced model would cost if every answer ran to its output limit, or that nothing bounds it. */
-function worstCase(perTarget: PerTarget[]): string[] {
+/**
+ * The worst case: what the priced models would cost if every answer ran to its output limit,
+ * and that nothing bounds a model whose calls set no limit. `total` is the line kept in sight:
+ * the whole figure, or, while some priced model has no bound, each bounded model's figure by
+ * name (a total of only some would read as the whole). `each` is every model's own figure, for
+ * the fold, when there are several and the total stands for them. `open` says which models
+ * nothing bounds; `assumed`, what the counts and the worst case assume (images, documents,
+ * prices above the base rate), each said once.
+ */
+function worstCase(perTarget: PerTarget[], starter: StarterModel | null): { total: string | null; each: string | null; open: string[]; assumed: string[] } {
   const several = perTarget.length > 1;
-  const name = names(perTarget);
+  const name = names(perTarget, starter);
   const once = (notes: Array<string | null>) => [...new Set(notes.filter((note): note is string => note !== null))];
-  const lines: string[] = [];
   const bounded = perTarget.filter((t) => t.upToUsd !== null);
-  if (bounded.length > 0) {
-    // A PDF whose pages no provider's count vouches for counts the most pages a provider accepts,
-    // so the worst case can sit far above the expected figure: how much of it that is goes with it.
-    const pdfs = (t: PerTarget) =>
-      t.pdfDocuments > 0 && t.pdfAllowanceUsd !== null ? `of which ${formatUsd(t.pdfAllowanceUsd, t.estimated)} allows for ${plural(t.pdfDocuments, 'PDF')}` : null;
-    const each = bounded.map((t) => {
-      const figure = `${formatUsd(t.upToUsd, t.estimated)}${several ? ` on ${name(t)}` : ''}`;
-      const of = pdfs(t);
-      return of === null ? figure : several ? `${figure} (${of})` : `${figure}, ${of},`;
-    });
-    lines.push(`Up to ${joinNames(each)} if every answer runs to its output limit.`);
-  }
-  // what the counts and the worst case assume, right after it: images, documents, and prices above the base rate
-  lines.push(...once(perTarget.map((t) => t.imageNote)), ...once(perTarget.map((t) => t.documentNote)), ...once(perTarget.flatMap((t) => t.ceilingNotes)));
   // models with no price have no cost to bound
-  const open = new Map<number, string[]>();
-  for (const t of perTarget) if (t.noOutputLimit > 0 && t.costUsd !== null) open.set(t.noOutputLimit, [...(open.get(t.noOutputLimit) ?? []), name(t)]);
-  for (const [calls, models] of open) {
+  const unbounded = perTarget.filter((t) => t.noOutputLimit > 0 && t.costUsd !== null);
+  // A PDF whose pages no provider's count vouches for counts the most pages a provider accepts,
+  // so the worst case can sit far above the expected figure: how much of it that is goes with it.
+  const pdfs = (t: PerTarget) =>
+    t.pdfDocuments > 0 && t.pdfAllowanceUsd !== null ? `of which ${formatUsd(t.pdfAllowanceUsd, t.estimated)} allows for ${plural(t.pdfDocuments, 'PDF')}` : null;
+  const figures = bounded.map((t) => {
+    const figure = `${formatUsd(t.upToUsd, t.estimated)}${several ? ` on ${name(t)}` : ''}`;
+    const of = pdfs(t);
+    return of === null ? figure : several ? `${figure} (${of})` : `${figure}, ${of},`;
+  });
+  let total: string | null = null;
+  let each: string | null = null;
+  if (bounded.length > 0 && (!several || unbounded.length > 0)) {
+    total = `Up to ${joinNames(figures)} if every answer runs to its output limit.`;
+  } else if (bounded.length > 0) {
+    const sum = bounded.reduce((n, t) => n + (t.upToUsd ?? 0), 0);
+    total = `Up to ${formatUsd(sum, bounded.some((t) => t.estimated))} if every answer runs to its output limit.`;
+    each = `Up to ${joinNames(figures)}.`;
+  }
+  const open: string[] = [];
+  const byCount = new Map<number, string[]>();
+  for (const t of unbounded) byCount.set(t.noOutputLimit, [...(byCount.get(t.noOutputLimit) ?? []), name(t)]);
+  for (const [calls, models] of byCount) {
     const which = several ? `${joinNames(models)}: ` : '';
     const whose = models.length > 1 ? 'each model’s' : 'the model’s';
-    lines.push(`${which}${plural(calls, 'call')} ${calls === 1 ? 'sets' : 'set'} no output limit, so the cost has no upper bound short of ${whose} own maximum.`);
+    open.push(`${which}${plural(calls, 'call')} ${calls === 1 ? 'sets' : 'set'} no output limit, so the cost has no upper bound short of ${whose} own maximum.`);
   }
-  return lines;
+  const assumed = [...once(perTarget.map((t) => t.imageNote)), ...once(perTarget.map((t) => t.documentNote)), ...once(perTarget.flatMap((t) => t.ceilingNotes))];
+  return { total, each, open, assumed };
+}
+
+/** The quiet lines under an estimate: those kept in sight, and those folded under "How this is estimated". */
+export interface EstimateNoteLines {
+  shown: string[];
+  folded: string[];
 }
 
 /**
- * The quiet lines under the estimate, one per fact that applies: where the prices came
- * from, the worst case, the most requests with retries, what ~ means, what was assumed
- * about images and documents, and where the counts came from.
+ * The quiet lines under the estimate, one per fact that applies. In sight: the worst case,
+ * and anything that must not be missed: a price from depthchart/prices.json that is not checked
+ * or is lower than Depth Chart's, a model with no price, calls that set no output limit, and
+ * what ~ means when a figure carries one. Folded: where trusted prices came from, each
+ * model's own worst case, what the counts assume (images, documents, the tokenizer allowance,
+ * prices above the base rate), the most requests with retries, counts taken from the request,
+ * and calls from kept cases. `starter` names the starter's own replay "again".
  */
-export function estimateNotes(estimate: Estimate): string[] {
+export function estimateNotes(estimate: Estimate, starter: StarterModel | null = null): EstimateNoteLines {
   const { perTarget } = estimate;
-  const sources = priceSources(estimate);
-  return [
-    ...(sources ? [sources] : []),
-    ...worstCase(perTarget),
+  const { sources, unpriced } = priceSentences(estimate, starter);
+  const untrusted = perTarget.some((t) => t.priceCheck === 'unchecked' || t.priceCheck === 'lower');
+  const worst = worstCase(perTarget, starter);
+  const tilde = perTarget.some((t) => t.estimated && t.costUsd !== null);
+  const shown = [
+    ...(worst.total ? [worst.total] : []),
+    ...(sources && untrusted ? [sources] : []),
+    ...(unpriced ? [unpriced] : []),
+    ...worst.open,
+    ...(tilde ? [ESTIMATE_TILDE_NOTE] : []),
+  ];
+  const folded = [
+    ...(sources && !untrusted ? [sources] : []),
+    ...(worst.each ? [worst.each] : []),
+    ...worst.assumed,
     ...(estimate.maxRequests > estimate.requests
       ? [
           `With retries, at most ${plural(estimate.maxRequests, 'request')} in all: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any answer, is tried up to twice more.`,
         ]
       : []),
-    ...(perTarget.some((t) => t.estimated && t.costUsd !== null) ? [ESTIMATE_TILDE_NOTE] : []),
     ...(estimate.undercounted > 0
       ? [
           estimate.undercounted === 1
@@ -369,6 +424,7 @@ export function estimateNotes(estimate: Estimate): string[] {
         ]
       : []),
   ];
+  return { shown, folded };
 }
 
 /**
@@ -384,4 +440,118 @@ const OLD_OR_USED = /more than \d+ minutes old|has already started a run/;
 export function refusedText(status: number, error: string): string {
   if (status !== 409 || !OLD_OR_USED.test(error)) return error;
   return `${error.replace(/\.$/, '')}. An estimate can start one run, within ${ESTIMATE_MINUTES} minutes of being made.`;
+}
+
+// ---- the models to choose from (GET /api/models), costed on the prompt's own calls
+
+/** A price per million tokens as people read it: "$0.10 in, $0.50 out", "$2 in, $10 out". */
+export function perMillion(price: { inputPerMTok: number; outputPerMTok: number }): string {
+  const amount = (n: number) => `$${Number.isInteger(n) ? n : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+  return `${amount(price.inputPerMTok)} in, ${amount(price.outputPerMTok)} out`;
+}
+
+/** Where a price came from, for its title. */
+export function priceOrigin(price: PricedModel): string {
+  if (price.source === 'bundled') return `Per million tokens, Depth Chart’s table, ${dayText(price.asOf)}`;
+  const check = price.priceCheck === 'unchecked' ? ', not checked' : price.priceCheck === 'lower' ? ', lower than Depth Chart’s price' : '';
+  return `Per million tokens, from depthchart/prices.json${check}`;
+}
+
+/** A prompt's tokens per call: the average over its starter's calls that succeeded and reported counts. */
+export interface PromptTokens {
+  input: number;
+  output: number;
+}
+
+/** The tokens of an average call of the prompt on its starter; null when no successful call of it has counts. */
+export function promptTokens(calls: readonly CallSummary[], starter: StarterModel | null): PromptTokens | null {
+  if (starter === null) return null;
+  const counted = calls.filter((call) => call.model === starter.model && call.status < 400 && call.usage !== null);
+  if (counted.length === 0) return null;
+  const sum = counted.reduce((n, call) => ({ input: n.input + call.usage!.inputTokens, output: n.output + call.usage!.outputTokens }), { input: 0, output: 0 });
+  return { input: sum.input / counted.length, output: sum.output / counted.length };
+}
+
+/** What 1,000 such calls cost at a model's list price. */
+const per1kOn = (price: { inputPerMTok: number; outputPerMTok: number }, tokens: PromptTokens) =>
+  ((tokens.input * price.inputPerMTok + tokens.output * price.outputPerMTok) / 1_000_000) * 1000;
+
+/** One model the picker offers: its price, what this prompt's calls would cost on it, and that against the starter. */
+export interface Suggestion {
+  provider: TargetProvider;
+  model: string;
+  price: PricedModel;
+  /** 1,000 of this prompt's calls at list price; null without token counts. */
+  costPer1k: number | null;
+  /** Against the starter at list price, on the same tokens; null for the starter, or when either cannot be costed. */
+  delta: Delta | null;
+  starter: boolean;
+}
+
+/** The picker's list: priced models grouped by provider, what was typed when it names none, and the providers with no price at all. */
+export interface Suggestions {
+  groups: Array<{ provider: TargetProvider; items: Suggestion[] }>;
+  /** What was typed, offered as it is, when no priced model has exactly that id. */
+  asTyped: string | null;
+  /** Providers with no model priced: their ids must be typed. Said only when nothing is typed. */
+  unpriced: TargetProvider[];
+}
+
+/** At most this many models in the list: depthchart/prices.json could name thousands. */
+const MAX_SUGGESTIONS = 60;
+
+function suggestion(price: PricedModel, tokens: PromptTokens | null, starter: StarterModel | null, starterPrice: PricedModel | undefined): Suggestion {
+  const own = isAgain(price, starter);
+  const costPer1k = tokens ? per1kOn(price, tokens) : null;
+  const base = tokens && starterPrice ? per1kOn(starterPrice, tokens) : null;
+  return {
+    provider: price.provider,
+    model: price.model,
+    price,
+    costPer1k,
+    delta: own ? null : costDelta({ costPer1k, costEstimated: false, medianMs: null }, { costPer1k: base, costEstimated: false, medianMs: null }),
+    starter: own,
+  };
+}
+
+/** Cheapest first: by this prompt's calls when their tokens are known, else by price; then by id. */
+const cheapest = (a: Suggestion, b: Suggestion) =>
+  (a.costPer1k ?? a.price.inputPerMTok + a.price.outputPerMTok) - (b.costPer1k ?? b.price.inputPerMTok + b.price.outputPerMTok) ||
+  (a.model < b.model ? -1 : a.model > b.model ? 1 : 0);
+
+/**
+ * The models to offer for what was typed: those with a price whose id holds it (any case),
+ * grouped by provider, the starter's provider first, each group cheapest first, with what this
+ * prompt's calls (`tokens`) would cost on each against the starter. Nothing is asked of a provider.
+ */
+export function suggestModels(query: string, models: readonly PricedModel[], tokens: PromptTokens | null, starter: StarterModel | null): Suggestions {
+  const typed = query.trim();
+  const needle = typed.toLowerCase();
+  const starterPrice = starter ? models.find((m) => isAgain(m, starter)) : undefined;
+  const found = models.filter((m) => m.model.toLowerCase().includes(needle)).slice(0, MAX_SUGGESTIONS);
+  const order = [...(starter ? [starter.provider] : []), ...PROVIDERS.filter((p) => p !== starter?.provider)];
+  const groups = order
+    .map((provider) => ({ provider, items: found.filter((m) => m.provider === provider).map((m) => suggestion(m, tokens, starter, starterPrice)).sort(cheapest) }))
+    .filter((group) => group.items.length > 0);
+  return {
+    groups,
+    asTyped: typed !== '' && !models.some((m) => m.model === typed) ? typed : null,
+    unpriced: typed === '' ? PROVIDERS.filter((p) => !models.some((m) => m.provider === p)) : [],
+  };
+}
+
+/**
+ * The next step on a prompt nothing has been replayed on: the cheapest priced model of the
+ * starter's own provider (a key the person already has), when it is cheaper than the starter on
+ * this prompt's calls. Null when the starter has no price, the calls no counts, or none is cheaper.
+ */
+export function cheaperModel(starter: StarterModel, models: readonly PricedModel[], tokens: PromptTokens | null): Suggestion | null {
+  const starterPrice = models.find((m) => isAgain(m, starter));
+  if (!tokens || !starterPrice) return null;
+  const base = per1kOn(starterPrice, tokens);
+  const cheaper = models
+    .filter((m) => m.provider === starter.provider && m.model !== starter.model && per1kOn(m, tokens) < base)
+    .map((m) => suggestion(m, tokens, starter, starterPrice))
+    .sort(cheapest);
+  return cheaper[0] ?? null;
 }
