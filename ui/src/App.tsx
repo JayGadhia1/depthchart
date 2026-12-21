@@ -174,6 +174,15 @@ export function App() {
   useEffect(() => {
     if ([...runEvents.values()].some((e) => e.status === 'running')) runsFetch.current?.poke();
   }, [runEvents]);
+  // prompts regrouped (trusted, merged, renamed): the prompt that holds each run may be another now
+  const firstTick = useRef(true);
+  useEffect(() => {
+    if (firstTick.current) {
+      firstTick.current = false;
+      return;
+    }
+    runsFetch.current?.poke();
+  }, [tick]);
   const anyRunning = runs?.some((run) => run.status === 'running') ?? false;
   useEffect(() => {
     runsFetch.current?.watch(anyRunning);

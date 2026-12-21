@@ -265,6 +265,25 @@ it('sends a call the folder came with only when the run was estimated with it in
   expect(s.fake.seen).toHaveLength(1);
 });
 
+it('files a run of the folder’s calls under the prompt that holds them once they are trusted, as a restart would (0.3.0 app)', async () => {
+  const dir = await tmpDir();
+  await plantRepository(dir);
+  s = await startStack({ dir, env: { ANTHROPIC_API_KEY: 'sk-ant-made-up-replay-key-0123456789' } });
+  const theirs = (await get(`/api/calls/${OWN}`)).groupId;
+  const { confirm } = await estimate({ groupId: theirs, callIds: [OWN], targets: opus, cap: 5, includeRepository: true });
+  const { id } = await readJson(await s!.api('/api/runs', { method: 'POST', body: JSON.stringify({ confirm }) }));
+  await waitFor(async () => ((await get(`/api/runs/${id}`)).run.status === 'running' ? null : true));
+  expect((await get('/api/runs')).find((r: any) => r.id === id)).toMatchObject({ groupId: theirs, heldBy: theirs });
+
+  expect((await s!.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 2 }) })).status).toBe(200);
+  const mine = (await get(`/api/calls/${OWN}`)).groupId;
+  expect(mine).not.toBe(theirs);
+  // not left with a prompt that is gone, whose page would say its recordings were deleted
+  const listed = (await get('/api/runs')).find((r: any) => r.id === id);
+  expect(listed).toMatchObject({ groupId: mine, heldBy: mine });
+  expect(listed.groupName).not.toContain('(not recorded here)');
+});
+
 const hasGit = await new Promise<boolean>((resolve) => {
   const child = spawn('git', ['--version'], { stdio: 'ignore' });
   child.once('error', () => resolve(false));
