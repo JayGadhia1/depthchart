@@ -8,7 +8,7 @@ import { main, type CliIo } from '../../src/cli.js';
 import { createProblemLines, PROBLEM_EVERY_MS } from '../../src/server/problems.js';
 import { AlreadyRunningError, runningServer } from '../../src/server/instance.js';
 import { startServer, type RunningServer, type ServerOptions } from '../../src/server/server.js';
-import { startFakeProvider, type FakeProvider } from '../fakes/provider.js';
+import { startFakeProvider, type FakeProvider } from '../../src/demo/fake.js';
 import { closedPort, FIXTURE_UI_DIR, post, rawRequest, readJson, tmpDir, waitFor } from '../helpers.js';
 
 // Windows has no file modes to make a folder read-only with, and root writes anywhere.

@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chat, closedPort, post, readJson } from '../helpers.js';
-import { FAKE_MARK, fakeAnswer, fakeNonStreamBody, startFakeProvider, type FakeProvider } from './provider.js';
+import { FAKE_MARK, fakeAnswer, fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../../src/demo/fake.js';
 
 let fake: FakeProvider;
 beforeAll(async () => {
@@ -344,4 +345,24 @@ it('listens on the port it is given, so the demo can write its address down', as
   } finally {
     await fixed.close();
   }
+});
+
+it('keeps no request, and so no key, when told not to, as depthchart demo runs it', async () => {
+  const forgetful = await startFakeProvider({ remember: false });
+  try {
+    const key = 'fake-key-that-must-not-be-kept-anywhere';
+    expect((await post(`${forgetful.openaiBase}/chat/completions`, chat, { authorization: `Bearer ${key}` })).status).toBe(200);
+    const message = { model: 'fake-small', max_tokens: 9, messages: [{ role: 'user', content: 'Hi' }] };
+    expect((await post(`${forgetful.anthropicBase}/v1/messages`, message, { 'x-api-key': key })).status).toBe(200);
+    expect(forgetful.seen).toEqual([]);
+  } finally {
+    await forgetful.close();
+  }
+});
+
+it('listens on 127.0.0.1 only, never on every address', async () => {
+  const src = await readFile('src/demo/fake.ts', 'utf8');
+  expect(src.match(/\.listen\(/g)).toHaveLength(1);
+  expect(src).toContain("server.listen(opts.port ?? 0, '127.0.0.1', resolve)");
+  expect(new URL(fake.url).hostname).toBe('127.0.0.1');
 });

@@ -1,10 +1,11 @@
 // A fake OpenAI + Anthropic + Google server. Every test and every automated
 // worker talks to this instead of a real provider, so nothing here costs money.
+// `depthchart demo` ships it: it listens on 127.0.0.1 only, and there keeps no request.
 import { createHash } from 'node:crypto';
 import http, { type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { constants as zlibConstants, createGzip, gzipSync } from 'node:zlib';
-import type { EndpointKind } from '../../src/shared/types.js';
+import type { EndpointKind } from '../shared/types.js';
 
 /** Google is only ever a replay target, so it is a kind of the fake, not of a recording. */
 export type FakeKind = EndpointKind | 'google.generateContent';
@@ -21,6 +22,11 @@ export interface FakeProviderOptions {
   demoLatency?: boolean;
   /** The port to listen on; a free one when left out. */
   port?: number;
+  /**
+   * Keep each request in `seen`, headers and all, for a test to read: on unless set to false.
+   * The demo sets it to false, so the fake holds no key that reaches it.
+   */
+  remember?: boolean;
 }
 
 export interface SeenRequest {
@@ -460,7 +466,7 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
       const raw = await readBody(req);
       const url = req.url ?? '/';
       const pathname = new URL(url, 'http://fake').pathname;
-      seen.push({ method: req.method ?? 'GET', url, headers: req.headers, body: raw });
+      if (opts.remember !== false) seen.push({ method: req.method ?? 'GET', url, headers: req.headers, body: raw });
 
       if (req.method === 'GET' && pathname === '/v1/models') {
         return json(res, 200, { object: 'list', data: [] });

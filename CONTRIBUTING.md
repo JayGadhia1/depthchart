@@ -17,7 +17,7 @@ To see it work, run the demo, which needs no key either: `pnpm build`, then `pnp
 
 ## The rules
 
-- **The fake provider and made-up keys only, in tests.** `test/fakes/provider.ts` answers as OpenAI, Anthropic and Google would, on `127.0.0.1`. A test makes up its keys, for example from random bytes, and never reads them from your environment.
+- **The fake provider and made-up keys only, in tests.** `src/demo/fake.ts` answers as OpenAI, Anthropic and Google would, on `127.0.0.1`. A test makes up its keys, for example from random bytes, and never reads them from your environment.
 - **Never a real key**, in a test, a fixture, a recording, an issue or a commit. Nothing in this repository needs one.
 - **Tests first.** Write the test that shows the bug or the new behaviour, see it fail, then make it pass. `pnpm typecheck` and `pnpm test` pass before a change is done.
 - **Keep the design.** Rows, not tiles; quiet text; terse labels. [docs/brand.md](docs/brand.md) has the rules.

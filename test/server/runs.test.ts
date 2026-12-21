@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createRunStore, failInterruptedRuns } from '../../src/replay/runs.js';
 import { startServer } from '../../src/server/server.js';
 import type { ServerEvent } from '../../src/shared/types.js';
-import { startFakeProvider } from '../fakes/provider.js';
+import { startFakeProvider } from '../../src/demo/fake.js';
 import { collectEvents, FIXTURE_UI_DIR, post, rawRequest, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
 const SYSTEM = 'You answer questions from customers of a small online shop. Keep answers short and polite.';

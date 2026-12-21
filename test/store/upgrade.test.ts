@@ -10,7 +10,7 @@ import { startServer, type RunningServer } from '../../src/server/server.js';
 import type { Recording } from '../../src/shared/types.js';
 import { newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
-import { fakeNonStreamBody } from '../fakes/provider.js';
+import { fakeNonStreamBody } from '../../src/demo/fake.js';
 import { closedPort, FIXTURE_UI_DIR, readJson, tmpDir, waitFor } from '../helpers.js';
 
 // 0.1.0 was called Sapphire and kept its files in .sapphire/ and sapphire/cases/. Nothing is

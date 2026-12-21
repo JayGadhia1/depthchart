@@ -5,7 +5,7 @@ import { AlreadyRunningError } from '../src/server/instance.js';
 import { PortInUseError, startServer, type RunningServer } from '../src/server/server.js';
 import { openBrowser } from '../src/cli/browser.js';
 import { banner, interrupted, uiDir } from '../src/cli/start.js';
-import { startFakeProvider, type FakeProvider } from '../test/fakes/provider.js';
+import { startFakeProvider, type FakeProvider } from '../src/demo/fake.js';
 import { DEMO_FAKE_OPTIONS, demoNotes, demoServerOptions, fakeAddresses, fakePort, setDemoKeys } from './demo.js';
 
 function fail(message: string, code = 1): never {

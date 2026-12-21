@@ -28,7 +28,7 @@ import type { CliIo } from '../src/cli.js';
 import { words } from '../src/group/tokens.js';
 import { loadPriceOverrides, PRICES_FILE } from '../src/replay/prices.js';
 import { startServer } from '../src/server/server.js';
-import { demoLatencyMs, startFakeProvider, type FakeProvider } from './fakes/provider.js';
+import { demoLatencyMs, startFakeProvider, type FakeProvider } from '../src/demo/fake.js';
 import { closedPort, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor } from './helpers.js';
 
 const cleanup: Array<() => Promise<unknown>> = [];

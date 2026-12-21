@@ -23,7 +23,7 @@ export interface Config extends DemoConfig {
   notes: string[];
 }
 
-/** The header the fake provider puts on every answer (FAKE_MARK in test/fakes/provider.ts). */
+/** The header the fake provider puts on every answer (FAKE_MARK in src/demo/fake.ts). */
 const FAKE_MARK = 'x-depthchart-fake';
 
 /**

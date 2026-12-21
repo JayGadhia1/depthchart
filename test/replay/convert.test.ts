@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { fetchOnlyTo, sendConverted, toNeutral, usageFrom, type Neutral } from '../../src/replay/convert.js';
 import { makeTarget, type TargetProvider } from '../../src/replay/types.js';
 import type { EndpointKind, Recording } from '../../src/shared/types.js';
-import { fakeNonStreamBody, startFakeProvider, type FakeKind, type FakeProvider } from '../fakes/provider.js';
+import { fakeNonStreamBody, startFakeProvider, type FakeKind, type FakeProvider } from '../../src/demo/fake.js';
 
 const KEY = 'sk-test-secret-0123456789';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

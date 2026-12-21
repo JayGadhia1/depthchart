@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import type { CliIo } from '../src/cli/io.js';
 import { replayCommand } from '../src/cli/replay.js';
 import type { ServerOptions } from '../src/server/server.js';
-import { FAKE_MARK } from '../test/fakes/provider.js';
+import { FAKE_MARK } from '../src/demo/fake.js';
 
 /** The sample app's folder, from the repository root. Its recordings are the demo's. */
 export const DEMO_DIR = 'examples/support-bot';

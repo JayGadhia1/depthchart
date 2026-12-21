@@ -14,7 +14,7 @@ import { createEventHub } from '../../src/server/events.js';
 import type { CallSummary, EndpointKind, Recording, ServerEvent } from '../../src/shared/types.js';
 import { newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
-import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../fakes/provider.js';
+import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../../src/demo/fake.js';
 import { closedPort, tmpDir, waitFor } from '../helpers.js';
 import { objectStreamPdf, plainPdf } from './pdfs.js';
 

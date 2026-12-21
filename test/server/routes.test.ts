@@ -5,7 +5,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText } from 'ai';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { startServer, type RunningServer } from '../../src/server/server.js';
-import { startFakeProvider } from '../fakes/provider.js';
+import { startFakeProvider } from '../../src/demo/fake.js';
 import { FIXTURE_UI_DIR, post, rawRequest, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
 let s: Stack;

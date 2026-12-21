@@ -6,7 +6,7 @@ import { makeTarget, type ReplayResult, type RunFile, type Target } from '../../
 import { buildRunView } from '../../src/replay/view.js';
 import { byClosest, createBoard, MAX_CACHED_RUNS, RunSummaries, starterOf } from '../../src/server/board.js';
 import type { BoardRow, BoardString, CallSummary, Estimate, GroupSummary, Recording, RunEvent, RunView } from '../../src/shared/types.js';
-import { fakeNonStreamBody } from '../fakes/provider.js';
+import { fakeNonStreamBody } from '../../src/demo/fake.js';
 import { post, rawRequest, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
 // ---- the starter: from what the server holds about a prompt's calls

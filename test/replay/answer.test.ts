@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { answerOf } from '../../src/replay/answer.js';
 import { makeTarget } from '../../src/replay/types.js';
 import type { EndpointKind } from '../../src/shared/types.js';
-import { fakeNonStreamBody } from '../fakes/provider.js';
+import { fakeNonStreamBody } from '../../src/demo/fake.js';
 
 const KINDS: EndpointKind[] = ['openai.chat', 'openai.responses', 'anthropic.messages'];
 const ask = (extra: object = {}) => ({ model: 'm', messages: [{ role: 'user', content: 'hello there' }], input: 'hello there', ...extra });

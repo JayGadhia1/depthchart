@@ -11,7 +11,7 @@ import type { Recording, RunFile } from '../../src/shared/types.js';
 import { newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { DATA_FILE_BYTES, RefusedFileError, safeRead, SMALL_FILE_BYTES } from '../../src/store/safeRead.js';
 import { createStore } from '../../src/store/store.js';
-import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../fakes/provider.js';
+import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../../src/demo/fake.js';
 import { FIXTURE_UI_DIR, readJson, tmpDir } from '../helpers.js';
 
 // A cloned repository can carry symbolic links and, made locally, FIFOs among Depth Chart's

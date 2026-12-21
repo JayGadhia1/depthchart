@@ -4,7 +4,7 @@ import type { Price } from '../../src/replay/prices.js';
 import { makeTarget, type ReplayResult, type RunFile, type Target } from '../../src/replay/types.js';
 import { buildRunView } from '../../src/replay/view.js';
 import type { Recording, Usage } from '../../src/shared/types.js';
-import { fakeNonStreamBody } from '../fakes/provider.js';
+import { fakeNonStreamBody } from '../../src/demo/fake.js';
 
 const SYSTEM = 'You answer questions from customers of a small online shop. Keep answers short and polite.';
 const RUN_ID = '20261216T120000000Z-0000abcd';

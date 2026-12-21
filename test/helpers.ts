@@ -9,7 +9,7 @@ import { matchRoute, splitRequestUrl, UpstreamEscapeError, type Route } from '..
 import { SseParser } from '../src/record/sse.js';
 import { startServer, type RunningServer } from '../src/server/server.js';
 import type { ServerEvent } from '../src/shared/types.js';
-import { startFakeProvider, type FakeProvider, type FakeProviderOptions } from './fakes/provider.js';
+import { startFakeProvider, type FakeProvider, type FakeProviderOptions } from '../src/demo/fake.js';
 
 // ---- small utilities -------------------------------------------------------
 
