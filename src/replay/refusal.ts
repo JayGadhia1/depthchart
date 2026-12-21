@@ -26,7 +26,7 @@ function parse(text: string | undefined): unknown {
 /**
  * Whether a failed answer says this run's key or account cannot be used with the model. Any 401
  * does: the request was not authenticated, whatever it held. Otherwise only the provider's word:
- * Anthropic's `authentication_error` or `permission_error`; OpenAI's `invalid_api_key`,
+ * Anthropic's `authentication_error` or `permission_error`, or its 400 for a credit balance too low; OpenAI's `invalid_api_key`,
  * `insufficient_quota` or `unsupported_country_region_territory`; Google's `UNAUTHENTICATED`, a
  * key reason such as `API_KEY_INVALID` (which Google sends with a 400), or a location it does not
  * serve.
@@ -40,6 +40,8 @@ export function refusesKey(httpStatus: number, body: string | undefined): boolea
   if (typeof type === 'string' && (ANTHROPIC_TYPES.has(type) || OPENAI_CODES.has(type))) return true;
   if (typeof code === 'string' && OPENAI_CODES.has(code)) return true;
   if (status === 'UNAUTHENTICATED') return true;
+  // Anthropic answers an account out of credit with a 400 that says so
+  if (type === 'invalid_request_error' && typeof message === 'string' && /credit balance is too low/i.test(message)) return true;
   const reasons = (Array.isArray(error.details) ? error.details : []).flatMap((detail) => (isObject(detail) && typeof detail.reason === 'string' ? [detail.reason] : []));
   if ((status === 'INVALID_ARGUMENT' || status === 'PERMISSION_DENIED') && reasons.some((reason) => GOOGLE_REASONS.test(reason))) return true;
   return status === 'FAILED_PRECONDITION' && typeof message === 'string' && /location is not supported/i.test(message);

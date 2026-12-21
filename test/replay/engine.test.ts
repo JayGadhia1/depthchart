@@ -986,13 +986,9 @@ describe('estimate', () => {
     await expect(w.engine.estimate(w.groupId, [plain.id], onSearch)).rejects.toThrow(
       'openai:gpt-4o-mini-search-preview-2025-03-11 is an OpenAI search model, which bills each search on top of its tokens, and Depth Chart cannot price that; to replay on it, price it in depthchart/prices.json with a "note" saying what the price includes',
     );
+    // a call made on a search model replays on one that does not search: nothing is searched there (round 3)
     const fromSearch = await w.engine.estimate(w.groupId, w.ids, [target('openai')]);
-    expect(fromSearch.cannotReplay).toEqual([
-      {
-        callId: searched.id,
-        reason: 'it was made on an OpenAI search model (gpt-4o-search-preview), which bills each search on top of its tokens; Depth Chart cannot price that unless depthchart/prices.json prices the model with a "note"',
-      },
-    ]);
+    expect(fromSearch).toMatchObject({ requests: 2, cannotReplay: [] });
 
     await mkdir(join(w.dir, 'depthchart'), { recursive: true });
     const price = { inputPerMTok: 2.5, outputPerMTok: 10, asOf: '2026-12-01' };

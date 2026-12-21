@@ -497,16 +497,6 @@ type Sent =
   | { status: 'error'; reason: string; httpStatus?: number; keyRefused?: boolean; notCarriedOver: string[]; totalMs: number }
   | { status: 'cannot-replay'; reason: string };
 
-/**
- * Why a call made on an OpenAI search model is not replayed, or null: each search is billed on
- * top of the tokens, and only a project price with a note says what was counted for it.
- */
-function searchRecorded(rec: Recording, overrides: Record<string, Price>): string | null {
-  const model = isObject(rec.request.body) && typeof rec.request.body.model === 'string' ? rec.request.body.model : rec.model;
-  if (!model || !isSearchModel(rec.provider, model) || searchPriceNote(rec.provider, model, overrides) !== null) return null;
-  return `it was made on an OpenAI search model (${model.slice(0, 80)}), which bills each search on top of its tokens; Depth Chart cannot price that unless depthchart/prices.json prices the model with a "note"`;
-}
-
 /** The models a run stopped sending to, as run.json lists them. */
 const stoppedOf = (run: ActiveRun): NonNullable<RunFile['stopped']> =>
   [...run.stopped].map(([targetId, { httpStatus, reason }]) => ({ targetId, httpStatus, reason }));
@@ -832,8 +822,6 @@ export function createEngine(deps: EngineDeps): Engine {
     if (fingerprintOf(rec) !== confirmed) return notSent(CHANGED);
     const gate = replayable(rec, { kept });
     if (!gate.ok) return notSent(gate.reason);
-    const searched = searchRecorded(rec, overrides);
-    if (searched) return notSent(searched);
 
     // A model that refused this run's key once would refuse it again: nothing more goes to it.
     // The provider's words are in run.json once, not in every answer.
@@ -1000,7 +988,8 @@ export function createEngine(deps: EngineDeps): Engine {
       const groupName = deps.grouper.groups().find((g) => g.id === resolvedId)?.name ?? resolvedId;
       const limit = capOf(cap);
       const overrides = await loadPriceOverrides(deps.dir);
-      // a search model bills each search on top of its tokens: only a project price with a note says what was counted
+      // A search model bills each search on top of its tokens: only a project price with a note says
+      // what was counted. A call recorded on one is replayed on another model as any call: nothing is searched there.
       for (const target of chosenTargets) {
         if (isSearchModel(target.provider, target.model) && searchPriceNote(target.provider, target.model, overrides) === null) {
           throw new InvalidRunRequestError(
@@ -1043,10 +1032,8 @@ export function createEngine(deps: EngineDeps): Engine {
         }
         const { rec, kept } = prepared;
         const gate = replayable(rec, { kept });
-        const searched = gate.ok ? searchRecorded(rec, overrides) : null;
         const fingerprint = gate.ok ? fingerprintOf(rec) : null;
         if (!gate.ok) cannotReplay.push({ callId: id, reason: gate.reason });
-        else if (searched) cannotReplay.push({ callId: id, reason: searched });
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);

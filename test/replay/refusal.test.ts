@@ -16,6 +16,11 @@ it('stops on Anthropic’s authentication and permission errors', () => {
   expect(refusesKey(401, body({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }))).toBe(true);
 });
 
+it('stops on Anthropic’s credit balance too low: every further request is refused the same way (round 3)', () => {
+  const low = { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } };
+  expect(refusesKey(400, body(low))).toBe(true);
+});
+
 it('stops on OpenAI’s invalid key, used-up quota and unsupported region', () => {
   expect(refusesKey(429, body({ error: { message: 'You exceeded your current quota', type: 'insufficient_quota', code: 'insufficient_quota' } }))).toBe(true);
   expect(refusesKey(403, body({ error: { message: 'Country, region, or territory not supported', type: 'request_forbidden', code: 'unsupported_country_region_territory' } }))).toBe(true);
