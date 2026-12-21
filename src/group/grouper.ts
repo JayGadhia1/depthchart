@@ -414,14 +414,21 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
    * Groups made while loading took their numbers while groups that were then dropped still
    * held the name (after an upgrade, the old catch-alls). Nobody has seen those numbers yet,
    * so each takes the lowest its name needs now. A name already saved is never changed.
+   * Every number they took is freed first, and then they are numbered in one pass, in the
+   * order they were made: counting up from 2 again for each would take time that grows with
+   * the square of how many share a name.
    */
   const renumber = (made: Group[]) => {
-    for (const group of made) {
+    const numbered = made.filter((group) => {
       const base = wanted.get(group);
-      if (base === undefined || group.name === base || !byId.has(group.id) || registry.merged[group.id] !== undefined) continue;
+      return base !== undefined && group.name !== base && byId.has(group.id) && registry.merged[group.id] === undefined;
+    });
+    for (const group of numbered) {
       names.delete(group.name);
-      nextSuffix.delete(base);
-      group.name = uniqueName(base);
+      nextSuffix.delete(wanted.get(group)!);
+    }
+    for (const group of numbered) {
+      group.name = uniqueName(wanted.get(group)!);
       names.set(group.name, group);
     }
   };

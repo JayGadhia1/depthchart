@@ -249,3 +249,37 @@ it('on a clone, a kept case carrying the name an older version gave its catch-al
   const fresh = await clone.assign(chatRec(dated, 'Tell me a joke'));
   expect(clone.groups()).toMatchObject([{ id: fresh.groupId, calls: 2, kept: 1 }]);
 });
+
+// ---- scale: numbering the names of thousands of prompts that share one
+
+/** A different customer in each call's system prompt, after a first sentence they all share: one prompt per customer, one name. */
+const perCustomer = (n: number) => {
+  const letters = (i: number) => Array.from({ length: 4 }, (_, k) => String.fromCharCode(97 + (Math.floor(i / 26 ** k) % 26))).join('');
+  return Array.from({ length: n }, (_, i) =>
+    chatRec(`You are the support assistant for Acme Outdoor Gear. Customer ${letters(i)} asked about an order.`, 'Where is it?'),
+  );
+};
+
+it('a start that numbers thousands of prompts sharing one name takes about 4 times as long for 4 times as many', async () => {
+  const nothing = { version: 1 as const, groups: [], moved: {}, merged: {} };
+  const bare = () => createGrouper({ readGroupsFile: async () => nothing, writeGroupsFile: async () => {}, setCaseGroup: async () => {} } as unknown as Store);
+  const loadTime = async (recs: Recording[]) => {
+    const calls = recs.map((recording) => ({ recording, kept: false }));
+    let best = Infinity;
+    let grouper = bare();
+    for (let round = 0; round < 3; round += 1) {
+      grouper = bare();
+      const started = performance.now();
+      await grouper.load(calls);
+      best = Math.min(best, performance.now() - started);
+    }
+    return { best, grouper };
+  };
+  const small = await loadTime(perCustomer(1500));
+  const large = await loadTime(perCustomer(6000));
+  const names = large.grouper.groups().map((x) => x.name);
+  expect(new Set(names).size).toBe(6000);
+  expect(names).toContain('You are the support assistant for Acme Outdoor Gear. 6000');
+  // linear: about 4; numbering each name by counting up from 2 again, about 16
+  expect(large.best / small.best).toBeLessThan(8);
+}, 120_000);
