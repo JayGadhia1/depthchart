@@ -420,8 +420,15 @@ export function estimateNotes(estimate: Estimate, starter: StarterModel | null =
     ...worst.open,
     ...(tilde ? [ESTIMATE_TILDE_NOTE] : []),
   ];
+  // how a price of one's own looks, for the first model with none (`provider:model`, as the file keys it)
+  const firstUnpriced = perTarget.find((t) => t.costUsd === null);
   const folded = [
     ...(sources && !untrusted ? [sources] : []),
+    ...(firstUnpriced
+      ? [
+          `A price in depthchart/prices.json, in dollars per million tokens: "${firstUnpriced.target.provider}:${firstUnpriced.target.model}": { "inputPerMTok": …, "outputPerMTok": …, "asOf": "YYYY-MM-DD" }`,
+        ]
+      : []),
     ...(worst.each ? [worst.each] : []),
     ...worst.assumed,
     ...(estimate.maxRequests > estimate.requests

@@ -226,6 +226,9 @@ it('keeps in sight a price that cannot be trusted and a model with none, and fol
   const none = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled }, { model: 'gemini-3-flash' }]));
   expect(none.shown).toContain('None on file for gemini-3-flash: add it to depthchart/prices.json.');
   expect(none.folded).toContain('Prices from Depth Chart’s table, 3 Nov 2026.');
+  // and how such an entry looks, in the fold
+  expect(none.folded).toContain('A price in depthchart/prices.json, in dollars per million tokens: "anthropic:gemini-3-flash": { "inputPerMTok": …, "outputPerMTok": …, "asOf": "YYYY-MM-DD" }');
+  expect(trusted.folded.join(' ')).not.toContain('"inputPerMTok"');
 });
 
 it('gives the reason for counts it assumed, once each, in the fold, and keeps what ~ means in sight', () => {
