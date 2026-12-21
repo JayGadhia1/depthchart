@@ -106,8 +106,12 @@ else
 	fail "could not list the build context"
 fi
 
-# What the image holds: the pages' files and nothing else.
-WANT="/srv/404.html /srv/assets/favicon.svg /srv/assets/fonts/inter-LICENSE.txt /srv/assets/fonts/inter-latin-wght-normal.woff2 /srv/assets/fonts/jetbrains-mono-LICENSE.txt /srv/assets/fonts/jetbrains-mono-latin-wght-normal.woff2 /srv/assets/og.png /srv/assets/run-compare.jpg /srv/copy.js /srv/index.html /srv/robots.txt /srv/styles.css"
+# What the image holds: the pages' files and nothing else. The docs pages are whatever
+# site/docs/ holds (pnpm site:docs makes them, and test/site.test.ts checks they are current).
+WANT=$({
+	printf '%s\n' /srv/404.html /srv/assets/favicon.svg /srv/assets/fonts/inter-LICENSE.txt /srv/assets/fonts/inter-latin-wght-normal.woff2 /srv/assets/fonts/jetbrains-mono-LICENSE.txt /srv/assets/fonts/jetbrains-mono-latin-wght-normal.woff2 /srv/assets/og.png /srv/assets/run-compare.jpg /srv/copy.js /srv/docs.css /srv/index.html /srv/robots.txt /srv/sitemap.xml /srv/styles.css
+	for file in site/docs/*.html; do echo "/srv/docs/${file##*/}"; done
+} | sort | tr '\n' ' ' | sed 's/ $//')
 is "files in /srv" "$(docker run --rm "$IMAGE" find /srv -type f | sort | tr '\n' ' ' | sed 's/ $//')" "$WANT"
 
 if ! docker run -d --name "$NAME" -e PORT="$PORT" -p "127.0.0.1:$PORT:$PORT" "$IMAGE" >/dev/null; then
@@ -141,9 +145,72 @@ page GET /assets/nothing.jpg 404 text/html "no-cache"
 # the not-found page is not a page of its own
 page GET /404.html 404 text/html "no-cache"
 page GET /robots.txt 200 text/plain "no-cache"
-is "robots.txt" "$(tr '\n' ' ' <"$TMP/b" | sed 's/ $//')" "User-agent: * Allow: /"
+is "robots.txt" "$(tr '\n' ' ' <"$TMP/b" | sed 's/ $//')" "User-agent: * Allow: / Sitemap: https://depthchart.dev/sitemap.xml"
 page GET /styles.css 200 text/css "no-cache"
+page GET /docs.css 200 text/css "no-cache"
 page GET /copy.js 200 text/javascript "no-cache"
+page GET /sitemap.xml 200 text/xml "no-cache"
+secure "GET /sitemap.xml"
+
+# The docs: every page the sitemap lists, at its address without .html, as the page is served.
+get GET /sitemap.xml >/dev/null
+sed -n 's|.*<loc>https://depthchart.dev\(/[^<]*\)</loc>.*|\1|p' "$TMP/b" >"$TMP/pages"
+is "pages in the sitemap: the home page and the docs" "$(head -n 2 "$TMP/pages" | tr '\n' ' ' | sed 's/ $//') ($(grep -c '^/docs' "$TMP/pages") docs pages)" "/ /docs ($(ls site/docs/*.html | wc -l | tr -d ' ') docs pages)"
+while read -r path; do
+	page GET "$path" 200 text/html "no-cache" </dev/null
+	secure "GET $path"
+	case $path in /docs*) if grep -q '<link rel="canonical" href="https://depthchart.dev'"$path"'">' "$TMP/b"; then ok "GET $path names itself as its canonical address"; else fail "GET $path: no canonical address of its own"; fi ;; esac
+done <"$TMP/pages"
+page HEAD /docs 200 text/html "no-cache"
+page HEAD /docs/cli 200 text/html "no-cache"
+# /docs/ and a page's .html address redirect to its address, with the query kept; any other
+# address under /docs is the site's 404
+for pair in "/docs/ /docs" "/docs/index.html /docs" "/docs/cli.html /docs/cli" "/docs/?a=1 /docs?a=1" "/docs/cli.html?a=1 /docs/cli?a=1"; do
+	from=${pair% *} to=${pair#* }
+	got=$(get GET "$from")
+	is "GET $from -> status and Location" "$got $(header Location)" "301 $to"
+	secure "GET $from"
+	is "GET $from, Cache-Control" "$(header Cache-Control)" "no-cache"
+done
+for path in /docs/index /docs/nope /docs/nope.html /docs/cli/ /docs/CLI /docs/cli.htm /docs/.html /docs/../docs/x /docs.html /docs/docs; do
+	got=$(get GET "$path")
+	if [ "$got" = 404 ] && grep -q "There is no page here." "$TMP/b"; then ok "GET $path -> 404, the site's 404 page"; else fail "GET $path -> $got"; fi
+done
+# Caddy takes the slash off a file's address first, as it does for any file
+is "GET /docs/cli.html/ -> status and Location" "$(get GET /docs/cli.html/) $(header Location)" "308 /docs/cli.html"
+is "GET /docs with Host: www.depthchart.dev" "$(get GET /docs -H "Host: www.depthchart.dev") $(header Location)" "301 https://depthchart.dev/docs"
+get GET /docs -H "Accept-Encoding: gzip, zstd" >/dev/null
+is "GET /docs with Accept-Encoding: gzip, zstd, Content-Encoding" "$(header Content-Encoding)" "zstd"
+
+# Every link within the site, on every page the sitemap lists and on the 404 page: its address
+# answers 200, and a #anchor names an id on the page it leads to.
+mkdir "$TMP/seen"
+LINKS=0
+BROKEN=""
+echo /404-test >>"$TMP/pages"
+while read -r from; do
+	get GET "$from" >/dev/null </dev/null
+	cp "$TMP/b" "$TMP/from"
+	grep -o 'href="[^"]*"' "$TMP/from" | sed 's/^href="//; s/"$//' | grep -E '^[/#]' | sort -u >"$TMP/hrefs"
+	while read -r href; do
+		path=${href%%#*}
+		anchor=""
+		case $href in *'#'*) anchor=${href#*#} ;; esac
+		[ -n "$path" ] || path=$from
+		key=$(printf '%s' "$path" | tr -c 'a-zA-Z0-9.-' '_')
+		if [ ! -f "$TMP/seen/$key" ]; then
+			get GET "$path" >"$TMP/seen/$key.status" </dev/null
+			cp "$TMP/b" "$TMP/seen/$key"
+		fi
+		LINKS=$((LINKS + 1))
+		if [ "$(cat "$TMP/seen/$key.status")" != 200 ]; then
+			BROKEN="$BROKEN $from->$href($(cat "$TMP/seen/$key.status"))"
+		elif [ -n "$anchor" ] && ! grep -qF "id=\"$anchor\"" "$TMP/seen/$key"; then
+			BROKEN="$BROKEN $from->$href(no such id)"
+		fi
+	done <"$TMP/hrefs"
+done <"$TMP/pages"
+if [ -z "$BROKEN" ] && [ "$LINKS" -gt 100 ]; then ok "links within the site: all $LINKS resolve, anchors included"; else fail "links within the site ($LINKS):$BROKEN"; fi
 
 # One canonical host: www and the Railway address redirect to depthchart.dev, with the path and
 # query kept; the health check answers for any Host, before any redirect; other Hosts are served.

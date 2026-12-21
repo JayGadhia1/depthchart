@@ -630,8 +630,8 @@ describe('the docs: site/docs/, made from docs/*.md and the README by scripts/si
   });
 });
 
-it('site/robots.txt lets every crawler in', () => {
-  expect(read('robots.txt')).toBe('User-agent: *\nAllow: /\n');
+it('site/robots.txt lets every crawler in, and names the sitemap', () => {
+  expect(read('robots.txt')).toBe('User-agent: *\nAllow: /\nSitemap: https://depthchart.dev/sitemap.xml\n');
 });
 
 describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () => {
@@ -655,13 +655,19 @@ describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () =>
     expect(read('Dockerfile')).toMatch(/^FROM caddy:\d+\.\d+\.\d+-alpine$/m);
   });
 
-  it('serves the two pages, robots.txt, what the pages load and the font licences, and nothing else', () => {
-    const loaded = [...loads(read('index.html'), ''), ...loads(read('404.html'), '').map((ref) => ref.slice(1))];
+  it('serves the pages, the docs, robots.txt, the sitemap, what the pages load and the font licences, and nothing else', () => {
+    const docs = readdirSync(new URL('docs/', SITE)).map((name) => `docs/${name}`);
+    // 404.html and the docs pages name their files from the site's root
+    const fromRoot = (page: string) => loads(read(page), '').map((ref) => ref.slice(1));
+    const loaded = [...loads(read('index.html'), ''), ...fromRoot('404.html'), ...docs.flatMap(fromRoot)];
     const fontLicences = readdirSync(new URL('assets/fonts/', SITE))
       .filter((name) => name.endsWith('-LICENSE.txt'))
       .map((name) => `assets/fonts/${name}`);
-    const want = [...new Set(['index.html', '404.html', 'robots.txt', ...loaded, ...cssRefs(read('styles.css')), ...fontLicences, 'assets/og.png'])].sort();
+    const want = [
+      ...new Set(['index.html', '404.html', 'robots.txt', 'sitemap.xml', ...docs, ...loaded, ...cssRefs(read('styles.css')), ...cssRefs(read('docs.css')), ...fontLicences, 'assets/og.png']),
+    ].sort();
     expect(served()).toEqual(want);
+    expect(docs.length).toBeGreaterThan(5);
     for (const never of ['README.md', 'Dockerfile', 'Caddyfile', 'assets/prompt-models.jpg', 'assets/all-prompts.jpg']) expect(served()).not.toContain(never);
   });
 
@@ -670,7 +676,7 @@ describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () =>
     expect(caddyfile).toContain(
       `Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"`,
     );
-    for (const line of ['admin off', 'auto_https off', ':{$PORT:8080} {', 'encode zstd gzip', '-Server', 'rewrite * /404.html', 'exclude http.log.error']) {
+    for (const line of ['admin off', 'auto_https off', ':{$PORT:8080} {', 'encode zstd gzip', '-Server', 'rewrite * /404.html', 'exclude http.log.error', 'rewrite * /docs/index.html', 'rewrite * {path}.html']) {
       expect(caddyfile, line).toContain(line);
     }
     // `browse` would list folders; a `log` inside the site block would be an access log
