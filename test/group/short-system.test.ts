@@ -7,10 +7,12 @@ import { newRecordingId } from '../../src/store/paths.js';
 import { createStore, type GroupsFile, type Store } from '../../src/store/store.js';
 import { tmpDir } from '../helpers.js';
 
-// A system prompt under 20 words is too short to compare by its words, but one of 10 words
-// or more, sent exactly the same, still says what the prompt is: its calls are one prompt
-// whatever their user messages say. Only a shorter, generic one ("You are a helpful
-// assistant.") leaves the first user message to tell the app's prompts apart.
+// A system prompt under 20 words is too short to compare by its words. Under one of 10 words
+// or more, sent exactly the same, its calls are one prompt unless two different first
+// messages share a template (a lead such as "Summarize this ticket:", or a last line): an
+// identical message, or the same earlier turns, never starts a prompt of its own there.
+// Under a shorter, generic one ("You are a helpful assistant."), or none, the catch-all rules
+// are as they were.
 
 let clock = Date.parse('2026-12-20T23:29:21.000Z');
 const at = () => {
@@ -112,12 +114,80 @@ it('a chatbot under an 11-word system prompt stays one prompt when two people as
   expect(sizes(g)).toEqual([5]);
 });
 
-it("test A's ticket prompt: calls that share a template, and one that does not, are one prompt under its system prompt", async () => {
+it("test A's ticket prompt: a template two different messages share is still a prompt of its own, as on 0.2.4", async () => {
   await add(chatRec(TICKETS, 'Summarize this ticket: my card was charged twice for order 123'));
   await add(chatRec(TICKETS, 'Summarize this ticket: my card was charged twice for order 124'));
   await add(chatRec(TICKETS, 'The customer says the parcel is two weeks late and wants a refund.'));
-  expect(sizes(g)).toEqual([3]);
-  expect(sizes(await reload())).toEqual([3]);
+  expect(sizes(g)).toEqual([2, 1]);
+  expect(sizes(await reload())).toEqual([2, 1]);
+});
+
+// ---- the shapes the review found merged: different tasks behind one common preamble
+
+const TASKS = [
+  ['tickets', (i: number) => `Summarize this ticket: order ${i} arrived late and the box was crushed`],
+  ['french', (i: number) => `Translate to French: your parcel ${i} has shipped today`],
+  ['sentiment', (i: number) => `Classify the sentiment of this review as positive or negative:\nTent ${i} kept me dry all night`],
+  ['invoice', (i: number) => `Extract the invoice fields as JSON.\n\nInvoice ${i} from Northwind, total ${i * 7}.00 EUR`],
+] as const;
+
+/** Which tasks each prompt holds, as "task:count" lists, sorted. */
+const tasksPerPrompt = (grouper: Grouper, tagged: Array<[string, Recording]>) => {
+  const by = new Map<string, Map<string, number>>();
+  for (const [task, rec] of tagged) {
+    const groupId = grouper.call(rec.id)!.groupId;
+    const counts = by.get(groupId) ?? new Map<string, number>();
+    counts.set(task, (counts.get(task) ?? 0) + 1);
+    by.set(groupId, counts);
+  }
+  return [...by.values()].map((counts) => [...counts].map(([task, n]) => `${task}:${n}`).sort().join(' ')).sort();
+};
+
+for (const preamble of ["You are a helpful assistant that follows the user's instructions carefully.", 'You are ChatGPT, a large language model trained by OpenAI.']) {
+  it(`four tasks behind the agent preamble "${preamble}" are four prompts, as on 0.2.4, live and after a restart`, async () => {
+    const tagged: Array<[string, Recording]> = [];
+    for (let i = 0; i < 10; i += 1) for (const [task, user] of TASKS) tagged.push([task, chatRec(preamble, user(i))]);
+    for (const [, rec] of tagged) await add(rec);
+    const expected = ['french:10', 'invoice:10', 'sentiment:10', 'tickets:10'];
+    expect(tasksPerPrompt(g, tagged)).toEqual(expected);
+    expect(tasksPerPrompt(await reload(), tagged)).toEqual(expected);
+  });
+}
+
+it('an Anthropic agent loop with tools: two tasks behind one 13-word preamble stay two prompts, every turn with its task', async () => {
+  const system = "You are a helpful agent. Use the tools to complete the user's task.";
+  const tools = [{ name: 'search', input_schema: { type: 'object' } }, { name: 'fetch', input_schema: { type: 'object' } }];
+  const tagged: Array<[string, Recording]> = [];
+  for (let i = 0; i < 6; i += 1) {
+    for (const [task, opener] of [['research', `Research this topic and write a brief: tents ${i}`], ['price', `Find the cheapest price for: boots ${i}`]] as const) {
+      const messages: Array<Record<string, unknown>> = [{ role: 'user', content: opener }];
+      for (let turn = 0; turn < 3; turn += 1) {
+        const rec = chatRec('', '');
+        tagged.push([task, { ...rec, provider: 'anthropic', kind: 'anthropic.messages', request: { headers: {}, body: { model: 'm', system, tools, max_tokens: 10, messages: [...messages] } } }]);
+        messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: `t${i}${task}${turn}`, name: 'search', input: {} }] });
+        messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}${task}${turn}`, content: `result ${turn}` }] });
+      }
+    }
+  }
+  for (const [, rec] of tagged) await add(rec);
+  expect(tasksPerPrompt(g, tagged)).toEqual(['price:18', 'research:18']);
+});
+
+it('a chatbot and the titles it asks for under the same 12-word system prompt are two prompts; "Hi" makes none', async () => {
+  const system = 'You are the Acme Outdoor help bot. Answer briefly and politely, always.';
+  const tagged: Array<[string, Recording]> = [];
+  for (let c = 0; c < 12; c += 1) {
+    const opener = c % 3 === 0 ? 'Hi' : c % 3 === 1 ? 'How do I track my order?' : `Is tent ${c} waterproof?`;
+    const messages: Array<Record<string, unknown>> = [{ role: 'system', content: system }, { role: 'user', content: opener }];
+    for (let turn = 0; turn < 3; turn += 1) {
+      tagged.push(['chat', chatRec('', '', {}, { messages: [...messages] })]);
+      messages.push({ role: 'assistant', content: `Answer ${turn}` }, { role: 'user', content: `Follow-up ${c} ${turn}` });
+    }
+    tagged.push(['title', chatRec(system, `Give this conversation a short title:\nCustomer ${c} asked about a tent`)]);
+  }
+  for (const [, rec] of tagged) await add(rec);
+  expect(tasksPerPrompt(g, tagged)).toEqual(['chat:36', 'title:12']);
+  expect(tasksPerPrompt(await reload(), tagged)).toEqual(['chat:36', 'title:12']);
 });
 
 it('few-shot calls and conversations under such a prompt are one prompt too', async () => {
@@ -233,8 +303,9 @@ it('grouping thousands of calls under short system prompts, specific or generic,
     for (const rec of recs) extractGroupParts(rec);
     least.push(performance.now() - started);
   }
-  // the story's 2,000 calls are one prompt; under the generic prompt, "Hi", the template, and the rest
-  expect(sizes(grouper)).toEqual([2000, 1000, 500, 500]);
+  // The story's calls are one prompt but for its template, which is a prompt of its own: 1,500
+  // and 500. Under the generic prompt: the rest, "Hi" and the template.
+  expect(sizes(grouper)).toEqual([1500, 1000, 500, 500, 500]);
   // The least any grouper must do with a call: read the parts that say which prompt it came
   // from. Timed in turn with the grouping, the fastest of three each. A grouper whose cost per
   // call grows with the calls before it takes hundreds of times that.

@@ -127,6 +127,9 @@ function exemplarOf(parts: GroupParts): GroupParts {
   return { ...rest, firstUser: '' };
 }
 
+/** A key two different first messages can share: their lead or their last line (see edgeKeys), not the exact text or the earlier turns. */
+const isTemplateKey = (key: string) => key.startsWith('^') || key.startsWith('$');
+
 /** Calls can only ever match within the same endpoint and tool set. */
 const bucketOf = (parts: GroupParts) => `${parts.kind}\n${parts.toolNames.join(',')}`;
 const catchAllKeyOf = (parts: GroupParts) => `${bucketOf(parts)}\n${parts.system}`;
@@ -283,9 +286,10 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
   /** The last short system prompt read: a chatbot's calls all send the same one. */
   let lastShort: { system: string; specific: boolean } | undefined;
   /**
-   * Is this a call whose short system prompt says which prompt it is? Then that prompt's calls
-   * are one, whatever their user messages say: only under a generic one, or none, does the
-   * first user message tell prompts apart (see isSpecificSystem).
+   * Is this a call whose short system prompt says which prompt it is (see isSpecificSystem)?
+   * Then its calls are one prompt unless two different first messages share a template: a lead
+   * such as "Summarize this ticket:", or a last line. An identical message, or the same earlier
+   * turns, does not start a prompt of its own there, as it does under a generic one or none.
    */
   const underSpecificSystem = (parts: GroupParts): boolean => {
     if (parts.source !== 'first-user' || parts.system === '') return false;
@@ -490,9 +494,10 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
    * The earliest call waiting in a catch-all that can start a group with `parts`. Under a
    * lead or last-line key, the calls with the same first message are the turns of one
    * conversation, which never pair: they are kept apart by first message, and not visited.
-   * Under the exact text or the earlier turns, every call pairs; each group's first is the earliest.
+   * Under the exact text or the earlier turns, every call pairs; each group's first is the
+   * earliest. Under a short system prompt that says which prompt it is, only a template does.
    */
-  const pairingWith = (catchAllId: string, parts: GroupParts): Entry | undefined => {
+  const pairingWith = (catchAllId: string, parts: GroupParts, specific: boolean): Entry | undefined => {
     const pairable = pairing.get(catchAllId);
     if (!pairable) return undefined;
     let earliest: Entry | undefined;
@@ -503,8 +508,8 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     for (const key of pairKeys(parts)) {
       const byFirst = pairable.get(key);
       if (!byFirst) continue;
-      if (key.startsWith('=') || key.startsWith('#')) {
-        for (const set of byFirst.values()) consider(set);
+      if (!isTemplateKey(key)) {
+        if (!specific) for (const set of byFirst.values()) consider(set);
         continue;
       }
       for (const [firstUser, set] of byFirst) if (firstUser !== parts.firstUser) consider(set);
@@ -512,8 +517,12 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     return earliest && partsPair(earliest.parts!, parts) ? earliest : undefined;
   };
 
-  /** The earliest-created auto group whose exemplar matches, as a scan of all groups would find it. */
-  const matchingGroup = (parts: GroupParts): Group | undefined => {
+  /**
+   * The earliest-created auto group whose exemplar matches, as a scan of all groups would find it.
+   * Under a short system prompt that says which prompt it is, only by a template: a group an
+   * older version made of identical messages there is not looked for.
+   */
+  const matchingGroup = (parts: GroupParts, specific: boolean): Group | undefined => {
     const bucket = bucketOf(parts);
     if (parts.source === 'system') {
       // An identical prompt can only belong to the group it started: had an earlier
@@ -543,7 +552,10 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     const keyed = firstUserGroups.get(bucket);
     if (!keyed) return undefined;
     const found = new Set<Group>();
-    for (const key of joinKeys(parts)) for (const group of keyed.get(key) ?? []) found.add(group);
+    for (const key of joinKeys(parts)) {
+      if (specific && !isTemplateKey(key)) continue;
+      for (const group of keyed.get(key) ?? []) found.add(group);
+    }
     return [...found]
       .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
       .find((group) => group.exemplar !== undefined && partsMatch(group.exemplar, parts));
@@ -586,17 +598,14 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       return (canMatch ? createAutoGroup(parts, caseGroup) : createGroup({ type: 'named' }, 'n', caseGroup, caseGroup)).id;
     }
 
-    // 4. a short system prompt that says which prompt this is: sent exactly the same, it
-    //    makes one prompt, whatever the user messages say. Its calls never pair off, and a
-    //    group an older version paired them into is not looked for.
-    if (specific) return catchAllOf(parts).id;
-
-    // 5. an existing group whose prompt matches
-    const match = matchingGroup(parts);
+    // 4. an existing group whose prompt matches
+    const match = matchingGroup(parts, specific);
     if (match) return match.id;
 
-    // 6. the instructions are in the first user message: a group forms only
-    //    once two calls share a template; until then calls wait in a catch-all
+    // 5. the instructions are in the first user message: a group forms only
+    //    once two calls share a template; until then calls wait in a catch-all.
+    //    Under a short system prompt that says which prompt it is, the catch-all is
+    //    that prompt, and only a template two different messages share leaves it.
     if (parts.source === 'first-user') {
       const key = catchAllKeyOf(parts);
       const catchAll = catchAllByKey.get(key);
@@ -604,7 +613,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       // a person merged these calls into a prompt: none of them leaves it to form another
       if (registry.merged[catchAll.id] !== undefined) return catchAll.id;
 
-      const earlier = pairingWith(catchAll.id, parts);
+      const earlier = pairingWith(catchAll.id, parts, specific);
       if (!earlier) return catchAll.id;
 
       const exemplar = earlier.parts!;
@@ -617,7 +626,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       return group.id;
     }
 
-    // 7. a new prompt
+    // 6. a new prompt
     return createAutoGroup(parts, defaultName(parts)).id;
   };
 
@@ -654,11 +663,9 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     };
     entries.set(rec.id, entry);
     putIn(entry, groupId);
-    // Only a call waiting in a catch-all needs its text again. Everything else, a call
-    // under a short system prompt that says which prompt it is included (it never
-    // leaves its catch-all), keeps just the summary, so memory does not grow with what was recorded.
-    const waits =
-      !specific && byId.get(groupId)?.type === 'catch-all' && registry.merged[groupId] === undefined && registry.moved[rec.id] === undefined;
+    // Only a call waiting in a catch-all needs its text again. Everything else
+    // keeps just the summary, so memory does not grow with what was recorded.
+    const waits = byId.get(groupId)?.type === 'catch-all' && registry.merged[groupId] === undefined && registry.moved[rec.id] === undefined;
     if (waits) wait(entry, parts);
     return entry;
   };

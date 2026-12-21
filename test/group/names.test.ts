@@ -148,16 +148,27 @@ it('numbers a name another prompt already has', async () => {
 /** 0.2.x named a prompt after the first six words of its text, at most 48 characters. (This branch still says 0.2.4, so the file says 0.2.3: any other version is an upgrade.) */
 const olderGroups = (groups: GroupsFile['groups']): GroupsFile => ({ version: 1, groups, moved: {}, merged: {}, writtenBy: '0.2.3' });
 
+/** Under this 17-word system prompt, 0.2.x paired two identical messages into a prompt of their own; 0.3.0 does not. */
+const STORY_PROMPT = 'You narrate a long story about a lantern, one sentence at a time, for a bedtime app.';
+const AGAIN = 'Please continue the bedtime story about the lantern from where you stopped';
+const pairedBy02x = (name: string) => ({
+  id: 'g-old1',
+  name,
+  type: 'auto' as const,
+  exemplar: { kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: STORY_PROMPT, firstUser: AGAIN },
+});
+
 it('a name an older version gave is kept, and is not taken for one a person gave when its prompt empties', async () => {
-  const TICKETS = 'You are a helpful assistant that summarizes support tickets for the billing team in one sentence.';
-  const exemplar = { kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: TICKETS, firstUser: 'Summarize this ticket: my card was charged twice for order 123' };
   const support = 'You are the support assistant for Acme Outdoor. Answer in a friendly, concise way, cite the policy when you can, and never invent order numbers.';
-  await store.saveRecording(chatRec(TICKETS, exemplar.firstUser));
+  await store.saveRecording(chatRec(STORY_PROMPT, AGAIN));
+  await store.saveRecording(chatRec(STORY_PROMPT, AGAIN));
   await store.saveRecording(chatRec(support, 'Where is my order?'));
+  // the default name 0.2.x gave it, the first six words, is not the one it gets now
+  expect(promptName(AGAIN)).not.toBe('Please continue the bedtime story about');
   await store.writeGroupsFile(
     olderGroups([
-      // the old default name of a prompt whose calls now group under the system prompt
-      { id: 'g-old1', name: 'Summarize this ticket: my card was', type: 'auto', exemplar },
+      // a prompt whose calls now wait under their system prompt: it empties
+      pairedBy02x('Please continue the bedtime story about'),
       { id: 'g-old2', name: 'You are the support assistant for', type: 'auto', exemplar: { kind: 'openai.chat', toolNames: [], source: 'system', system: support, firstUser: '' } },
     ]),
   );
@@ -165,18 +176,17 @@ it('a name an older version gave is kept, and is not taken for one a person gave
   const after = await reload((message) => notices.push(message));
   expect(notices).toEqual([]);
   // a saved name is kept; the prompt made now has a name of the new kind
-  expect(after.groups().map((x) => x.name).sort()).toEqual(['You are a helpful assistant that summarizes support tickets…', 'You are the support assistant for']);
+  expect(after.groups().map((x) => x.name).sort()).toEqual(['You are the support assistant for', 'You narrate a long story about a lantern…']);
 });
 
 it('a prompt a person named is still reported when an upgrade empties it', async () => {
-  const TICKETS = 'You are a helpful assistant that summarizes support tickets for the billing team in one sentence.';
-  const exemplar = { kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: TICKETS, firstUser: 'Summarize this ticket: my card was charged twice for order 123' };
-  await store.saveRecording(chatRec(TICKETS, exemplar.firstUser));
-  await store.writeGroupsFile(olderGroups([{ id: 'g-old1', name: 'Ticket summary', type: 'auto', exemplar }]));
+  await store.saveRecording(chatRec(STORY_PROMPT, AGAIN));
+  await store.saveRecording(chatRec(STORY_PROMPT, AGAIN));
+  await store.writeGroupsFile(olderGroups([pairedBy02x('Story, again')]));
   const notices: string[] = [];
   await reload((message) => notices.push(message));
   expect(notices).toHaveLength(1);
-  expect(notices[0]).toContain('"Ticket summary"');
+  expect(notices[0]).toContain('"Story, again"');
 });
 
 it('on a clone, a kept case carrying the name an older version gave its catch-all waits there again', async () => {
