@@ -2,6 +2,12 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## Unreleased
+
+### Added
+
+- The docs are on the website, at https://depthchart.dev/docs: the quick start, the guide a page for each part, every command and option, Windows and the known limits, made from the same Markdown as `docs/` and the README. "Docs" and "Read the docs" on the landing page lead there.
+
 ## 0.3.0 - 2026-12-20
 
 Safer with folders you did not record yourself, harder limits on what a replay can send, `depthchart run -- npm start` on Windows, fewer and better-named prompts, and a clearer app.

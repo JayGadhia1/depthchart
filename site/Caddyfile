@@ -74,6 +74,33 @@
 		error 404
 	}
 
+	# The docs, at addresses without .html: /docs is docs/index.html, /docs/<page> is
+	# docs/<page>.html. /docs/ and a page's own .html address redirect to its address; any other
+	# address under /docs/ (/docs/index, a folder, a page that is not there) is the site's 404.
+	@docsHome path /docs/ /docs/index.html
+	handle @docsHome {
+		redir * /docs{?query} 301
+	}
+	handle /docs {
+		rewrite * /docs/index.html
+		file_server
+	}
+	@docsHtml {
+		path_regexp docsHtml ^/docs/([a-z0-9-]+)\.html$
+		file
+	}
+	handle @docsHtml {
+		redir * /docs/{re.docsHtml.1}{?query} 301
+	}
+	@docsPage {
+		path_regexp ^/docs/[a-z0-9-]+$
+		not path /docs/index
+	}
+	handle @docsPage {
+		rewrite * {path}.html
+		file_server
+	}
+
 	handle {
 		# no directory listing: file_server lists a folder only when told to `browse`
 		file_server

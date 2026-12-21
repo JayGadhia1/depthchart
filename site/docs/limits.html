@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Known limits: Depth Chart docs</title>
+<meta name="description" content="What Depth Chart does not do, or does only approximately: grouping, replay, estimates, prices, keys and shared machines.">
+<link rel="canonical" href="https://depthchart.dev/docs/limits">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Depth Chart">
+<meta property="og:title" content="Known limits: Depth Chart docs">
+<meta property="og:description" content="What Depth Chart does not do, or does only approximately: grouping, replay, estimates, prices, keys and shared machines.">
+<meta property="og:url" content="https://depthchart.dev/docs/limits">
+<meta property="og:image" content="https://depthchart.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depth Chart: a run in the demo, with the recorded answer beside a replayed one for each model.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://depthchart.dev/assets/og.png">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/copy.js" defer></script>
+</head>
+<body class="docs">
+<!--
+  Made by scripts/site-docs.ts from docs/limits.md. Change the Markdown, then run pnpm site:docs;
+  test/site.test.ts fails while this page differs from what the script makes.
+-->
+<a class="skip" href="#content">Skip to content</a>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2.5" width="16" height="3" rx="1.2" fill="currentColor"/><rect x="1" y="7.5" width="11" height="3" rx="1.2" fill="currentColor" fill-opacity=".6"/><rect x="1" y="12.5" width="6.5" height="3" rx="1.2" fill="currentColor" fill-opacity=".32"/></svg>Depth Chart</a>
+  <a class="l" href="/#how">How it works</a><a class="l" href="/#yours">Privacy</a><a class="l" href="/#price">Pricing</a><a class="l on" href="/docs">Docs</a>
+  <span class="sp"></span>
+  <a class="l" href="https://github.com/JayGadhia1/depthchart">GitHub</a><a class="btn primary" href="/docs#quick-start">Get started</a>
+</div></header>
+
+<div class="wrap dmenu"><details>
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>Menu<span class="here">Known limits</span></summary>
+<nav aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits" aria-current="page">Known limits</a></li>
+</ul>
+</nav>
+</details></div>
+
+<div class="wrap layout">
+<nav class="side" aria-label="Docs">
+<p class="group">Getting started</p>
+<ul>
+<li><a href="/docs">Overview</a></li>
+<li><a href="/docs/demo">Try the demo</a></li>
+</ul>
+<p class="group">Guide</p>
+<ul>
+<li><a href="/docs/recording">Recording</a></li>
+<li><a href="/docs/grouping">How grouping works</a></li>
+<li><a href="/docs/replay">Replay and the estimate</a></li>
+<li><a href="/docs/trust">Kept cases and trust</a></li>
+<li><a href="/docs/storage">What is stored, and where</a></li>
+<li><a href="/docs/privacy">Privacy and safety</a></li>
+</ul>
+<p class="group">Reference</p>
+<ul>
+<li><a href="/docs/cli">Command line</a></li>
+<li><a href="/docs/windows">Windows</a></li>
+<li><a href="/docs/limits" aria-current="page">Known limits</a></li>
+</ul>
+</nav>
+
+<main id="content" tabindex="-1">
+<article>
+<p class="eyebrow">Reference</p>
+<h1 id="known-limits">Known limits</h1>
+<p>What Depth Chart does not do, or does only approximately. The <a href="/docs#guide">guide</a> says how each part works.</p>
+<ul>
+<li><strong>Grouping is a guess.</strong> Two different tasks behind the same long preamble share their first 20 words, so they are merged; calls with no system prompt group only when their first messages share wording. Two system prompts right at the 80% line are, rarely, kept apart. An app with many prompts that share a large block of text can see an occasional split prompt past about 100 such prompts, about 1 call in 300. Live grouping and a restart can disagree across catch-alls when a short system prompt carries a date. Under a generic system prompt of fewer than 10 words, two calls with the same first message still make a prompt of their own (an app that sends &quot;Continue the story 1&quot; twice, say). Two short system prompts that differ only in a number (&quot;on a scale of 1 to 5&quot;, &quot;on a scale of 1 to 100&quot;) are one prompt; two that differ in a word with a digit in it (&quot;B2B&quot;, &quot;B2C&quot;) are not. Name such prompts with <code>x-depthchart-prompt</code>.</li>
+<li><strong>A system prompt that changes on every call</strong> (retrieved documents in it, say) gives every call a group of its own, and <code>.depthchart/groups.json</code> grows with them. Naming the prompt with <code>x-depthchart-prompt</code> keeps them in one.</li>
+<li><strong>Replayed</strong> up to three models at a time (plus the starter again), without streaming. Beta headers (<code>anthropic-beta</code>, <code>openai-beta</code>) and reasoning effort are not carried to another provider. A call that set no output limit is sent with none to OpenAI and Google, and with 16,000 tokens to Anthropic, which needs one. Images in tool results are not carried to OpenAI models. How real Gemini treats JSON schema keywords its library drops is not checked.</li>
+<li><strong>Estimates of images and documents</strong> are assumptions. An image counts as the most tokens its provider counts for one; the OpenAI and Google figures are not yet confirmed against the providers&#39; documentation. An inline PDF counts 4,600 tokens a page. A call that uses Anthropic&#39;s compaction can have the provider run a summarisation, billed, that the estimate does not include.</li>
+<li><strong>Prices</strong> are bundled only for Anthropic&#39;s models; add others in <code>depthchart/prices.json</code>. The estimate cannot know how much of a prompt will be read from the cache, so it prices every input token at the full input rate. The worst case counts the input of a call recorded on another model at 1.35x the count reported for that model (Anthropic says its newer tokenizers count about 30% more tokens for the same text than its earlier ones; Depth Chart allows 35% for any change of model, across providers too, where no figure is published), adds each image and PDF page again at the most the target counts for one, and, for a call from another provider that declares tools, 1,000 tokens for the target&#39;s instructions for them.</li>
+<li><strong>Keys quoted back in disguise.</strong> Depth Chart removes any run of 12 or more characters of a key it knows (your replay keys and the keys your app sends through it) from what it records and writes, wherever a provider quotes it back, whole or in pieces. It cannot find a key an upstream deliberately disguises, such as one encoded or cut into many tiny pieces.</li>
+<li><strong>A run is not stopped by closing its tab.</strong> Cancel it on its page, or with Ctrl+C for <code>depthchart replay</code>. With the cap raised to thousands of requests, a run&#39;s page is heavy while the run goes on.</li>
+<li><strong>One server per folder, with narrow gaps.</strong> A server stuck closing makes <code>start</code> and <code>run</code> wait about 50 seconds and then refuse. A process on this machine that knows the folder&#39;s path can pose as its server. Two very narrow races can still give a folder two servers.</li>
+<li><strong>Shared machines.</strong> Any process on this machine, including another user&#39;s, can fetch the page at <code>http://127.0.0.1:&lt;port&gt;/</code> and take the session token from it, and with it read your recordings, start replays with your keys and delete calls. Run Depth Chart only on a machine whose users and processes you trust.</li>
+<li><strong>This machine only.</strong> Depth Chart answers as <code>127.0.0.1</code> or <code>localhost</code>, so an app in a container cannot reach it yet. <code>HTTP_PROXY</code> and <code>HTTPS_PROXY</code> are ignored. Start-up reads at most 32 MB of recordings at a time, however many there are.</li>
+</ul>
+</article>
+<p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/limits.md">Edit this page on GitHub</a></p>
+<nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/windows"><span>Previous</span>Windows</a></nav>
+</main>
+</div>
+
+<footer><div class="wrap">
+  <span>Depth Chart 0.3.0</span>
+  <a href="/docs">Docs</a>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>
+  <a href="https://github.com/JayGadhia1/depthchart/issues/new/choose">Feedback</a>
+  <span class="sp"></span>
+  <a href="https://github.com/JayGadhia1/depthchart/blob/main/LICENSE">MIT licence</a>
+</div></footer>
+</body>
+</html>
