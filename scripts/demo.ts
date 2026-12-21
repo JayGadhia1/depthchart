@@ -23,7 +23,7 @@ export const DEMO_FAKE_OPTIONS = { chunkDelayMs: 20, demoLatency: true } as cons
 /** Long enough to pass for a key, and plainly not one. */
 export const DEMO_KEY = 'fake-key-for-the-depthchart-demo';
 /** The extract-invoice prompt, by the name Depth Chart gives it: it asks for JSON, so a broken answer shows. */
-export const DEMO_GROUP = 'Extract the invoice fields from the';
+export const DEMO_GROUP = 'Extract the invoice fields from the text the user sends…';
 export const DEMO_MODELS = ['openai:fake-terse', 'openai:fake-json-broken'];
 
 /** The fake provider's port: DEPTHCHART_FAKE_PORT when set, else 4663. */

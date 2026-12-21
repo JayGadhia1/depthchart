@@ -21,8 +21,8 @@ const itPosix = it.skipIf(process.platform === 'win32');
 
 const SYSTEM = 'You answer questions from customers of a small online shop. Keep answers short and polite.';
 const OTHER_SYSTEM = 'You translate product descriptions into French for a small online shop. Keep the tone friendly.';
-/** The name the first prompt's group gets: its first six words. */
-const GROUP = 'You answer questions from customers of';
+/** The name the first prompt's group gets: its system prompt's first sentence. */
+const GROUP = 'You answer questions from customers of a small online shop.';
 const KEY = `sk-cli-${randomBytes(12).toString('hex')}`;
 const ANTHROPIC_KEY = `sk-ant-cli-${randomBytes(12).toString('hex')}`;
 const REPO = fileURLToPath(new URL('..', import.meta.url));

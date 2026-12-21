@@ -15,6 +15,7 @@ import {
   type WordCounts,
 } from './match.js';
 import { extractGroupParts, isSpecificSystem, previewText } from './parts.js';
+import { olderName, promptName } from './names.js';
 import { bandKeysOf, likelySimilar, signatureOf } from './sketch.js';
 import { VERSION } from '../version.js';
 import { words } from './tokens.js';
@@ -103,16 +104,18 @@ const isGroup = (x: any): x is Group =>
   typeof x.name === 'string' &&
   ((x.type === 'auto' && isParts(x.exemplar)) || x.type === 'named' || (x.type === 'catch-all' && typeof x.catchAllKey === 'string'));
 
-/** The first six words of a text, at most 48 characters. */
-const shortName = (text: string) => text.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 48).trimEnd();
+/** Where a prompt's instructions are: its system prompt or its first user message. */
+const instructionsOf = (parts: GroupParts) => (parts.source === 'system' ? parts.system : parts.firstUser);
 
-/** Named after wherever the instructions are: the system prompt or the first user message. */
-function defaultName(parts: GroupParts): string {
-  return shortName(parts.source === 'system' ? parts.system : parts.firstUser) || 'Untitled prompt';
-}
+/** Named after wherever the instructions are (see promptName). */
+const defaultName = (parts: GroupParts): string => promptName(instructionsOf(parts)) || 'Untitled prompt';
 
 /** The calls in a catch-all share its short system prompt, so that is what tells one catch-all from another. */
-const catchAllName = (parts: GroupParts) => shortName(parts.system) || CATCH_ALL_NAME;
+const catchAllName = (parts: GroupParts) => promptName(parts.system) || CATCH_ALL_NAME;
+
+/** Is `name` the default name of a group, as this version or an earlier one gave it, perhaps with a number? */
+const isDefaultName = (name: string, text: string, none: string) =>
+  isNumbered(name, promptName(text) || none) || isNumbered(name, olderName(text) || none);
 
 /**
  * What a group remembers of the call that started it: only what matching reads.
@@ -139,21 +142,25 @@ function caseGroupName(rec: Recording): string {
 /** Is `name` the name `base`, perhaps with the number that keeps names unique? */
 const isNumbered = (name: string, base: string) => name === base || (name.startsWith(`${base} `) && /^\d+$/.test(name.slice(base.length + 1)));
 
-/** Is this the name the call's own catch-all gets, perhaps with the number that keeps names unique? */
+/**
+ * Is this the name the call's own catch-all gets, perhaps with the number that keeps names
+ * unique? A kept case saved by an older version carries the name that version gave it.
+ */
 function namesOwnCatchAll(name: string, parts: GroupParts): boolean {
-  return parts.source === 'first-user' && isNumbered(name, catchAllName(parts));
+  return parts.source === 'first-user' && isDefaultName(name, parts.system, CATCH_ALL_NAME);
 }
 
 /**
- * Did a person name this group? Its name is not one Depth Chart gives it. A group named by the
- * header or a kept case holds the calls that carry that name, so it never empties this way.
+ * Did a person name this group? Its name is not one Depth Chart gives it, nor one an older
+ * version gave it. A group named by the header or a kept case holds the calls that carry that
+ * name, so it never empties this way.
  */
 function namedByHand(group: Group): boolean {
-  if (group.type === 'auto' && group.exemplar) return !isNumbered(group.name, defaultName(group.exemplar));
+  if (group.type === 'auto' && group.exemplar) return !isDefaultName(group.name, instructionsOf(group.exemplar), 'Untitled prompt');
   if (group.type !== 'catch-all' || group.catchAllKey === undefined) return false;
   const system = group.catchAllKey.split('\n').slice(2).join('\n');
   // older versions called every catch-all the same
-  return !isNumbered(group.name, shortName(system) || CATCH_ALL_NAME) && !isNumbered(group.name, CATCH_ALL_NAME);
+  return !isDefaultName(group.name, system, CATCH_ALL_NAME) && !isNumbered(group.name, CATCH_ALL_NAME);
 }
 
 /** What a group shares with the call that started it, or with any call of its catch-all. */

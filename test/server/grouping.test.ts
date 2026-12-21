@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { promptName } from '../../src/group/names.js';
 import type { CallSummary, GroupSummary, ListedRun, Recording, RunFile, ServerEvent } from '../../src/shared/types.js';
 import { newRecordingId } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
@@ -92,7 +93,7 @@ async function record(system: string, questions: string[]): Promise<GroupSummary
     );
     expect(res.status).toBe(200);
   }
-  const name = system.split(' ').slice(0, 6).join(' ');
+  const name = promptName(system);
   return waitFor(async () => (await api<GroupSummary[]>('GET', '/api/groups')).body.find((g) => g.name === name && g.calls === questions.length));
 }
 

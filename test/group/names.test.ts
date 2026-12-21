@@ -1,0 +1,193 @@
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { beforeEach, expect, it } from 'vitest';
+import { createGrouper, type Grouper } from '../../src/group/grouper.js';
+import { NAME_CHARS, promptName } from '../../src/group/names.js';
+import type { Recording } from '../../src/shared/types.js';
+import { newRecordingId } from '../../src/store/paths.js';
+import { createStore, type GroupsFile, type Store } from '../../src/store/store.js';
+import { tmpDir } from '../helpers.js';
+
+// A prompt is named after its system prompt, or its first user message: the first sentence
+// of the first line when it fits, or else cut after a whole word, a phrase where it can, and
+// marked "…". The same text always gives the same name, and a saved name never changes.
+
+let clock = Date.parse('2026-12-20T09:00:00.000Z');
+const chatRec = (system: string, user: string): Recording => {
+  clock += 1000;
+  return {
+    version: 1,
+    id: newRecordingId(new Date(clock)),
+    recordedAt: new Date(clock).toISOString(),
+    provider: 'openai',
+    kind: 'openai.chat',
+    upstream: 'http://fake',
+    path: '/x',
+    model: 'm',
+    request: { headers: {}, body: { model: 'm', messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: user }] } },
+    response: { status: 200, streamed: false, body: {} },
+    timing: { firstByteMs: 1, totalMs: 2 },
+    usage: null,
+  };
+};
+
+// test A's prompts, and the demo's
+const STORY = 'You narrate a long story about a lantern, one sentence at a time, for a bedtime app.';
+const WEATHER = 'You look up the weather for travelers and answer briefly using the tool provided to you.';
+const BOT = 'You are the Acme Outdoor help bot. Answer briefly and politely.';
+const SUPPORT =
+  'You are a support assistant for Acme Outdoor Gear. Read the customer ticket carefully and write a two-sentence summary that a busy agent can scan in seconds.';
+const CLASSIFY =
+  'Classify the customer message into exactly one intent from this list: refund, replacement, order_status, account_access, product_question, other. Reply with the intent label on the first line.';
+const RELEASE =
+  'Turn the engineering change description into one customer-facing release note of at most two sentences. Write in plain language.';
+
+it('names a prompt after the first sentence of its first line, when it fits', () => {
+  expect(promptName(BOT)).toBe('You are the Acme Outdoor help bot.');
+  expect(promptName(SUPPORT)).toBe('You are a support assistant for Acme Outdoor Gear.');
+  expect(promptName('You are a helpful assistant.')).toBe('You are a helpful assistant.');
+  expect(promptName('You are a helpful assistant. Today is 2026-12-10.')).toBe('You are a helpful assistant.');
+  expect(promptName('Summarize the ticket below.\nTicket: the zipper broke.')).toBe('Summarize the ticket below.');
+  expect(promptName('Translate to French: good morning')).toBe('Translate to French: good morning');
+  expect(promptName('  Hello\n\n  there  ')).toBe('Hello');
+  expect(promptName('あなたはアクメ・アウトドア社のカスタマーサポート担当者です。お客様からの問い合わせを丁寧に読んでください。')).toBe(
+    'あなたはアクメ・アウトドア社のカスタマーサポート担当者です。',
+  );
+});
+
+it('cuts a longer one after a whole word, at the end of a phrase where it can, and marks the cut with "…"', () => {
+  // 0.2.4: "You narrate a long story about", "You look up the weather for"
+  expect(promptName(STORY)).toBe('You narrate a long story about a lantern…');
+  expect(promptName(WEATHER)).toBe('You look up the weather for travelers…');
+  // no word such as "from" or "the" left hanging before the cut
+  expect(promptName(CLASSIFY)).toBe('Classify the customer message into exactly one intent…');
+  // a hyphenated word is not cut in two
+  expect(promptName(RELEASE)).toBe('Turn the engineering change description into one…');
+  expect(promptName('Summarize this ticket: my card was charged twice for order 125 and I want the duplicate refunded')).toBe(
+    'Summarize this ticket: my card was charged twice for order…',
+  );
+});
+
+it('never cuts inside a word unless one word is longer than a name, and never runs past 60 characters', () => {
+  expect(NAME_CHARS).toBe(60);
+  const long = 'x'.repeat(100);
+  expect(promptName(long)).toBe(`${'x'.repeat(59)}…`);
+  expect(promptName(`${'Supercalifragilistic '.repeat(6)}and more`)).toBe('Supercalifragilistic Supercalifragilistic…');
+  const texts = [STORY, WEATHER, BOT, SUPPORT, CLASSIFY, RELEASE, 'word '.repeat(40), `${'ab, '.repeat(30)}end`, '😀 '.repeat(50)];
+  for (const text of texts) {
+    const name = promptName(text);
+    expect([...name].length, text).toBeLessThanOrEqual(NAME_CHARS);
+    if (!name.endsWith('…')) continue;
+    // what is kept is the start of the text, ending after a whole word
+    const kept = name.slice(0, -1);
+    const flat = text.replace(/\s+/g, ' ');
+    expect(flat.startsWith(kept), text).toBe(true);
+    expect(flat.slice(kept.length), text).toMatch(/^[\s,;:]/u);
+  }
+});
+
+it('skips headings and tags to the first line that says something', () => {
+  expect(promptName('# Role\n\nYou are the billing assistant for Acme. Answer in one sentence.')).toBe('You are the billing assistant for Acme.');
+  expect(promptName('<instructions>\nSummarize the ticket.\n</instructions>')).toBe('Summarize the ticket.');
+  expect(promptName('## Instructions')).toBe('Instructions');
+  expect(promptName('- **Role:** you answer billing questions.')).toBe('Role: you answer billing questions.');
+  // an abbreviation does not end the first sentence
+  expect(promptName('You help e.g. shops and cafés with their menus. Be brief.')).toBe('You help e.g. shops and cafés with their menus.');
+  expect(promptName('')).toBe('');
+  expect(promptName('---\n***')).toBe('');
+});
+
+it('runs a first sentence of one or two words on into the next', () => {
+  expect(promptName('Hi! My order 4411 has not arrived yet. Can you help?')).toBe('Hi! My order 4411 has not arrived yet.');
+  expect(promptName('Hi! My order 4411 has not arrived and the tracking page is empty.')).toBe('Hi! My order 4411 has not arrived…');
+  expect(promptName('Ticket 4411. The printer is on fire.\n\nSummarize the above.')).toBe('Ticket 4411. The printer is on fire.');
+  expect(promptName('Be kind.')).toBe('Be kind.');
+  expect(promptName('Be kind. Be brief.')).toBe('Be kind. Be brief.');
+});
+
+// ---- in the grouper
+
+let dir: string;
+let store: Store;
+let g: Grouper;
+beforeEach(async () => {
+  dir = await tmpDir();
+  store = createStore(dir);
+  await store.init();
+  g = createGrouper(store);
+  await g.load([]);
+});
+const add = async (rec: Recording, grouper: Grouper = g) => {
+  await store.saveRecording(rec);
+  return grouper.assign(rec);
+};
+const reload = async (notice?: (message: string) => void) => {
+  const fresh = createGrouper(store, notice ? { notice } : {});
+  await fresh.load((await store.loadAll()).calls);
+  return fresh;
+};
+
+it("names test A's prompts after their system prompts, the same after a restart and without a groups file", async () => {
+  await add(chatRec(STORY, 'Continue the story 0'));
+  await add(chatRec(WEATHER, 'Weather in Oslo?'));
+  await add(chatRec('', 'Summarize this ticket: my card was charged twice for order 123 and the bank wants a letter'));
+  await add(chatRec('', 'Summarize this ticket: my parcel is late'));
+  const names = ['Summarize this ticket: my card was charged twice for order…', 'You look up the weather for travelers…', 'You narrate a long story about a lantern…'];
+  expect(g.groups().map((x) => x.name).sort()).toEqual(names);
+  expect((await reload()).groups().map((x) => x.name).sort()).toEqual(names);
+  await rm(join(dir, '.depthchart/groups.json'), { force: true });
+  expect((await reload()).groups().map((x) => x.name).sort()).toEqual(names);
+});
+
+it('numbers a name another prompt already has', async () => {
+  await add(chatRec(STORY, 'Continue the story 0'));
+  await add(chatRec(`${STORY} Today is 2026-12-20.`, 'Continue the story 0'));
+  expect(g.groups().map((x) => x.name).sort()).toEqual(['You narrate a long story about a lantern…', 'You narrate a long story about a lantern… 2']);
+});
+
+/** 0.2.x named a prompt after the first six words of its text, at most 48 characters. (This branch still says 0.2.4, so the file says 0.2.3: any other version is an upgrade.) */
+const olderGroups = (groups: GroupsFile['groups']): GroupsFile => ({ version: 1, groups, moved: {}, merged: {}, writtenBy: '0.2.3' });
+
+it('a name an older version gave is kept, and is not taken for one a person gave when its prompt empties', async () => {
+  const TICKETS = 'You are a helpful assistant that summarizes support tickets for the billing team in one sentence.';
+  const exemplar = { kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: TICKETS, firstUser: 'Summarize this ticket: my card was charged twice for order 123' };
+  const support = 'You are the support assistant for Acme Outdoor. Answer in a friendly, concise way, cite the policy when you can, and never invent order numbers.';
+  await store.saveRecording(chatRec(TICKETS, exemplar.firstUser));
+  await store.saveRecording(chatRec(support, 'Where is my order?'));
+  await store.writeGroupsFile(
+    olderGroups([
+      // the old default name of a prompt whose calls now group under the system prompt
+      { id: 'g-old1', name: 'Summarize this ticket: my card was', type: 'auto', exemplar },
+      { id: 'g-old2', name: 'You are the support assistant for', type: 'auto', exemplar: { kind: 'openai.chat', toolNames: [], source: 'system', system: support, firstUser: '' } },
+    ]),
+  );
+  const notices: string[] = [];
+  const after = await reload((message) => notices.push(message));
+  expect(notices).toEqual([]);
+  // a saved name is kept; the prompt made now has a name of the new kind
+  expect(after.groups().map((x) => x.name).sort()).toEqual(['You are a helpful assistant that summarizes support tickets…', 'You are the support assistant for']);
+});
+
+it('a prompt a person named is still reported when an upgrade empties it', async () => {
+  const TICKETS = 'You are a helpful assistant that summarizes support tickets for the billing team in one sentence.';
+  const exemplar = { kind: 'openai.chat' as const, toolNames: [], source: 'first-user' as const, system: TICKETS, firstUser: 'Summarize this ticket: my card was charged twice for order 123' };
+  await store.saveRecording(chatRec(TICKETS, exemplar.firstUser));
+  await store.writeGroupsFile(olderGroups([{ id: 'g-old1', name: 'Ticket summary', type: 'auto', exemplar }]));
+  const notices: string[] = [];
+  await reload((message) => notices.push(message));
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toContain('"Ticket summary"');
+});
+
+it('on a clone, a kept case carrying the name an older version gave its catch-all waits there again', async () => {
+  // a generic short system prompt: its calls wait in the catch-all for a template
+  const dated = 'You are a helpful assistant. Today is 2026-12-10.';
+  const kept = chatRec(dated, 'What is the weather like?');
+  await store.saveRecording(kept);
+  // the name 0.2.4 gave the catch-all: the first six words
+  await store.keep(kept.id, 'You are a helpful assistant. Today');
+  await rm(join(dir, '.depthchart/recordings'), { recursive: true, force: true });
+  const clone = await reload();
+  const fresh = await clone.assign(chatRec(dated, 'Tell me a joke'));
+  expect(clone.groups()).toMatchObject([{ id: fresh.groupId, calls: 2, kept: 1 }]);
+});
