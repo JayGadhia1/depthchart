@@ -2,9 +2,12 @@
 // as cmd.exe finds a program, but never in the folder it runs in; a .cmd or .bat run through
 // cmd.exe with each argument quoted so that it arrives unchanged; and which signals run passes on.
 // The same is run for real on Windows in CI (test/cli-commands.test.ts, "on Windows, …").
+import { readdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { passing } from '../src/cli/run.js';
-import { cmdArgument, envValue, findProgram, windowsLaunch, windowsRoot } from '../src/cli/windows.js';
+import { cmdArgument, envValue, findProgram, isProgramFile, windowsLaunch, windowsRoot } from '../src/cli/windows.js';
 
 /** A made-up disk: these files exist, and nothing else (names compared as Windows does, in any case). */
 const disk = (...files: string[]) => {
@@ -94,6 +97,65 @@ describe('findProgram', () => {
     expect(() => findProgram('serve.js', { PATH: 'C:\\bin' }, REPO, exists)).toThrow(/Windows starts only/);
     expect(() => findProgram('nothing.ps1', ENV, REPO, exists)).toThrow(expect.objectContaining({ code: 'ENOENT' }));
   });
+
+  it('refuses a name Windows would read as another: a trailing dot or space, or a stream after a colon, which would start a .cmd as if it were a program (CVE-2024-36138)', () => {
+    const exists = disk(`${NODEJS}\\npm.cmd`, `${NODEJS}\\node.exe`, 'C:\\bin\\x.cmd');
+    for (const name of ['npm.cmd.', 'npm.cmd ', 'npm.CMD. .', 'node.exe.', 'C:\\bin\\x.cmd.', 'C:\\bin\\x.cmd ', 'C:\\bin\\x.cmd::$DATA', 'x.cmd:stream', '.\\x.cmd.']) {
+      expect(() => findProgram(name, ENV, REPO, exists), JSON.stringify(name)).toThrow(
+        expect.objectContaining({ code: 'EINVAL', message: 'a program\'s name may not end with a dot or a space, nor hold a colon, which Windows reads as another name' }),
+      );
+    }
+    // a drive's colon is no stream
+    expect(findProgram('C:\\bin\\x.cmd', ENV, REPO, exists)).toBe('C:\\bin\\x.cmd');
+    expect(findProgram('C:x.cmd', ENV, 'C:\\bin', exists)).toBe('C:\\bin\\x.cmd');
+  });
+});
+
+describe('isProgramFile', () => {
+  const entry = (kind: 'file' | 'folder' | 'link') => ({ isFile: () => kind === 'file', isDirectory: () => kind === 'folder' });
+  const failing = (code: string) => (): never => {
+    throw Object.assign(new Error(code), { code });
+  };
+
+  it('takes a file, and neither a folder nor nothing', () => {
+    expect(isProgramFile('x', () => entry('file'))).toBe(true);
+    expect(isProgramFile('x', () => entry('folder'))).toBe(false);
+    expect(isProgramFile('x', failing('ENOENT'))).toBe(false);
+  });
+
+  it('takes an app execution alias, which stat cannot follow (EACCES) but Windows starts: Store Python\'s python.exe, winget.exe', () => {
+    // lstat sees the alias itself: a link, neither file nor folder to Node
+    expect(isProgramFile('x', failing('EACCES'), () => entry('link'))).toBe(true);
+    expect(isProgramFile('x', failing('EACCES'), () => entry('file'))).toBe(true);
+    expect(isProgramFile('x', failing('EACCES'), () => entry('folder'))).toBe(false);
+    expect(isProgramFile('x', failing('EACCES'), failing('EACCES'))).toBe(false);
+    // only then: a missing file is missing, and a link to nothing is nothing
+    for (const code of ['ENOENT', 'ENOTDIR', 'EPERM', 'ELOOP']) expect(isProgramFile('x', failing(code), () => entry('link')), code).toBe(false);
+  });
+});
+
+/** An app execution alias in WindowsApps, which stat cannot follow. Found, never run: one could open the Store. */
+function appAlias(): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  const folder = join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps');
+  try {
+    for (const name of readdirSync(folder)) {
+      if (!/\.exe$/i.test(name)) continue;
+      try {
+        statSync(join(folder, name));
+      } catch {
+        return join(folder, name);
+      }
+    }
+  } catch {
+    // no WindowsApps folder
+  }
+  return undefined;
+}
+
+it.runIf(appAlias() !== undefined)('on Windows, finds a program that is an app execution alias (WindowsApps\\python.exe), as libuv did', () => {
+  const alias = appAlias()!;
+  expect(findProgram(basename(alias, '.exe'), { PATH: dirname(alias), PATHEXT: '.EXE' }, tmpdir()).toLowerCase()).toBe(alias.toLowerCase());
 });
 
 // ---- cmd.exe's command line --------------------------------------------------------
@@ -199,8 +261,10 @@ describe('cmdArgument', () => {
     expect(cmdArgument('x^y')).toBe('"x^y"');
   });
 
-  it('refuses a line break, which would end cmd.exe\'s command there', () => {
-    for (const arg of ['a\nb', 'a\rb', 'a\r\n']) expect(() => cmdArgument(arg), JSON.stringify(arg)).toThrow(/line break/);
+  it('refuses a line break, which would end cmd.exe\'s command there, and a NUL', () => {
+    for (const arg of ['a\nb', 'a\rb', 'a\r\n', 'a\0b']) {
+      expect(() => cmdArgument(arg), JSON.stringify(arg)).toThrow('an argument holds a line break or a NUL, which cannot be passed to a .cmd or .bat program');
+    }
   });
 });
 
@@ -240,13 +304,43 @@ describe('windowsLaunch', () => {
   it('refuses an argument with a line break before running anything', () => {
     expect(() => windowsLaunch(['npm', 'a\nb'], ENV, REPO, exists)).toThrow(/line break/);
   });
+
+  it('uses System32\'s cmd.exe whatever ComSpec names', () => {
+    expect(windowsLaunch(['npm'], { ...ENV, ComSpec: `${REPO}\\cmd.exe`, COMSPEC: `${REPO}\\cmd.exe` }, REPO, exists).file).toBe('C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('refuses a command line longer than cmd.exe takes, 8,191 characters, rather than have it cut short', () => {
+    const line = (args: string[]) => {
+      const launch = windowsLaunch(['npm', ...args], ENV, REPO, exists);
+      return [launch.options.argv0, ...launch.args].join(' ');
+    };
+    const room = 8191 - line([]).length - 1;
+    expect(line(['a'.repeat(room)])).toHaveLength(8191);
+    const tooLong = 'the command is too long for cmd.exe (8,191 characters).';
+    expect(() => line(['a'.repeat(room + 1)])).toThrow(expect.objectContaining({ code: 'E2BIG', message: tooLong }));
+    // counted as cmd.exe is given it: each % takes 8
+    expect(() => line(['%'.repeat(1100)])).toThrow(tooLong);
+    expect(() => line(['b'.repeat(4000), 'c'.repeat(4200)])).toThrow(tooLong);
+  });
+
+  it('refuses to run a .cmd or .bat in a network folder, which cmd.exe cannot work in; a program itself runs there', () => {
+    for (const cwd of ['\\\\server\\share\\app', '\\\\wsl.localhost\\Ubuntu\\home\\me\\app', '//server/share/app']) {
+      expect(() => windowsLaunch(['npm', 'start'], ENV, cwd, exists), cwd).toThrow(
+        expect.objectContaining({
+          code: 'EINVAL',
+          message: `cmd.exe, which runs .cmd and .bat programs, cannot work in a network folder (${cwd}): map it to a drive letter, or run the program's own .exe or node directly, as in \`depthchart run -- node server.js\``,
+        }),
+      );
+    }
+    expect(windowsLaunch(['node', 'app.js'], ENV, '\\\\server\\share\\app', exists).file).toBe(`${NODEJS}\\node.exe`);
+  });
 });
 
 describe('passing', () => {
-  it('on Windows passes on only SIGTERM: the console has given Ctrl+C, Ctrl+Break and its closing to the command itself', () => {
+  it('on Windows passes on only SIGTERM: the console has given Ctrl+C, Ctrl+Break and its closing to the command itself; a second Ctrl+C or Ctrl+Break ends it', () => {
     for (const foreground of [true, false]) {
-      expect(passing('SIGINT', 'win32', foreground)).toBe('never');
-      expect(passing('SIGBREAK', 'win32', foreground)).toBe('never');
+      expect(passing('SIGINT', 'win32', foreground)).toBe('again');
+      expect(passing('SIGBREAK', 'win32', foreground)).toBe('again');
       expect(passing('SIGHUP', 'win32', foreground)).toBe('never');
       expect(passing('SIGTERM', 'win32', foreground)).toBe('now');
     }

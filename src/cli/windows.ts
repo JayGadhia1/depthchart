@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import { win32 } from 'node:path';
 
 // How `run` starts its command on Windows. Node starts a program as it is only when it is an
@@ -49,13 +49,31 @@ function pathFolders(env: NodeJS.ProcessEnv): string[] {
     .filter((folder) => /^(?:[A-Za-z]:)?[\\/]/.test(folder));
 }
 
-const isFile = (path: string): boolean => {
+interface Entry {
+  isFile(): boolean;
+  isDirectory(): boolean;
+}
+
+/**
+ * Whether `path` is a file Windows could start. An app execution alias in WindowsApps (the Store's
+ * python.exe and py.exe, winget.exe, wt.exe) is a link stat cannot follow, failing with EACCES,
+ * though Windows starts it: so on EACCES alone the entry itself is looked at, and taken unless it
+ * is a folder.
+ */
+export function isProgramFile(path: string, stat: (path: string) => Entry = statSync, lstat: (path: string) => Entry = lstatSync): boolean {
   try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
+    return stat(path).isFile();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EACCES') return false;
+    try {
+      return !lstat(path).isDirectory();
+    } catch {
+      return false;
+    }
   }
-};
+}
+
+const isFile = (path: string): boolean => isProgramFile(path);
 
 function failure(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
@@ -70,6 +88,11 @@ function failure(message: string, code: string): Error {
  * Throws an error with code ENOENT when there is nothing to start.
  */
 export function findProgram(name: string, env: NodeJS.ProcessEnv, cwd: string, exists: (path: string) => boolean = isFile): string {
+  // Windows drops a trailing dot or space, and reads name:stream as the file name: `npm.cmd.` and
+  // `npm.cmd::$DATA` would start npm.cmd, though nothing here would see it is one (CVE-2024-36138)
+  if (/[. ]$/.test(name) || name.replace(/^[A-Za-z]:/, '').includes(':')) {
+    throw failure('a program\'s name may not end with a dot or a space, nor hold a colon, which Windows reads as another name', 'EINVAL');
+  }
   const named = /[\\/]/.test(name) || /^[A-Za-z]:/.test(name);
   const places = named ? [win32.resolve(cwd, name)] : pathFolders(env).map((folder) => win32.join(folder, name));
   const exts = extensions(env);
@@ -101,7 +124,7 @@ const unexpandable = (text: string) => text.replace(/%/g, '%%cd:~,%');
  */
 export function cmdArgument(arg: string): string {
   // cmd.exe would end the command at a line break, and run what follows as another
-  if (/[\r\n]/.test(arg)) throw failure('an argument holds a line break, which cannot be passed to a .cmd or .bat program', 'EINVAL');
+  if (/[\0\r\n]/.test(arg)) throw failure('an argument holds a line break or a NUL, which cannot be passed to a .cmd or .bat program', 'EINVAL');
   if (PLAIN.test(arg) && !arg.endsWith('\\')) return arg;
   let quoted = '';
   let backslashes = 0;
@@ -115,6 +138,9 @@ export function cmdArgument(arg: string): string {
   }
   return `"${unexpandable(quoted)}${'\\'.repeat(backslashes)}"`;
 }
+
+/** The most characters cmd.exe takes on its command line. */
+const CMD_LIMIT = 8191;
 
 export interface Launch {
   file: string;
@@ -133,11 +159,21 @@ export function windowsLaunch(command: string[], env: NodeJS.ProcessEnv, cwd: st
   const [name, ...args] = command;
   const file = findProgram(name, env, cwd, exists);
   if (!BATCH.test(file)) return { file, args, options: {} };
+  // cmd.exe would say it cannot, and run the program in the Windows folder instead
+  if (/^[\\/]{2}/.test(cwd)) {
+    throw failure(
+      `cmd.exe, which runs .cmd and .bat programs, cannot work in a network folder (${cwd}): map it to a drive letter, or run the program's own .exe or node directly, as in \`depthchart run -- node server.js\``,
+      'EINVAL',
+    );
+  }
   // a Windows file name holds no quote
   const line = [`"${unexpandable(file)}"`, ...args.map(cmdArgument)].join(' ');
-  return {
+  const launch: Launch = {
     file: win32.join(windowsRoot(env), 'System32', 'cmd.exe'),
     args: ['/D', '/E:ON', '/V:OFF', '/S', '/C', `"${line}"`],
     options: { argv0: 'cmd.exe', windowsVerbatimArguments: true },
   };
+  // cmd.exe would cut a longer line short, wherever that falls
+  if (['cmd.exe', ...launch.args].join(' ').length > CMD_LIMIT) throw failure('the command is too long for cmd.exe (8,191 characters).', 'E2BIG');
+  return launch;
 }
