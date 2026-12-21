@@ -168,6 +168,22 @@ async function refusal(promise: Promise<unknown>): Promise<RunRefusedError> {
   return error as RunRefusedError;
 }
 
+// ---- the endpoint a replay goes to ------------------------------------------------
+
+describe('the endpoint', () => {
+  it('replays a call recorded on an Azure-style deployment path at the standard path, so the target model is the one billed (F L4)', async () => {
+    const rec = recording('openai.chat', 'Deployment path', { path: '/deployments/pricey-model/chat/completions?api-version=2026-01-01' });
+    const w = await world([rec]);
+    const before = fake.seen.length;
+    const { results } = await replay(w, [target('openai', 'gpt-cheap')]);
+    const sent = fake.seen.slice(before);
+    expect(sent.map((r) => r.url)).toEqual(['/v1/chat/completions?api-version=2026-01-01']);
+    expect(JSON.parse(sent[0].body.toString('utf8')).model).toBe('gpt-cheap');
+    expect(results[0].status).toBe('ok');
+    expect(results[0].notCarriedOver).toContain('path: sent to the standard /chat/completions, not the recorded one');
+  });
+});
+
 // ---- keys -----------------------------------------------------------------------
 
 describe('keys', () => {

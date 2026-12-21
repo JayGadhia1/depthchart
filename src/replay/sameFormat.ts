@@ -256,6 +256,18 @@ function forwardedQuery(search: string): string {
 
 const BEARER_SINCE = '2026-10-21';
 
+/**
+ * Where a replay of each kind is sent: OpenAI's paths relative to its upstream (which ends in /v1),
+ * Anthropic's from the API root. Never the recorded path: on an Azure-style upstream a recorded
+ * `/deployments/<name>/chat/completions` would pick the model that is billed, whatever the target,
+ * and a recording (a kept case from a repository) can name any deployment.
+ */
+export const STANDARD_PATH: Record<EndpointKind, string> = {
+  'openai.chat': '/chat/completions',
+  'openai.responses': '/responses',
+  'anthropic.messages': '/v1/messages',
+};
+
 /** The betas for what a replay drops (fast mode, fallbacks): sent alone they do nothing, so none is sent. */
 const DROPPED_BETAS = [/^fast-mode-/i, /^server-side-fallback-/i];
 
@@ -274,7 +286,8 @@ export function sameFormatRequest(rec: Recording, target: Target, upstream: URL,
 
   const { pathname, search } = splitRequestUrl(rec.path);
   const route: Route = { provider: rec.provider, prefix: '', upstream };
-  const url = resolveUpstream(route, pathname, forwardedQuery(search));
+  const standard = STANDARD_PATH[rec.kind];
+  const url = resolveUpstream(route, standard, forwardedQuery(search));
   // resolveUpstream already guarantees this; checked again because everything here depends on it.
   if (url.origin !== upstream.origin || url.username !== '' || url.password !== '') {
     throw new Error('request would not go to the configured upstream');
@@ -285,6 +298,8 @@ export function sameFormatRequest(rec: Recording, target: Target, upstream: URL,
   delete body.stream_options;
   // Fields that make one replay cost more than one call; the recording is an untrusted file.
   const adjusted: string[] = [];
+  // the recorded path is not said: a path segment can hold a secret
+  if (pathname !== standard) adjusted.push(`path: sent to the standard ${standard}, not the recorded one`);
   if ('n' in body && body.n !== 1) {
     body.n = 1;
     adjusted.push('n: sent as 1');
