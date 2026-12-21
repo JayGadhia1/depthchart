@@ -11,12 +11,17 @@ export const NAME_CHARS = 60;
 const HEADING = /^#{1,6}(?:\s|$)/u;
 /** A line that opens or closes a block of code. */
 const FENCE = /^(?:```|~~~)/u;
-/** A tag such as <role> or </instructions>, or a placeholder such as <bot_name>. */
-const TAG_SOURCE = String.raw`<(\/?)([A-Za-z][\w.:-]*)(?:\s[^<>]*)?\/?>`;
-/** A line of tags and nothing else. */
-const ONLY_TAGS = new RegExp(String.raw`^\s*(?:${TAG_SOURCE}\s*)+$`, 'u');
+/**
+ * A tag such as <role> or </instructions>, or a placeholder such as <bot_name>. Its attributes
+ * cannot take the slash of "/>", so there is one way only to read a tag: a text built to make
+ * the pattern try many cannot make naming slow.
+ */
+const TAG_SOURCE = String.raw`<(\/?)([A-Za-z][\w.:-]*)(?:\s[^<>/]*(?:\/(?!>)[^<>/]*)*)?\/?>`;
+const TAGS = new RegExp(TAG_SOURCE, 'gu');
 const TAG_AT_START = new RegExp(String.raw`^\s*${TAG_SOURCE}`, 'u');
-const CLOSING_TAG_AT_END = new RegExp(String.raw`<\/[A-Za-z][\w.:-]*\s*>\s*$`, 'u');
+const CLOSING_TAG_AT_END = /<\/[A-Za-z][\w.:-]*\s*>\s*$/u;
+/** A name is at most 60 characters, so no more of a line than this is read. */
+const LINE_CHARS = 400;
 /** Closing brackets and quotes that belong to the word before them. */
 const CLOSERS = /^[)\]}>"'”’»]+/u;
 
@@ -26,7 +31,8 @@ const CLOSERS = /^[)\]}>"'”’»]+/u;
  * either end. A placeholder (<bot_name>) or a generic (List<String>) is part of the text.
  */
 function untagged(line: string, closed: Set<string>): string {
-  if (ONLY_TAGS.test(line)) return '';
+  // a line of tags and nothing else
+  if (line.replace(TAGS, '').trim() === '') return '';
   let text = line;
   for (let tag = TAG_AT_START.exec(text); tag !== null; tag = TAG_AT_START.exec(text)) {
     if (tag[1] !== '/' && !closed.has(tag[2].toLowerCase())) break;
@@ -70,7 +76,8 @@ function* linesOf(text: string): Generator<string> {
   let any = false;
   const inside: string[] = [];
   let heading = '';
-  for (const raw of text.split(/\r\n|\r|\n/u)) {
+  for (const whole of text.split(/\r\n|\r|\n/u)) {
+    const raw = whole.length > LINE_CHARS ? whole.slice(0, LINE_CHARS) : whole;
     if (FENCE.test(raw.trim())) {
       fenced = !fenced;
       continue;

@@ -153,6 +153,20 @@ it('leaves out a tag that wraps a line, or opens one and is closed later', () =>
   expect(promptName('<context>\nYou answer questions about tents for the Acme store.')).toBe('You answer questions about tents for the Acme store.');
 });
 
+it('a line of 50,000 characters built to make the tag patterns backtrack is named in under 50 ms', () => {
+  // The first tag rule took 226 ms for "<a /> " 22 times, and four times as long for each two more.
+  const lines = [`${'<a /> '.repeat(8_334)}x`, '<a / '.repeat(10_000), '<a/ '.repeat(12_500), `${'<a '.repeat(16_667)}x`, `<a${' /'.repeat(25_000)}`];
+  for (const line of lines) {
+    expect(line.length).toBeGreaterThanOrEqual(50_000);
+    // as it is, and with a closing tag later, which makes an opening tag at the start of a line structural
+    for (const text of [line, `${line}\n</a>`, `You answer questions.\n${line}`]) {
+      const started = performance.now();
+      promptName(text);
+      expect(performance.now() - started, text.slice(0, 24)).toBeLessThan(50);
+    }
+  }
+});
+
 it('keeps placeholders and generics that are part of the text (the review\'s names2.ts)', () => {
   expect(promptName('You are <bot_name>, the assistant for <company>. Answer briefly.')).toBe('You are <bot_name>, the assistant for <company>.');
   expect(promptName('Reply to the customer in <language>, kindly and briefly, always.')).toBe('Reply to the customer in <language>, kindly and briefly…');
