@@ -27,7 +27,8 @@ const idOf = (ref: string) => findGroup(GROUPS, ref)?.id;
 function terminal(): { io: CliIo; err: string[]; out: string[] } {
   const err: string[] = [];
   const out: string[] = [];
-  return { io: { out: (line) => void out.push(line), err: (line) => void err.push(line), ask: async () => '' }, err, out };
+  // never the developer's own keys
+  return { io: { out: (line) => void out.push(line), err: (line) => void err.push(line), ask: async () => '', env: {} }, err, out };
 }
 
 it('finds a prompt by its id or its exact name, as before', () => {
@@ -73,6 +74,20 @@ it('a prefix that several names start with finds none, and the error lists those
     'Give more of the name, or the id.',
   ]);
   expect(t.out).toEqual([]);
+});
+
+it('a name typed with "..." that several names could be finds none, and the error says it matches them, not that they start with it', () => {
+  // a message that says "Continue..." itself, and a name cut short
+  const groups = [group('g-dots', 'Continue...'), group('g-cut', 'Continue…'), group('g-other', 'Something else')];
+  expect(findGroup(groups, 'Continue')).toBeUndefined();
+  const t = terminal();
+  expect(noSuchGroup(t.io, groups, 'Continue')).toBe(1);
+  expect(t.err).toEqual([
+    'More than one prompt has the name "Continue" when "..." is read as "…" or a final "…" is left out:',
+    '  g-dots  Continue...',
+    '  g-cut  Continue…',
+    'Give the exact name, or the id.',
+  ]);
 });
 
 it('a name that matches nothing still lists every prompt there is', () => {
@@ -125,6 +140,36 @@ it('calls finds a prompt by a prefix or a name typed with "...", and lists the p
   expect(ambiguous.err[0]).toBe('More than one prompt\'s name starts with "You narrate a long":');
   expect(ambiguous.err).toHaveLength(4);
   expect(ambiguous.out).toEqual([]);
+});
+
+it('replay --yes takes only an exact id or name: anything else exits 2, naming the prompt it would have meant, and sends nothing', async () => {
+  const dir = await tmpDir();
+  const store = createStore(dir);
+  await store.init();
+  const story = 'You narrate a long story about a lantern, one sentence at a time, for a bedtime app.';
+  await store.saveRecording(chatRec(story, 'Continue the story 0'));
+  // nothing listens there: nothing can be sent
+  const flags = ['--on', 'openai:fake-terse', '--yes', '--dir', dir, '--openai-upstream', 'http://127.0.0.1:4894/v1', '--anthropic-upstream', 'http://127.0.0.1:4894'];
+  const groups = terminal();
+  expect(await main(['groups', '--json', '--dir', dir], groups.io)).toBe(0);
+  const [only] = JSON.parse(groups.out.join('\n'));
+  for (const ref of ['You narrate a long story', 'You narrate a long story about a lantern...', 'You narrate a long story about a lantern']) {
+    const t = terminal();
+    expect(await main(['replay', ref, ...flags], t.io), ref).toBe(2);
+    expect(t.err).toEqual([
+      `With --yes, replay takes only a prompt's exact id or name, so that a script never replays another prompt. "${ref}" would mean "${only.name}" (${only.id}).`,
+    ]);
+    expect(t.out).toEqual([]);
+  }
+  const help = terminal();
+  expect(await main(['replay', '--help'], help.io)).toBe(0);
+  expect(help.out.join('\n')).toContain("--yes                       Do not ask before sending; <prompt> must then be the prompt's exact id or name");
+  // the exact name and the id go on to the estimate (and stop there: no key is set)
+  for (const ref of [only.name, only.id]) {
+    const t = terminal();
+    expect(await main(['replay', ref, ...flags], t.io), ref).toBe(1);
+    expect(t.err.join('\n'), ref).not.toContain('With --yes');
+  }
 });
 
 it('calls --help says how a prompt can be named', async () => {

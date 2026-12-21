@@ -44,7 +44,7 @@ const SECTIONS: Record<Command, string> = {
   --on <provider:model>       A model to replay on; the provider is openai, anthropic or google
   --limit <n>                 Replay only the n newest calls
   --cap <n>                   The most requests the run may send (default 200, at most 5000)
-  --yes                       Do not ask before sending
+  --yes                       Do not ask before sending; <prompt> must then be the prompt's exact id or name
   --json                      Print the finished run as JSON
   --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start
 
