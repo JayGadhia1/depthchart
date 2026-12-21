@@ -78,7 +78,8 @@ const linkTexts = (html: string, href: string) =>
 const outbound = (html: string) => links(html).filter((href) => /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href));
 
 const REPO = 'https://github.com/JayGadhia1/depthchart';
-const DOCS = `${REPO}#readme`;
+/** The docs, on the site itself. */
+const DOCS = '/docs';
 const CHANGELOG = `${REPO}/blob/main/CHANGELOG.md`;
 const LICENCE = `${REPO}/blob/main/LICENSE`;
 /** The issue forms' chooser. */
@@ -206,12 +207,15 @@ describe('site/index.html', () => {
     expect(readmeInstall()).toBe('npm i -g depthchart-cli');
   });
 
-  it('links out only to the repository: GitHub, the docs, the changelog, the licence, the issue forms and the add-on discussion', () => {
+  it('links out only to the repository: GitHub, the changelog, the licence, the issue forms and the add-on discussion', () => {
     const out = outbound(html);
-    expect(out).toHaveLength(10);
+    expect(out).toHaveLength(6);
     for (const href of out) expect(allowedOut(href), href).toBe(true);
-    expect([...new Set(out)].sort()).toEqual([REPO, DOCS, CHANGELOG, LICENCE, FEEDBACK, TEAMS].sort());
+    expect([...new Set(out)].sort()).toEqual([REPO, CHANGELOG, LICENCE, FEEDBACK, TEAMS].sort());
     expect(linkTexts(html, REPO)).toEqual(['GitHub', 'GitHub']);
+  });
+
+  it('sends Docs in the header and the footer, and both Read the docs buttons, to the docs on the site', () => {
     expect(linkTexts(html, DOCS)).toEqual(['Docs', 'Read the docs', 'Read the docs', 'Docs']);
     expect(linkTexts(html, CHANGELOG)).toEqual(['Changelog']);
     expect(linkTexts(html, LICENCE)).toEqual(['MIT licence']);
@@ -481,11 +485,12 @@ describe('site/404.html', () => {
     expect(html).toContain('<header class="nav">');
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     expect(linkTexts(html, '/')).toEqual(['Depth Chart', 'Go to the home page']);
+    expect(linkTexts(html, DOCS)).toEqual(['Docs']);
   });
 
   it('links out only to the repository', () => {
     const out = outbound(html);
-    expect(out).toEqual([DOCS, REPO]);
+    expect(out).toEqual([REPO]);
     for (const href of out) expect(allowedOut(href), href).toBe(true);
   });
 });
@@ -627,6 +632,10 @@ describe('the docs: site/docs/, made from docs/*.md and the README by scripts/si
   it('are listed in site/sitemap.xml, after the home page', () => {
     const locs = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
     expect(locs).toEqual([`${ORIGIN}/`, ...routes.map((route) => `${ORIGIN}${route}`)]);
+  });
+
+  it('are named in the README, beside the other docs', () => {
+    expect(readFileSync(new URL('../README.md', import.meta.url), 'utf8')).toContain(`(${ORIGIN}/docs)`);
   });
 });
 

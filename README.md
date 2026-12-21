@@ -127,6 +127,7 @@ The [guide](docs/guide.md#privacy-and-safety) says exactly what is scrubbed and 
 
 ## More
 
+- [depthchart.dev/docs](https://depthchart.dev/docs): the quick start and everything below, as a website.
 - [docs/guide.md](docs/guide.md): recording, the app, grouping, replay and the estimate, prices, kept cases and trust, what is stored, privacy.
 - [docs/cli.md](docs/cli.md): every command and option, stopping, one server per folder.
 - [docs/windows.md](docs/windows.md): `depthchart run` on Windows.
