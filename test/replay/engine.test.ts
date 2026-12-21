@@ -2687,6 +2687,7 @@ async function hugeUpstream(totalMb: number, opts: { declare?: boolean } = {}) {
   return {
     stats,
     upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) },
+    googleBaseUrl: `${base}/v1beta`,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -2700,9 +2701,10 @@ describe('an answer larger than 25 MB (F L1)', () => {
   it('stops reading it, on the same-format and the converted path, fails that answer with the reason, and sends it once', async () => {
     const huge = await hugeUpstream(64);
     try {
-      const w = await world(chats(1), { deps: { upstreams: huge.upstreams } });
+      const w = await world(chats(1), { deps: { upstreams: huge.upstreams, googleBaseUrl: huge.googleBaseUrl } });
       // the converted path reads through the provider's own package; this upstream answers it as OpenAI would, so the read is what fails
-      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge')]) {
+      // every path a replay request takes: same-format, and each provider's package through the per-attempt fetch
+      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge'), target('google', 'gemini-huge')]) {
         const before = huge.stats.bytesWritten;
         const requests = huge.stats.requests;
         const { results } = await replay(w, [t]);
@@ -2723,8 +2725,9 @@ describe('an answer larger than 25 MB (F L1)', () => {
   it('does not start reading one whose Content-Length says it is over the cap', async () => {
     const huge = await hugeUpstream(64, { declare: true });
     try {
-      const w = await world(chats(1), { deps: { upstreams: huge.upstreams } });
-      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge')]) {
+      const w = await world(chats(1), { deps: { upstreams: huge.upstreams, googleBaseUrl: huge.googleBaseUrl } });
+      // every path a replay request takes: same-format, and each provider's package through the per-attempt fetch
+      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge'), target('google', 'gemini-huge')]) {
         const before = huge.stats.bytesWritten;
         const { results } = await replay(w, [t]);
         expect(results[0].status, t.id).toBe('error');
