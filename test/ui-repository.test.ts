@@ -86,6 +86,16 @@ it('marks such a prompt in the list of prompts with a quiet word after its name'
   expect(html).not.toContain('(not recorded here)');
 });
 
+it('keeps such a prompt’s name readable in a narrow list: the quiet words go to a line of their own (release review L2)', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../ui/src/styles/components.css', import.meta.url), 'utf8');
+  const narrow = /@media \(max-width: 640px\) \{([^@]*?)\n\}/.exec(css)?.[1] ?? '';
+  expect(narrow).toMatch(/td \.named \{[^}]*flex-wrap: wrap;/);
+  // the name keeps a width of its own rather than shrinking to nothing beside the words
+  expect(narrow).toMatch(/td \.named > a \{[^}]*flex: 1 1 100%;/);
+  expect(narrow).toMatch(/td \.named \.not-here \{[^}]*margin-left: 0;/);
+});
+
 it('says a prompt of the folder’s calls was replayed when a run holds its calls, until they are trusted', async () => {
   const { PromptsTable } = await import('../ui/src/pages/Home.tsx' as string);
   const rows = [boardRow({ groupId: 'r-1', name: theirs.name, replayedBeforeTrust: true }), boardRow({})];
