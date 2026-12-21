@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeBetween, sortByChange, type Flag } from '../../src/replay/change.js';
+import { changeBetween, firstLine, modesFor, sortByChange, usualMode, type Flag } from '../../src/replay/change.js';
 import type { Answer } from '../../src/replay/types.js';
 
 const text = (t: string, finish: Answer['finish'] = 'stop'): Answer => ({ text: t, toolCalls: [], finish });
@@ -169,5 +169,89 @@ describe('sortByChange', () => {
     const rows = [row('a', 0.5), row('b', 0.5), row('c', 0.5)];
     expect(sortByChange(rows).map((r) => r.id)).toEqual(['a', 'b', 'c']);
     expect(rows.map((r) => r.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+// ---- what is compared: a prompt's own choice (0.3)
+
+describe('compare modes', () => {
+  const classify = (label: string, reason: string) => text(`${label}\n${reason}`);
+
+  it('without a mode, compares as it always has', () => {
+    const a = classify('order_status', 'The customer asks where the order is.');
+    const b = classify('order_status', 'The customer wants to know where their order is.');
+    expect(changeBetween(a, b)).toEqual(changeBetween(a, b, undefined));
+    expect(changeBetween(a, b).score).toBeGreaterThan(0);
+  });
+
+  it('on the first line, compares the first non-empty line only: the rest may be reworded', () => {
+    const a = classify('order_status', 'The customer asks where the order is.');
+    const b = text('\n  order_status \nThe customer wants to know where their order is, and it is late.');
+    expect(changeBetween(a, b, 'first-line')).toEqual({ score: 0, flags: [] });
+    const other = classify('refund', 'The customer asks where the order is.');
+    expect(changeBetween(a, other, 'first-line').score).toBe(1);
+    // its case and punctuation still count, as everywhere else
+    expect(changeBetween(text('Refund.'), text('refund'), 'first-line').score).toBeGreaterThan(0);
+  });
+
+  it('on the first line, does not flag a length the rest of the answer gives', () => {
+    const long = text('yes\nBecause '.concat('it is so. '.repeat(30)));
+    expect(changeBetween(long, text('yes'), 'first-line')).toEqual({ score: 0, flags: [] });
+    expect(changeBetween(long, text('yes')).flags).toEqual(['much-shorter']);
+  });
+
+  it('still flags an answer that is no substitute, whatever is compared', () => {
+    expect(changeBetween(text('yes\nwhy'), text('yes', 'refusal'), 'first-line').flags).toEqual(['refused']);
+    expect(changeBetween(text('yes\nwhy'), text('yes', 'length'), 'first-line').flags).toEqual(['truncated']);
+    expect(changeBetween(text('yes\nwhy'), text(''), 'first-line')).toEqual({ score: 1, flags: ['empty'] });
+    expect(changeBetween(text('yes'), null, 'first-line')).toEqual({ score: 1, flags: ['failed'] });
+  });
+
+  it('on tool calls, compares the calls and ignores the text', () => {
+    const a: Answer = { text: 'Let me look that up.', toolCalls: [{ name: 'lookup', arguments: { order: 7 } }], finish: 'tool' };
+    const b: Answer = { text: 'Checking now!', toolCalls: [{ name: 'lookup', arguments: { order: 7 } }], finish: 'tool' };
+    expect(changeBetween(a, b, 'tools')).toEqual({ score: 0, flags: [] });
+    expect(changeBetween(a, { ...b, toolCalls: [{ name: 'lookup', arguments: { order: 8 } }] }, 'tools').score).toBe(1);
+    expect(changeBetween(a, text('It is on its way.'), 'tools')).toEqual({ score: 1, flags: ['missing-tool-call'] });
+    // two answers with no calls at all call the same tools: none
+    expect(changeBetween(text('one'), text('two'), 'tools')).toEqual({ score: 0, flags: [] });
+  });
+
+  it('on the whole answer, compares the text as words as well as any tool calls', () => {
+    const a: Answer = { text: 'Let me look that up.', toolCalls: [{ name: 'lookup', arguments: { order: 7 } }], finish: 'tool' };
+    const b: Answer = { text: 'Checking now!', toolCalls: [{ name: 'lookup', arguments: { order: 7 } }], finish: 'tool' };
+    // the usual rule for an answer with tool calls looks at the calls only
+    expect(changeBetween(a, b).score).toBe(0);
+    expect(changeBetween(a, b, 'whole').score).toBeGreaterThan(0);
+    // JSON compared as text: the same fields in another order differ
+    expect(changeBetween(text('{"a":1,"b":2}'), text('{"b":2,"a":1}')).score).toBe(0);
+    expect(changeBetween(text('{"a":1,"b":2}'), text('{"b":2,"a":1}'), 'whole').score).toBeGreaterThan(0);
+    // plain text: exactly as without a mode
+    const t1 = text('The cat sat on the mat.');
+    const t2 = text('The cat sat on a mat.');
+    expect(changeBetween(t1, t2, 'whole')).toEqual(changeBetween(t1, t2));
+  });
+
+  it('on JSON fields, compares the values of the fields and ignores tool calls', () => {
+    expect(changeBetween(text('{"a":1,"b":2}'), text('{ "b": 2, "a": 1 }'), 'json')).toEqual({ score: 0, flags: [] });
+    expect(changeBetween(text('{"a":1}'), text('not json'), 'json')).toEqual({ score: 1, flags: ['invalid-json'] });
+    expect(changeBetween(text('{"a":1}'), text('{"a":2}'), 'json').score).toBe(1);
+  });
+
+  it('names the mode the usual rule uses for a prompt’s recorded answers', () => {
+    expect(usualMode([text('a reason'), text('another')])).toBe('whole');
+    expect(usualMode([text('{"a":1}'), text('{"a":2}')])).toBe('json');
+    expect(usualMode([text('fine'), tool('lookup', {})])).toBe('tools');
+    expect(usualMode([])).toBe('whole');
+  });
+
+  it('says which modes can apply to a prompt’s answers', () => {
+    expect(modesFor([text('a reason')])).toEqual({ whole: true, 'first-line': true, json: false, tools: false });
+    expect(modesFor([text('{"a":1}'), tool('f', {})])).toEqual({ whole: true, 'first-line': true, json: true, tools: true });
+  });
+
+  it('takes the first non-empty line of a text, its whitespace made single', () => {
+    expect(firstLine('\n\n  order_status   now \nmore')).toBe('order_status now');
+    expect(firstLine('')).toBe('');
   });
 });
