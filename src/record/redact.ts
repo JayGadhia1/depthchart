@@ -329,6 +329,10 @@ const NOT_SECRET_HEADERS = new Set([
 ]);
 /** The same, by prefix: the official SDKs' own `x-stainless-*` (package, runtime, OS, retries, timeout), and a browser's `sec-*`. */
 const NOT_SECRET_HEADER_PREFIXES = ['x-stainless-', 'sec-'];
+/** A header name that says its value is a credential. */
+const CREDENTIAL_HEADER_NAME = /auth|key|token|secret|signature|session|credential|password|passwd|bearer|api|cookie/;
+/** A value that looks like a key whatever its header is called: long, no spaces, letters and digits. */
+const looksLikeKey = (value: string) => value.length >= 16 && !/\s/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
 
 const headerValues = (headers: IncomingHttpHeaders, name: string): string[] => {
   const value = headers[name];
@@ -359,19 +363,24 @@ export function credentialsIn(headers: IncomingHttpHeaders, path: string): strin
       if (eq !== -1) found.add(pair.slice(eq + 1).trim());
     }
   }
-  // Every other header too, but those known to hold no secret: gateways take their own keys in
-  // headers of their own (helicone-auth, cf-aig-authorization, x-portkey-api-key, …), too many to
-  // name. An allow-list, as for the query, with the value whole and its last word (after a scheme).
+  // Other headers too: gateways take their own keys in headers of their own (helicone-auth,
+  // cf-aig-authorization, x-portkey-api-key, …), too many to name. But a header's value is a secret
+  // only when its name says so (the value whole, and its last word after a scheme) or it looks like
+  // a key. Every other value is no secret: a site's address, an app's title, an environment's name
+  // appear in prompts and answers, which must not be rewritten.
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase();
     // the credential headers above are read their own way: a scheme word alone is no secret
     const readAbove = AUTH_HEADERS.includes(lower) || KEY_HEADERS.includes(lower) || lower === 'cookie';
     if (value === undefined || readAbove || NOT_SECRET_HEADERS.has(lower) || NOT_SECRET_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) continue;
+    const named = CREDENTIAL_HEADER_NAME.test(lower);
     for (const one of Array.isArray(value) ? value : [value]) {
       const trimmed = one.trim();
-      found.add(trimmed);
-      const words = trimmed.split(/\s+/);
-      if (words.length > 1) found.add(words[words.length - 1]);
+      if (named) {
+        found.add(trimmed);
+        const words = trimmed.split(/\s+/);
+        if (words.length > 1) found.add(words[words.length - 1]);
+      } else if (looksLikeKey(trimmed)) found.add(trimmed);
     }
   }
   const q = path.indexOf('?');
@@ -473,6 +482,24 @@ const ANCHOR_CHARS = 6;
 /** ...and the shorter at least this many: one shorter beside it could be chance. */
 const PARTNER_CHARS = 3;
 
+/**
+ * Whether a secret's body is random enough to look for pieces of: at least PIECE_CHARS long, no
+ * spaces, letters and digits mixed, and about as varied as a random string (3 bits a character or
+ * more). Anything else (a word, a phrase, an address, a date) is only ever replaced whole: a run of
+ * 12 of its characters is ordinary text, and searching for it would rewrite prompts and answers.
+ */
+export function randomEnough(body: string): boolean {
+  if (body.length < PIECE_CHARS || /\s/.test(body) || !/[A-Za-z]/.test(body) || !/\d/.test(body)) return false;
+  const counts = new Map<string, number>();
+  for (const char of body) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) {
+    const p = count / body.length;
+    bits -= p * Math.log2(p);
+  }
+  return bits >= 3;
+}
+
 /** A key's characters after any prefix it shares with other keys of its kind. */
 function bodyOf(secret: string): string {
   const prefix = KEY_PREFIXES.find((p) => secret.startsWith(p));
@@ -525,7 +552,8 @@ interface Matcher {
 const OUTSIDE = (code: number) => code === 0x22 || code === 0x5c;
 
 function buildMatcher(secrets: string[]): Matcher | null {
-  const bodies = [...new Set(secrets.map(bodyOf).filter((body) => body.length >= PIECE_CHARS))];
+  // only a body random enough that a run of it is no word: a phrase or an address would match prose
+  const bodies = [...new Set(secrets.map(bodyOf).filter(randomEnough))];
   if (bodies.length === 0) return null;
   const windows = new Map<number, number[]>();
   const filter = newFilter();

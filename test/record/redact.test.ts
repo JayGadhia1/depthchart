@@ -448,3 +448,42 @@ it('still pairs the two pieces of one key split in two, past many other anchors'
   expect(value.b).not.toContain('123456789ABCDEFGHIJ');
   expect(value.b).toContain('tail');
 });
+
+// ---- round 3, N-2: header values that are no secret --------------------------------
+
+/** OpenRouter's and Helicone's own headers: a site, a title, an environment. */
+const PLAIN_HEADERS = {
+  'http-referer': 'https://www.mysite.example',
+  'x-title': 'Customer Support Assistant',
+  'helicone-property-environment': 'production',
+};
+
+it('takes a header’s value for a secret only when its name says so or the value looks like a key (round 3, N-2)', () => {
+  const found = credentialsIn(
+    {
+      ...PLAIN_HEADERS,
+      'helicone-auth': 'Bearer sk-helicone-abcdef123456',
+      'cf-aig-authorization': 'Bearer cfaig-token-123456789',
+      'x-portkey-api-key': 'pk-1234567890abcdef',
+      'x-session-id': 'sess-01HV5Z',
+      'x-request-trace': '8f3c2a1b9d7e6f5a4b3c',
+      'x-app-name': 'my-long-app-name-without-digits',
+    },
+    '/chat/completions',
+  );
+  for (const value of Object.values(PLAIN_HEADERS)) expect(found).not.toContain(value);
+  expect(found).not.toContain('my-long-app-name-without-digits');
+  expect(found).toEqual(expect.arrayContaining(['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'sess-01HV5Z', '8f3c2a1b9d7e6f5a4b3c']));
+});
+
+it('never looks for pieces of a secret that is no random key: a 5,000-line answer is left as it is (round 3, N-2)', () => {
+  const lines = Array.from(
+    { length: 5000 },
+    (_, i) => `Line ${i}: as the Customer Support Assistant of our production store at www.mysite.example, see https://docs.python.org/3/ for more.`,
+  );
+  const answer = { content: [{ type: 'text', text: lines.join('\n') }] };
+  // low-entropy values someone might still pass as secrets: no 12-character run of them is a piece of anything
+  const { value, scrubbed } = scrubSecrets(answer, ['https://www.mysite.example/support', 'Customer Support Assistant team', 'production-environment']);
+  expect(scrubbed).toBe(false);
+  expect(value).toBe(answer);
+});

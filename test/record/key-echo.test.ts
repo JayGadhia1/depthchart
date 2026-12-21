@@ -513,3 +513,39 @@ it('a gateway’s own credential header quoted back is not written (review L-3)'
   expect(onDisk).toContain('REDACTED');
   for (const value of ['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'org-ABCDEFGH12345678']) expect(onDisk).not.toContain(value);
 });
+
+it('keeps a prompt and a 5,000-line answer as they are when an app sends OpenRouter’s and Helicone’s plain headers (round 3, N-2)', async () => {
+  const answerText = Array.from(
+    { length: 5000 },
+    (_, i) => `${i}. The Customer Support Assistant for our production store at https://www.mysite.example says: see https://docs.python.org/3/library/ for help.`,
+  ).join('\n');
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: answerText }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  echoes.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const dir = await tmpDir();
+  const upstream = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
+  echoes.push(() => app.close());
+  const system = 'You are the Customer Support Assistant for our production store at https://www.mysite.example. Point people to https://docs.python.org/3/ when they ask about Python.';
+  const body = { model: 'm', messages: [{ role: 'system', content: system }, { role: 'user', content: 'Where are the docs?' }] };
+  const headers = {
+    authorization: `Bearer ${APP_KEY}`,
+    'HTTP-Referer': 'https://www.mysite.example',
+    'X-Title': 'Customer Support Assistant',
+    'Helicone-Property-Environment': 'production',
+  };
+  expect((await post(`${app.url}/openai/v1/chat/completions`, body, headers)).status).toBe(200);
+  await waitFor(async () => (await everything(join(dir, '.depthchart', 'recordings'))).includes('Customer Support'), 5000);
+  const files = await readdir(join(dir, '.depthchart', 'recordings'), { recursive: true });
+  const file = files.find((name) => name.endsWith('.json'))!;
+  const recording = JSON.parse(await readFile(join(dir, '.depthchart', 'recordings', file), 'utf8'));
+  expect(recording.request.body).toEqual(body);
+  expect(recording.response.body.choices[0].message.content).toBe(answerText);
+  expect(recording.note).toBeUndefined();
+});
