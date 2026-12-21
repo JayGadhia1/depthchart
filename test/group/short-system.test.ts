@@ -215,6 +215,43 @@ it('different short system prompts stay apart, and so do one prompt’s calls on
   expect(sizes(g)).toEqual([2, 1, 1, 1]);
 });
 
+it('a date or a number in such a prompt does not split it: one prompt over five days, its template another', async () => {
+  // the review's G2 shape
+  for (let day = 0; day < 5; day += 1) {
+    const system = `You are the Acme support assistant. Answer briefly and politely. Today is 2026-12-${10 + day}.`;
+    for (let i = 0; i < 4; i += 1) await add(chatRec(system, i % 2 ? `Summarize this ticket: parcel ${day}${i} is late` : `Is tent ${day}${i} waterproof?`));
+  }
+  // and the agent number in G1
+  for (let i = 0; i < 8; i += 1) await add(chatRec(`You are agent ${i % 4} of the Acme support team; answer the customer briefly and politely.`, `Question ${i}?`));
+  expect(sizes(g)).toEqual([10, 10, 8]);
+  expect(sizes(await reload())).toEqual([10, 10, 8]);
+  await rm(join(dir, '.depthchart/groups.json'), { force: true });
+  expect(sizes(await reload())).toEqual([10, 10, 8]);
+});
+
+it('on a clone, a case kept on another day than the one its prompt is named after waits in that prompt', async () => {
+  const dated = (day: number) => `Today is 2026-12-${day}. You are the Acme support assistant; answer briefly and politely.`;
+  await add(chatRec(dated(10), 'Is the tent waterproof?'));
+  const later = await add(chatRec(dated(11), 'Do you ship to Canada?'));
+  const name = g.groups()[0].name;
+  // named after the first day's text
+  expect(name).toContain('2026-12-10');
+  await store.keep(later.id, name);
+  await rm(join(dir, '.depthchart/groups.json'), { force: true });
+  await rm(join(dir, '.depthchart/recordings'), { recursive: true, force: true });
+  const clone = await reload();
+  const fresh = await clone.assign(chatRec(dated(12), 'Where is my order?'));
+  expect(clone.groups()).toMatchObject([{ id: fresh.groupId, calls: 2, kept: 1 }]);
+});
+
+it('under a generic prompt, a date still makes a prompt for each day, as before', async () => {
+  // the review's G3 shape: 6 words and a date
+  for (let day = 0; day < 3; day += 1) {
+    for (let i = 0; i < 2; i += 1) await add(chatRec(`You are the Acme support assistant. Today is 2026-12-${10 + day}.`, `Is tent ${day}${i} waterproof?`));
+  }
+  expect(sizes(g)).toEqual([2, 2, 2]);
+});
+
 it('calls of one such prompt on two models are still one prompt', async () => {
   await add(chatRec(STORY, 'Continue the story 0'));
   await add({ ...chatRec(STORY, 'Continue the story 0'), model: 'fake-small' });

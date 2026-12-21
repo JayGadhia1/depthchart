@@ -113,9 +113,28 @@ const defaultName = (parts: GroupParts): string => promptName(instructionsOf(par
 /** The calls in a catch-all share its short system prompt, so that is what tells one catch-all from another. */
 const catchAllName = (parts: GroupParts) => promptName(parts.system) || CATCH_ALL_NAME;
 
-/** Is `name` the default name of a group, as this version or an earlier one gave it, perhaps with a number? */
+/** A word with a digit in it: a date, a time, an id, a number. */
+const NUMBERED_WORD = /[\p{L}\p{N}_'’.:/-]*\p{N}[\p{L}\p{N}_'’.:/-]*/gu;
+/** A text with every word that has a digit in it read as one and the same word. */
+const withoutNumbers = (text: string) => text.replace(NUMBERED_WORD, '0');
+
+/** Is `name` `base`, perhaps with the number that keeps names unique, once their dates and numbers are left out? */
+function isNumberedButForNumbers(name: string, base: string): boolean {
+  const unnumbered = /^(.*) \d+$/u.exec(name)?.[1];
+  const want = withoutNumbers(base);
+  return withoutNumbers(name) === want || (unnumbered !== undefined && withoutNumbers(unnumbered) === want);
+}
+
+/**
+ * Is `name` the default name of a group, as this version or an earlier one gave it, perhaps
+ * with a number? The catch-all of a short system prompt that says which prompt it is holds the
+ * calls of every date or number in it, and is named after the first: a name that differs from
+ * this text's only in those is its default too.
+ */
 const isDefaultName = (name: string, text: string, none: string) =>
-  isNumbered(name, promptName(text) || none) || isNumbered(name, olderName(text) || none);
+  isNumbered(name, promptName(text) || none) ||
+  isNumbered(name, olderName(text) || none) ||
+  (/\p{N}/u.test(name) && (isNumberedButForNumbers(name, promptName(text) || none) || isNumberedButForNumbers(name, promptName(withoutNumbers(text)) || none)));
 
 /**
  * What a group remembers of the call that started it: only what matching reads.
@@ -132,7 +151,12 @@ const isTemplateKey = (key: string) => key.startsWith('^') || key.startsWith('$'
 
 /** Calls can only ever match within the same endpoint and tool set. */
 const bucketOf = (parts: GroupParts) => `${parts.kind}\n${parts.toolNames.join(',')}`;
-const catchAllKeyOf = (parts: GroupParts) => `${bucketOf(parts)}\n${parts.system}`;
+/**
+ * The calls in a catch-all share its endpoint, tools and short system prompt. One that says
+ * which prompt it is keeps its words only: a date, a time or an id in it does not make a
+ * prompt for each value.
+ */
+const catchAllKeyOf = (parts: GroupParts, specific: boolean) => `${bucketOf(parts)}\n${specific ? withoutNumbers(parts.system) : parts.system}`;
 
 const cleanName = (name: string | undefined) => (name ?? '').trim().slice(0, MAX_NAME_LENGTH);
 
@@ -174,8 +198,10 @@ function originOf(group: Group): string {
     ? `s\n${bucketOf(exemplar)}\n${exemplar.system}`
     : `f\n${bucketOf(exemplar)}\n${exemplar.system}\n${exemplar.firstUser}`;
 }
-const originsOf = (parts: GroupParts) => [
-  `c\n${catchAllKeyOf(parts)}`,
+/** An older version's catch-all is keyed by the exact text, dates and numbers included. */
+const originsOf = (parts: GroupParts, specific: boolean) => [
+  `c\n${catchAllKeyOf(parts, false)}`,
+  ...(specific ? [`c\n${catchAllKeyOf(parts, true)}`] : []),
   `s\n${bucketOf(parts)}\n${parts.system}`,
   `f\n${bucketOf(parts)}\n${parts.system}\n${parts.firstUser}`,
 ];
@@ -568,15 +594,6 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       .find((group) => group.exemplar !== undefined && partsMatch(group.exemplar, parts));
   };
 
-  /**
-   * The catch-all of calls with the same endpoint, tools and short system prompt, made when it is
-   * first needed. Its name is worked out only then: most calls find it made.
-   */
-  const catchAllOf = (parts: GroupParts, name?: string): Group => {
-    const key = catchAllKeyOf(parts);
-    return catchAllByKey.get(key) ?? createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, name ?? catchAllName(parts));
-  };
-
   /** Chooses the group for a call. Synchronous, so two calls arriving together cannot both create it. */
   const pick = (rec: Recording, parts: GroupParts, specific: boolean): string => {
     // 1. the user put this call somewhere by hand
@@ -614,9 +631,10 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     //    Under a short system prompt that says which prompt it is, the catch-all is
     //    that prompt, and only a template two different messages share leaves it.
     if (parts.source === 'first-user') {
-      const key = catchAllKeyOf(parts);
+      const key = catchAllKeyOf(parts, specific);
       const catchAll = catchAllByKey.get(key);
-      if (!catchAll) return catchAllOf(parts).id;
+      // its name is worked out only now: most calls find their catch-all made
+      if (!catchAll) return createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, catchAllName(parts)).id;
       // a person merged these calls into a prompt: none of them leaves it to form another
       if (registry.merged[catchAll.id] !== undefined) return catchAll.id;
 
@@ -644,11 +662,11 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       takeOut(previous);
     }
     const parts = extractGroupParts(rec);
+    const specific = underSpecificSystem(parts);
     // a call the person moved left its prompt by their hand, not by the rules
     if (origins && origins.size > 0 && registry.moved[rec.id] === undefined) {
-      for (const key of originsOf(parts)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
+      for (const key of originsOf(parts, specific)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
     }
-    const specific = underSpecificSystem(parts);
     const groupId = pick(rec, parts, specific);
     const entry: Entry = {
       groupId: '',
