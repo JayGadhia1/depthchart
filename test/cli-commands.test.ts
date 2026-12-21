@@ -860,7 +860,7 @@ it('status, groups and replay keep the calls a folder came with apart from this 
   expect(status.text()).toMatch(/Not recorded here: +1 call the folder came with/);
   expect(status.text()).toContain(
     '1 call in .depthchart/recordings was not recorded on this machine: the folder came with it, as from a repository. It is kept in prompts of its own, costed as kept cases are, and left out of replays unless you include them. ' +
-      "If an earlier version of Depth Chart recorded it on this machine, stop Depth Chart and run `depthchart trust` in this folder to seal it as this machine's own.",
+      "If an earlier version of Depth Chart recorded it on this machine, press Trust them on the app's Status page, or stop Depth Chart and run `depthchart trust` in this folder, to seal it as this machine's own.",
   );
   const json = terminal();
   expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);

@@ -6,7 +6,7 @@ Every change a user of Depth Chart can notice is written down here. The form fol
 
 Safer with folders you did not record yourself, harder limits on what a replay can send, `depthchart run -- npm start` on Windows, fewer and better-named prompts, and a clearer app.
 
-**Upgrading from 0.2:** recordings made by 0.2 carry no seal, so 0.3.0 lists them as "not recorded here" until you say this machine made them. Stop Depth Chart and run `depthchart trust` in the folder (or use the button the app shows). Your prompts, their names and their runs are kept meanwhile and come back when you do.
+**Upgrading from 0.2:** recordings made by 0.2 carry no seal, so 0.3.0 lists them as "not recorded here" until you say this machine made them. Stop Depth Chart and run `depthchart trust` in the folder, or press Trust them on the app's Status page. Your prompts, their names and their runs are kept meanwhile and come back when you do.
 
 ### Security
 
@@ -24,7 +24,10 @@ Safer with folders you did not record yourself, harder limits on what a replay c
 
 ### Added
 
-- **`depthchart trust`** seals recordings an earlier version made on this machine, after saying how many and asking; `--yes` skips the question. The app offers the same, through `GET` and `POST /api/trust`.
+- **`depthchart trust`** seals recordings an earlier version made on this machine, after saying how many and asking; `--yes` skips the question. The app's Status page offers the same: under Storage, one line gives their count, and Trust them asks first, in the words `depthchart trust` uses, then seals them; their prompts and runs regroup at once. Where they cannot be trusted, the line says why.
+- **"Not recorded here" in the app.** Prompts and calls that came with the folder are marked "not recorded here": after the prompt's name in the list of prompts, its top bar and Go to, under their own heading in the sidebar, and in place of Keep as test case on such a call. The replay dialog offers "Include the calls that came with the folder" (unticked) where a prompt has such calls; when the estimate leaves them out it says so, with an Include them button.
+- The Status page says when the recording key is for this session only, and why.
+- **First errors and live counts.** The run grid's summary gains First error (each model's first failure: its status and the provider's words) and, when a model's provider refused the key, account or region, After it: "nothing more was sent". While a run goes, its page and its row in the list of runs count the answers, the failures and the requests sent ("3 of 10 answers, 1 failed · 5 sent"), and move as answers arrive; afterwards they give the failures beside the answers.
 - **`depthchart replay --include-repository`** also replays calls the folder came with.
 - **`--google-upstream <url>`** on `replay`, `start` and `run` sends replays on Google to another address ending in `/v1beta`, warned about like the others when it is plain http to another machine.
 - **Conversations kept at the provider.** Responses calls that continue an earlier one (`previous_response_id`, or the `item_reference` the Vercel AI SDK sends with `store` on) are replayed when the earlier turns were recorded in the same folder: Depth Chart writes the conversation out in full, without the reasoning the provider keeps. The request sent is then not the recorded one byte for byte, and the estimate and each answer say so. A turn you kept as a test case still counts, as `.depthchart/kept.json` (never committed) records; a kept case a repository brings never supplies a turn to a call recorded here.
@@ -36,7 +39,7 @@ Safer with folders you did not record yourself, harder limits on what a replay c
 - **A next step.** On a prompt nothing has been replayed on, the Models tab proposes the cheapest priced model from the starter's provider, costed at these calls' own token counts.
 - Click a prompt's name in the top bar to rename it where it is.
 - An entry in `depthchart/prices.json` may carry a `note` (at most 500 characters) saying what the price includes; the estimate quotes it.
-- `GET /api/models`, `GET /api/groups/<id>/compare`, `PUT /api/groups/<id>/compare`, `GET /api/trust` and `POST /api/trust` in the local API.
+- `GET /api/models`, `GET /api/groups/<id>/compare`, `PUT /api/groups/<id>/compare`, `GET /api/trust` and `POST /api/trust` in the local API; `POST /api/runs/estimate` takes `includeRepository`, and `GET /api/status` includes `keyProblem`.
 
 ### Changed
 
@@ -44,7 +47,7 @@ Safer with folders you did not record yourself, harder limits on what a replay c
 - `depthchart calls` and `depthchart replay` find a prompt by its name typed with "..." for "…", by its name without its final "…", or by the first 12 characters or more of its name when no other name starts the same way; when several fit, they are listed. An exact id or name still wins, and with `--yes`, `replay` takes only an exact id or name.
 - `depthchart replay` checks the keys before anything else, prints each note about the most it can cost once, prints under the chart what each model was not given as recorded and each model's first error, and exits 1 when every answer failed or when nobody answered its question (no terminal, or the input ended). A run where only some answers failed still exits 0 and says how many failed. `replay --help` lists the exit codes, and `status`, `groups` and `calls --help` describe their options and columns.
 - `depthchart run` says, after how many calls it recorded, how to name a prompt with the `x-depthchart-prompt` header; so do `start --help` and `run --help`, and the app's empty screen.
-- The replay estimate keeps the total, each model's host, the worst case and any warning in sight, and folds the rest of the fine print under "How this is estimated".
+- The replay estimate keeps the total, each model's host, the worst case and any warning in sight, and folds the rest of the fine print under "How this is estimated", which now also says how many calls came with the folder and how many continue a conversation kept at the provider.
 - The run grid's summary is labelled rows (Cost per 1,000 calls, Median time, Same, Words changed), one figure per cell with its change from the starter; the p95 time is in the median's title. Columns have fixed widths, and a long model id ends in an ellipsis with the whole id in its title.
 - The bar beside "N of M same" is as long as the share that is the same: 0 of 4 same is an empty bar, never a full one.
 - Enter in the replay dialog's model field asks for the estimate (it never starts a run), and Add a model puts the cursor in the new row. When a provider key is missing, the reason ("Run waits for this key.") is shown beside the key field.

@@ -299,6 +299,6 @@ export function fromRepositoryNotice(count: number, refused: string | null = nul
     `${they} kept in prompts of ${count === 1 ? 'its' : 'their'} own, costed as kept cases are, and left out of replays unless you include them. ` +
     (refused
       ? refused
-      : `If an earlier version of Depth Chart recorded ${them} on this machine, stop Depth Chart and run \`depthchart trust\` in this folder to seal ${them} as this machine's own.`)
+      : `If an earlier version of Depth Chart recorded ${them} on this machine, press Trust them on the app's Status page, or stop Depth Chart and run \`depthchart trust\` in this folder, to seal ${them} as this machine's own.`)
   );
 }
