@@ -325,6 +325,25 @@ it('cancels a run in progress', async () => {
   expect((await api('GET', `/api/runs/${run.id}/extra`)).status).toBe(404);
 });
 
+it('the runs list and the run view count what was sent, answered and failed while the run is going (0.3, test D)', async () => {
+  const groupId = await recordGroup(3);
+  await api('POST', '/api/keys', { provider: 'openai', key: KEY });
+  await api('POST', '/api/keys', { provider: 'anthropic', key: `sk-ant-${KEY}` });
+  // three answers come back at once; three never do
+  const { run } = await replay(groupId, [
+    { provider: 'openai', model: 'fake-small' },
+    { provider: 'anthropic', model: 'fake-hang' },
+  ]);
+  const listed = await waitFor(async () => {
+    const mine = (await api('GET', '/api/runs')).body.find((r: any) => r.id === run.id);
+    return mine?.counts.ok === 3 && mine.counts.sent === 6 ? mine : null;
+  }, 5000);
+  expect(listed).toMatchObject({ status: 'running', counts: { total: 6, ok: 3, error: 0, sent: 6 } });
+  expect((await api('GET', `/api/runs/${run.id}`)).body.run).toMatchObject({ status: 'running', counts: { ok: 3, sent: 6 } });
+  await api('POST', `/api/runs/${run.id}/cancel`);
+  expect((await finished(run.id)).status).toBe('cancelled');
+});
+
 it('closing the server cancels runs that are still going, and their run.json says so', async () => {
   const groupId = await recordGroup(2);
   await api('POST', '/api/keys', { provider: 'openai', key: KEY });

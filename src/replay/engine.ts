@@ -93,6 +93,12 @@ export interface Estimate {
 export interface Engine {
   estimate(groupId: string, callIds: string[], targets: Target[], cap?: number): Promise<Estimate>;
   start(confirm: string): Promise<RunFile>;
+  /**
+   * A run this process is carrying out, as its run.json will say, with what it has sent,
+   * answered and failed so far; null for any other run (one finished, or one a replay from the
+   * command line is carrying out, whose run.json says how far it is).
+   */
+  progress(runId: string): RunFile | null;
   /** False when no run of that id is going on in this process, such as one a replay from the command line is carrying out. */
   cancel(runId: string): boolean;
   /** Cancels every run in progress and resolves once each has written its final run.json. */
@@ -114,6 +120,8 @@ export interface EngineDeps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** How long one attempt may take. 300 seconds unless replaced (tests). */
   requestTimeoutMs?: number;
+  /** How often a run in progress writes its counts so far to its run.json. Every second unless replaced (tests). */
+  progressEveryMs?: number;
 }
 
 /** The request to estimate was not one Depth Chart can run. The API answers 400. */
@@ -153,6 +161,8 @@ const RETRIED_STATUSES = new Set([429, 500, 502, 503, 529]);
 const BACKOFF_MS = 500;
 const MAX_RETRY_AFTER_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 300_000;
+/** A run going on rewrites its run.json this often when its counts moved, so the app and `status` see it move. */
+const PROGRESS_EVERY_MS = 1000;
 const MAX_REASON = 300;
 const CHANGED = 'the recorded call changed since the estimate, so it was not sent';
 
@@ -394,6 +404,8 @@ interface Pending {
 }
 
 interface ActiveRun {
+  /** The run as its run.json says; its counts move as answers are written. */
+  file: RunFile;
   controller: AbortController;
   /** Taken when the run started, so a key changed mid-run does not change where the run's requests go. */
   keys: Map<TargetProvider, string>;
@@ -442,6 +454,13 @@ type Sent =
 /** The models a run stopped sending to, as run.json lists them. */
 const stoppedOf = (run: ActiveRun): NonNullable<RunFile['stopped']> =>
   [...run.stopped].map(([targetId, { httpStatus, reason }]) => ({ targetId, httpStatus, reason }));
+
+/** A run going on as its run.json says it so far: the answers written, the requests sent, and the models stopped. */
+const soFar = (run: ActiveRun): RunFile => ({
+  ...run.file,
+  counts: { ...run.file.counts, sent: run.sent },
+  ...(run.stopped.size > 0 && { stopped: stoppedOf(run) }),
+});
 
 export function createEngine(deps: EngineDeps): Engine {
   const now = deps.now ?? (() => new Date());
@@ -805,6 +824,18 @@ export function createEngine(deps: EngineDeps): Engine {
     const { signal } = run.controller;
     let failed = false;
     let done = 0;
+    // run.json says how far the run has gone, for a server reading a replay from the command line
+    let written = JSON.stringify(soFar(run));
+    let writing: Promise<void> = Promise.resolve();
+    const progress = setInterval(() => {
+      const now = soFar(run);
+      const text = JSON.stringify(now);
+      if (text === written) return;
+      written = text;
+      // one write after another; a write that fails is left to the final one
+      writing = writing.then(() => runs.writeRun(now)).catch(() => undefined);
+    }, deps.progressEveryMs ?? PROGRESS_EVERY_MS);
+    progress.unref();
     try {
       const overrides = await loadPriceOverrides(deps.dir);
       const queues = new Map<TargetProvider, Array<{ callId: string; target: Target }>>();
@@ -834,7 +865,11 @@ export function createEngine(deps: EngineDeps): Engine {
       await Promise.all([...queues.values()].flatMap((queue) => Array.from({ length: Math.min(PER_PROVIDER, queue.length) }, () => worker(queue))));
     } catch {
       failed = true;
+    } finally {
+      clearInterval(progress);
     }
+    // the last word is the final run.json, written after any progress still being written
+    await writing;
 
     file.counts.cancelled = file.counts.total - done;
     file.counts.sent = run.sent;
@@ -1088,6 +1123,7 @@ export function createEngine(deps: EngineDeps): Engine {
         counts: { total: entry.callIds.length * entry.targets.length, ok: 0, error: 0, cannotReplay: 0, cancelled: 0, sent: 0 },
       };
       const run: ActiveRun = {
+        file,
         controller: new AbortController(),
         keys: new Map(providersOf(entry.targets).map((p) => [p, deps.keys.get(p)!])),
         confirmed: entry.confirmed,
@@ -1114,6 +1150,11 @@ export function createEngine(deps: EngineDeps): Engine {
       const forget = () => void executing.delete(finished);
       finished.then(forget, forget);
       return started;
+    },
+
+    progress(runId) {
+      const run = active.get(runId);
+      return run ? structuredClone(soFar(run)) : null;
     },
 
     cancel(runId) {

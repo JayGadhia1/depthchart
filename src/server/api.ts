@@ -355,12 +355,14 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
       }
     }
     if (is('GET', 'runs')) {
-      const listed: ListedRun[] = (await runs.listRuns()).map((run) => ({ ...run, heldBy: grouper.heldBy(run.groupId) ?? null }));
+      // a run this server is carrying out, as far as it has gone; any other as its run.json says
+      const listed: ListedRun[] = (await runs.listRuns()).map((run) => ({ ...(engine.progress(run.id) ?? run), heldBy: grouper.heldBy(run.groupId) ?? null }));
       return sendJson(res, 200, listed);
     }
     if (b !== undefined && isValidId(b)) {
       if (is('GET', 'runs', b)) {
-        const run = await runs.readRun(b);
+        const stored = await runs.readRun(b);
+        const run = stored && (engine.progress(b) ?? stored);
         if (!run) throw notFound();
         const results = await runs.readResults(b);
         const overrides = await loadPriceOverrides(ctx.dir);

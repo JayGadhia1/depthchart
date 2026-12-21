@@ -937,7 +937,8 @@ describe('start', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const w = await world(chats(2));
     const before = fake.seen.length;
-    expect(Object.keys(w.engine).sort()).toEqual(['cancel', 'cancelAll', 'estimate', 'start']);
+    // progress only reads a run this process is carrying out (0.3)
+    expect(Object.keys(w.engine).sort()).toEqual(['cancel', 'cancelAll', 'estimate', 'progress', 'start']);
     await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('anthropic'), target('google')]);
     for (const code of ['', 'made-up', '0'.repeat(32), '__proto__', 'constructor', undefined, null, 42, {}]) {
       const error = await refusal(w.engine.start(code as string));
@@ -1637,6 +1638,28 @@ describe('retryDelay', () => {
     const jittered = retryDelay(1, null, now, () => 0.999);
     expect(jittered).toBeGreaterThan(500);
     expect(jittered).toBeLessThan(1000);
+  });
+});
+
+describe('progress while a run is going (0.3, test D)', () => {
+  it('rewrites run.json with what was sent, answered and failed, so another process sees the run move', async () => {
+    const recs = chats(3);
+    const w = await world(recs, { deps: { progressEveryMs: 20 } });
+    const estimate = await w.engine.estimate(w.groupId, w.ids, [target('openai'), target('google', 'fake-leak-key-p'), target('anthropic', 'hang-progress')]);
+    const run = await w.engine.start(estimate.confirm);
+    const onDisk = await waitFor(async () => {
+      const file = await readRunFile(w, run.id);
+      return file.counts.ok === 3 && file.counts.error === 3 && file.counts.sent === 9 ? file : null;
+    }, 5000);
+    expect(onDisk).toMatchObject({ status: 'running', counts: { total: 9, ok: 3, error: 3, sent: 9 } });
+    expect(onDisk.stopped?.map((s) => s.httpStatus)).toEqual([401]);
+    // this process's own view of the run, as the server lists it
+    expect(w.engine.progress(run.id)).toMatchObject({ id: run.id, status: 'running', counts: { ok: 3, error: 3, sent: 9 } });
+    expect(w.engine.progress('20261201T120000000Z-0000abcd')).toBeNull();
+    w.engine.cancel(run.id);
+    await finished(w, run.id);
+    expect(await readRunFile(w, run.id)).toMatchObject({ status: 'cancelled', counts: { ok: 3, error: 3, cancelled: 3, sent: 9, inFlight: 3 } });
+    expect(w.engine.progress(run.id)).toBeNull();
   });
 });
 
