@@ -18,6 +18,7 @@ import { createStore, pricesFileNotice } from '../store/store.js';
 import { VERSION } from '../version.js';
 import { handleApi, sendJson, type ApiContext } from './api.js';
 import { createBoard } from './board.js';
+import { createProblemLines, writeProblem } from './problems.js';
 import { createEventHub } from './events.js';
 import { watchForeignRuns } from './foreignRuns.js';
 import {
@@ -26,6 +27,7 @@ import {
   FolderLockedError,
   lockFolder,
   prepareFolder,
+  readInstance,
   refuseIfRunning,
   removeInstance,
   STALE_LOCK_NOTICE,
@@ -68,6 +70,13 @@ export interface ServerOptions {
   env?: NodeJS.ProcessEnv;
   /** Started by `run` for as long as its command runs. Said in server.json, so another `run` does not lean on it. */
   temporary?: boolean;
+  /**
+   * Where a running `start` or `run` says what goes wrong while it serves: one line per kind of
+   * problem, at most once a minute (see problems.ts). Never a prompt or a key.
+   */
+  onProblem?: (line: string) => void;
+  /** How often the server looks that .depthchart, its lock and server.json are still there. Tests only. */
+  folderCheckMs?: number;
 }
 
 export interface RunningServer {
@@ -87,6 +96,10 @@ const TOKEN_PLACEHOLDER = '__DEPTHCHART_TOKEN__';
 export const GOOGLE_UPSTREAM = 'https://generativelanguage.googleapis.com/v1beta';
 /** On close, how long to wait for recordings that are still being written. */
 const CLOSE_GRACE_MS = 10_000;
+/** How often the server looks that .depthchart, its lock and server.json are still there. */
+const FOLDER_CHECK_MS = 3000;
+/** At most this much of a request path is said in the terminal. */
+const SHOWN_PATH_CHARS = 100;
 /** Notices kept while no UI is connected. Older ones win: they say what went wrong first. */
 const MAX_PENDING_NOTICES = 50;
 
@@ -247,7 +260,8 @@ async function serveFolder(
   // none of this server's runs can be running yet; another process's may be
   await failInterruptedRuns(runs);
   const events = createEventHub();
-  const recorder = createRecorder({ store, grouper, events, secrets });
+  const problems = createProblemLines(opts.onProblem);
+  const recorder = createRecorder({ store, grouper, events, secrets, problem: (kind, line) => problems.say(kind, line) });
   const engine = createEngine({
     dir: opts.dir,
     readCall: (id) => store.readCall(id),
@@ -341,12 +355,24 @@ async function serveFolder(
   const streams = new Set<ServerResponse>();
   /** Recordings being written right now. close() waits for them, so stopping Depth Chart loses nothing. */
   const recording = new Set<Promise<unknown>>();
+  /** Looks that the folder is still there after a write; set once server.json is written. */
+  let afterWrite = () => {};
   const record = (exchange: Parameters<typeof recorder.handle>[0]) => {
     const pending = recorder.handle(exchange);
     recording.add(pending);
-    void pending.finally(() => recording.delete(pending));
+    void pending.finally(() => {
+      recording.delete(pending);
+      afterWrite();
+    });
     // counted whether or not recording is paused: the status reports what was forwarded
     status.forwarded(exchange);
+    // the terminal hears of it too, paused or not: the app's call failed either way
+    if (exchange.outcome === 'upstream-error') {
+      const origin = exchange.route.upstream.origin;
+      const neverAnswered = exchange.firstByteAt === null && Object.keys(exchange.responseHeaders).length === 0;
+      if (neverAnswered) problems.say('upstream', `could not reach ${origin}; the app's call failed and was not recorded.`);
+      else problems.say('stream', `the connection to ${origin} broke mid-response; that call was not recorded.`);
+    }
   };
   const ctx: ApiContext = {
     dir: opts.dir,
@@ -378,8 +404,16 @@ async function serveFolder(
    * An app pointed at the wrong base URL: the bare address, or a prefix that names nothing. It
    * gets a JSON error its SDK shows, saying what to set, rather than the page or an empty 405.
    */
-  const unknownPath = (req: IncomingMessage, res: ServerResponse, pathname: string) =>
+  const unknownPath = (req: IncomingMessage, res: ServerResponse, pathname: string) => {
+    // the path without its query, which can carry a key, and in printable characters only
+    const method = /^[A-Z]{1,10}$/.test(req.method ?? '') ? req.method : 'a request';
+    const path = pathname.replace(/[^\x21-\x7e]/g, '').slice(0, SHOWN_PATH_CHARS) || '/';
+    problems.say(
+      'path',
+      `an app asked for ${method} ${path}, which Depth Chart does not forward. Set OPENAI_BASE_URL=${url}/openai/v1 or ANTHROPIC_BASE_URL=${url}/anthropic.`,
+    );
     sendJson(res, 404, unknownPathBody(url, req.method ?? '', pathname));
+  };
 
   async function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
     let wanted = '/';
@@ -494,6 +528,49 @@ async function serveFolder(
   // the caller closes the socket and lets the lock go if this fails
   await writeInstance(opts.dir, instance);
 
+  // .depthchart can be deleted while the server runs (rm -rf, a cleanup script). Without its lock
+  // and server.json, `status` would say nothing runs and a second start would take the folder: so
+  // they are made again, on the next write and on a timer.
+  let closing = false;
+  let checking: Promise<void> | null = null;
+  const checkFolder = (): Promise<void> =>
+    (checking ??= (async () => {
+      if (closing) return;
+      try {
+        const held = await lock.check();
+        if (held === 'lost') {
+          problems.say('folder', `another Depth Chart took ${join(opts.dir, '.depthchart')} while it was missing. Stop one of the two: both now write to this folder.`);
+          return;
+        }
+        if (held === 'restored') {
+          await store.init();
+          await writeInstance(opts.dir, instance);
+          // the calls recorded before went with it: the app shows what is there now
+          store.forgetSize();
+          await grouper.load(store.stream([]));
+          events.emit({ type: 'groups' });
+          events.emit({ type: 'state', state: await state() });
+          const message = `${join(opts.dir, '.depthchart')} was deleted while Depth Chart was running. It has been made again, with its lock and server.json; the calls recorded before were deleted with it.`;
+          events.emit({ type: 'notice', level: 'error', message });
+          problems.say('folder', message);
+          return;
+        }
+        // the lock is still this server's; server.json alone may have gone
+        const named = await readInstance(opts.dir);
+        if (!named || named.pid !== instance.pid || named.port !== instance.port || named.startedAt !== instance.startedAt) {
+          await writeInstance(opts.dir, instance);
+        }
+      } catch (err) {
+        const why = writeProblem(err);
+        if (why) problems.say('disk', `could not make ${join(opts.dir, '.depthchart')} again: ${why === 'full' ? 'the disk is full' : 'the folder cannot be written'} (${(err as NodeJS.ErrnoException).code}).`);
+      }
+    })().finally(() => {
+      checking = null;
+    }));
+  afterWrite = () => void checkFolder();
+  const folderTimer = setInterval(() => void checkFolder(), opts.folderCheckMs ?? FOLDER_CHECK_MS);
+  folderTimer.unref();
+
   // a replay from the command line writes its run here too: an open page hears of it
   const foreignRuns = watchForeignRuns({ dir: opts.dir, runs, events });
 
@@ -503,6 +580,9 @@ async function serveFolder(
     url,
     notes,
     close: async () => {
+      closing = true;
+      clearInterval(folderTimer);
+      await checking;
       foreignRuns.stop();
       for (const stream of streams) stream.end();
       // Until everything it was writing is written, the folder is still this server's: /healthz

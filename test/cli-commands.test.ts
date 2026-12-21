@@ -2,12 +2,13 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
 import { main, type CliIo } from '../src/cli.js';
 import { fastModeLine, replayCommand } from '../src/cli/replay.js';
+import { broadFolderWarning, startupProblem } from '../src/cli/folder.js';
 import { startCommand } from '../src/cli/start.js';
 import type { Recording } from '../src/shared/types.js';
 import { newRecordingId } from '../src/store/paths.js';
@@ -1134,6 +1135,77 @@ it('start says where the server already running for the folder is', async () => 
   const t = terminal();
   expect(await main(['start', '--dir', s.dir, '--port', String(await closedPort()), '--no-open'], t.io)).toBe(1);
   expect(t.err).toEqual([`A Depth Chart server is already running for this folder at ${s.app.url}.`]);
+});
+
+// ---- what the terminal hears (test D #6, #7, #11) --------------------------------------
+
+const itPosixUser = it.skipIf(process.platform === 'win32' || process.getuid?.() === 0);
+
+itPosixUser('start and run in a folder they cannot write say so, suggest --dir, and name no temporary file', async () => {
+  const dir = await tmpDir();
+  await chmod(dir, 0o555);
+  cleanup.push(() => chmod(dir, 0o755));
+  const start = async (t: Terminal) =>
+    startCommand(['--dir', dir, '--port', String(await closedPort()), '--no-open', '--openai-upstream', 'http://127.0.0.1:1/v1', '--anthropic-upstream', 'http://127.0.0.1:1'], t.io, dir, true, {
+      uiDir: FIXTURE_UI_DIR,
+    });
+  const run = async (t: Terminal) => main(['run', '--dir', dir, '--port', String(await closedPort()), ...(await nowhere()), '--', process.execPath, '-e', ''], t.io);
+  for (const [name, command] of [['start', start], ['run', run]] as const) {
+    const t = terminal();
+    expect(await command(t), name).toBe(1);
+    expect(t.err.join('\n'), name).toBe(
+      `Depth Chart could not start: it cannot write in ${dir} (EACCES), where it keeps its recordings in .depthchart. Record in a folder you can write to with --dir <path>.`,
+    );
+  }
+});
+
+it('a failure to write at start-up is said in words, with --dir, and never names the temporary file', () => {
+  const full = Object.assign(new Error("ENOSPC: no space left on device, open '/p/.depthchart/server.lock.tmp-6cb4e385'"), { code: 'ENOSPC', syscall: 'open' });
+  expect(startupProblem(full, '/p')).toBe(
+    'Depth Chart could not start: the disk holding /p is full (ENOSPC). Free some space, or record in a folder on another disk with --dir <path>.',
+  );
+  // macOS answers ENOENT to a mkdir at the read-only root
+  const root = Object.assign(new Error("ENOENT: no such file or directory, mkdir '/.depthchart'"), { code: 'ENOENT', syscall: 'mkdir' });
+  expect(startupProblem(root, '/')).toBe(
+    'Depth Chart could not start: it cannot write in / (ENOENT), where it keeps its recordings in .depthchart. Record in a folder you can write to with --dir <path>.',
+  );
+  expect(startupProblem(new Error('something else'), '/p')).toBeNull();
+  expect(startupProblem(Object.assign(new Error('x'), { code: 'ENOENT', syscall: 'open' }), '/p')).toBeNull();
+});
+
+it('warns, in one line naming it, when the folder is the home folder or the top of the file system', () => {
+  expect(broadFolderWarning('/home/u', '/home/u')).toBe(
+    'Warning: Depth Chart is recording in /home/u, your home folder: every app pointed at it is recorded into one /home/u/.depthchart. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.',
+  );
+  expect(broadFolderWarning('/', '/home/u')).toBe(
+    'Warning: Depth Chart is recording in /, the top of the file system: every app pointed at it is recorded into one /.depthchart. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.',
+  );
+  expect(broadFolderWarning('/home/u/project', '/home/u')).toBeNull();
+});
+
+itPosixUser('start in the home folder says so once, and says what goes wrong while it runs', async () => {
+  const home = await tmpDir();
+  const was = process.env.HOME;
+  process.env.HOME = home;
+  cleanup.push(async () => {
+    process.env.HOME = was;
+  });
+  const port = await closedPort();
+  const t = terminal();
+  const started = startCommand(
+    ['--dir', home, '--port', String(port), '--no-open', '--openai-upstream', `http://127.0.0.1:${await closedPort()}/v1`, '--anthropic-upstream', 'http://127.0.0.1:1'],
+    t.io,
+    home,
+    true,
+    { uiDir: FIXTURE_UI_DIR },
+  );
+  await waitFor(() => existsSync(join(home, '.depthchart', 'server.json')), 5000);
+  expect(t.err.filter((line) => line.startsWith('Warning: Depth Chart is recording in'))).toEqual([expect.stringContaining('your home folder')]);
+  expect((await post(`http://127.0.0.1:${port}/openai/v1/chat/completions`, { model: 'm', messages: [] }, { authorization: `Bearer ${KEY}` })).status).toBe(502);
+  await waitFor(() => t.err.some((line) => line.startsWith('Depth Chart: could not reach')));
+  t.signals.emit('SIGTERM');
+  expect(await started).toBe(0);
+  expect(t.log.join('\n')).not.toContain(KEY);
 });
 
 it('start stops on SIGHUP as on SIGTERM: the server closes and server.json goes', async () => {

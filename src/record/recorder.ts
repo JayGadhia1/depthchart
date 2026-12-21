@@ -3,6 +3,7 @@ import type { Grouper } from '../group/grouper.js';
 import type { Exchange } from '../proxy/forward.js';
 import { splitRequestUrl } from '../proxy/upstream.js';
 import type { EventHub } from '../server/events.js';
+import { writeProblem, type ProblemKind } from '../server/problems.js';
 import type { Recording } from '../shared/types.js';
 import { newRecordingId } from '../store/paths.js';
 import { DATA_FILE_BYTES } from '../store/safeRead.js';
@@ -90,6 +91,8 @@ export function createRecorder(deps: {
   events: EventHub;
   /** The keys the server holds for replays, and where the credentials apps send are remembered. */
   secrets?: Secrets;
+  /** Where the terminal hears of a call that could not be recorded because the folder cannot be written. */
+  problem?: (kind: ProblemKind, line: string) => void;
   now?: () => Date;
 }): Recorder {
   const { store, grouper, events } = deps;
@@ -252,6 +255,16 @@ export function createRecorder(deps: {
           return null;
         }
         notice('error', `Recording failed: ${err instanceof Error ? err.message : String(err)}`);
+        const why = writeProblem(err);
+        if (why) {
+          const code = (err as NodeJS.ErrnoException).code;
+          deps.problem?.(
+            'disk',
+            why === 'full'
+              ? `could not record a call: the disk is full (${code}). Calls are still forwarded; recording goes on once there is space.`
+              : `could not record a call: .depthchart cannot be written (${code}). Calls are still forwarded, but not recorded.`,
+          );
+        }
         return null;
       }
     },

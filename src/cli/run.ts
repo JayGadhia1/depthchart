@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import { anthropicRoot } from '../proxy/upstream.js';
 import { safeUpstream } from '../record/redact.js';
 import { AlreadyRunningError, runningServer, type InstanceFile } from '../server/instance.js';
-import { serverAfterClose } from './folder.js';
+import { broadFolderWarning, serverAfterClose, startupProblem } from './folder.js';
 import { PortInUseError, startServer, type RunningServer } from '../server/server.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { recordedSince } from '../store/store.js';
@@ -154,7 +154,12 @@ function refuseWhatItCannotTake(opts: RunOptions, env: NodeJS.ProcessEnv, server
 }
 
 /** Starts a server for the folder, for as long as the command runs. Without --port, a taken default port gives way to any free one. */
-async function startOwn(opts: RunOptions, upstreams: Record<'openai' | 'anthropic', UpstreamChoice>, env: NodeJS.ProcessEnv): Promise<RunningServer> {
+async function startOwn(
+  opts: RunOptions,
+  upstreams: Record<'openai' | 'anthropic', UpstreamChoice>,
+  env: NodeJS.ProcessEnv,
+  onProblem: (line: string) => void,
+): Promise<RunningServer> {
   const base = {
     dir: opts.dir,
     openaiUpstream: upstreams.openai.url,
@@ -163,6 +168,7 @@ async function startOwn(opts: RunOptions, upstreams: Record<'openai' | 'anthropi
     uiDir: uiDir().path,
     env,
     temporary: true,
+    onProblem,
   };
   try {
     return await startServer({ ...base, port: opts.port ?? DEFAULT_PORT });
@@ -222,12 +228,13 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   } else {
     const upstreams = chooseUpstreams(opts, env, opts.port ?? DEFAULT_PORT);
     try {
-      own = await startOwn(opts, upstreams, env);
+      // the command's output goes to the same terminal: each line is marked as Depth Chart's
+      own = await startOwn(opts, upstreams, env, (line) => io.err(shown(line)));
       url = own.url;
     } catch (err) {
       // one started meanwhile
       if (!(err instanceof AlreadyRunningError)) {
-        io.err(`Depth Chart could not start: ${shown(err instanceof Error ? err.message : String(err))}`);
+        io.err(shown(startupProblem(err, opts.dir) ?? `Depth Chart could not start: ${err instanceof Error ? err.message : String(err)}`));
         return 1;
       }
       if (err.temporary) {
@@ -240,6 +247,8 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
     }
     if (own) {
       io.err(`Depth Chart is recording this command's model calls. UI: ${own.url}`);
+      const broad = broadFolderWarning(opts.dir);
+      if (broad) io.err(shown(broad));
       for (const warning of upstreamWarnings({ openaiUpstream: upstreams.openai.url, anthropicUpstream: upstreams.anthropic.url })) io.err(warning);
       for (const note of own.notes) io.err(shown(note));
       // One line per provider, the default included: replays started from its UI go there too,

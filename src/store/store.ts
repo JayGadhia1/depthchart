@@ -81,6 +81,8 @@ export interface Store {
    */
   repairGroupsFile(): Promise<string | null>;
   sizeBytes(): Promise<number>;
+  /** Counts the size again when next asked: files went that this store did not remove (.depthchart was deleted). */
+  forgetSize(): void;
 }
 
 /**
@@ -577,6 +579,10 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
       await fs.rename(groupsFile, join(depthchartDir, aside));
       const what = problem === DAMAGED ? 'was damaged and' : `${problem}, so it was not read. It`;
       return `.depthchart/groups.json ${what} has been set aside as ${aside}. Group names, merges and moves were reset.`;
+    },
+
+    forgetSize() {
+      total = null;
     },
 
     async sizeBytes() {
