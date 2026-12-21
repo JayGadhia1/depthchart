@@ -54,6 +54,7 @@ const status = (over: Partial<StatusInfo['upstreams'][number]> = {}): StatusInfo
   keys: { openai: null, anthropic: null, google: null },
   storage: { recordings: 4, kept: 0, fromRepository: 0, groups: 1, runs: 0, bytes: 2048 },
   notices: [],
+  keyProblem: null,
 });
 
 it('says when the last error happened, beside it', async () => {

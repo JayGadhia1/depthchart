@@ -107,6 +107,8 @@ export function RunsTable({
               <td className="r num">
                 {formatCount(progress.done)} of {formatCount(progress.total)}
                 {run.counts.error > 0 && <span className="t3">, {formatCount(run.counts.error)} failed</span>}
+                {/* the requests sent so far, while it goes: they move as the server counts them */}
+                {progress.status === 'running' && run.counts.sent !== undefined && <span className="t3"> · {formatCount(run.counts.sent)} sent</span>}
               </td>
               <td>
                 <span className="v none">

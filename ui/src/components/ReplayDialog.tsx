@@ -15,6 +15,7 @@ import {
   flowView,
   initialFlow,
   keysToAsk,
+  leftOutText,
   MAX_CAP,
   MAX_TARGETS,
   perMillion,
@@ -24,6 +25,7 @@ import {
   reasonsOf,
   refusedText,
   replayTitle,
+  repositoryChoiceShown,
   runClickCounts,
   selectionKey,
   suggestModels,
@@ -79,6 +81,8 @@ export function ReplayDialog({
       : [{ uid: 0, provider: starter?.provider ?? (kind === 'anthropic.messages' ? 'anthropic' : 'openai'), model: '' }],
   );
   const [again, setAgain] = useState(true);
+  /** Also replay the calls the folder came with: unticked at first, as the server leaves them out unless asked. */
+  const [includeRepo, setIncludeRepo] = useState(false);
   const [callChoice, setCallChoice] = useState('all');
   const [cap, setCap] = useState<number | null>(null);
   const [keys, setKeys] = useState<KeySources | null>(null);
@@ -115,7 +119,12 @@ export function ReplayDialog({
 
   const tokens = useMemo(() => promptTokens(calls, starter), [calls, starter]);
   const offerAgain = againShown(drafts, starter);
-  const selection: Selection = { targets: targetsOf(drafts, starter, again), calls: callChoice === 'all' ? 'all' : Number(callChoice), cap };
+  const selection: Selection = {
+    targets: targetsOf(drafts, starter, again),
+    calls: callChoice === 'all' ? 'all' : Number(callChoice),
+    cap,
+    includeRepository: includeRepo,
+  };
   const key = selectionKey(selection);
   const errors = targetErrors(drafts);
   const { current, stale, estimating, ready, blockers, canEstimate, canRaiseCap, confirm } = flowView(flow, key, keys);
@@ -126,10 +135,10 @@ export function ReplayDialog({
 
   const update = (uid: number, change: Partial<TargetDraft>) => setDrafts((list) => list.map((d) => (d.uid === uid ? { ...d, ...change } : d)));
 
-  const estimate = async (capForRun: number | null = cap) => {
+  const estimate = async (capForRun: number | null = cap, include: boolean = includeRepo) => {
     setChecked(true);
     if (errors.some(Boolean) || !canEstimate) return;
-    const request = estimateRequest(groupId, calls, { ...selection, cap: capForRun });
+    const request = estimateRequest(groupId, calls, { ...selection, cap: capForRun, includeRepository: include });
     const ticket = ++tickets.current;
     dispatch({ type: 'estimate-sent', ticket });
     try {
@@ -148,6 +157,12 @@ export function ReplayDialog({
     if (!canRaiseCap) return;
     setCap(to);
     void estimate(to);
+  };
+  // the estimate left calls out because the folder came with them: tick the choice, and estimate again
+  const includeLeftOut = () => {
+    if (!canRaiseCap) return;
+    setIncludeRepo(true);
+    void estimate(cap, true);
   };
 
   const run = async () => {
@@ -214,6 +229,13 @@ export function ReplayDialog({
             <span className="t3">the starter, as a baseline</span>
           </label>
         )}
+        {repositoryChoiceShown(calls, flow.estimated?.estimate ?? null, includeRepo) && (
+          <label className="check">
+            <input type="checkbox" checked={includeRepo} onChange={(e) => setIncludeRepo(e.target.checked)} />
+            <span>Include the calls that came with the folder</span>
+            <span className="t3">not recorded on this machine</span>
+          </label>
+        )}
         <FieldBox>
           <Select aria-label="Calls to replay" value={callChoice} onChange={(e) => setCallChoice(e.target.value)}>
             {callChoices(calls.length).map((choice) => (
@@ -235,7 +257,16 @@ export function ReplayDialog({
       </div>
 
       {current && <EstimateTable estimate={current.estimate} upstreams={upstreams} starter={starter} />}
-      {current && <EstimateNotes estimate={current.estimate} cap={current.cap} canRaiseCap={canRaiseCap} onRaiseCap={raiseCap} starter={starter} />}
+      {current && (
+        <EstimateNotes
+          estimate={current.estimate}
+          cap={current.cap}
+          canRaiseCap={canRaiseCap}
+          onRaiseCap={raiseCap}
+          onIncludeRepository={includeLeftOut}
+          starter={starter}
+        />
+      )}
       {estimating && (
         <p className="line" role="status">
           Counting what the run would send…
@@ -622,23 +653,30 @@ export function EstimateTable({ estimate, upstreams, starter = null }: { estimat
 
 /**
  * Under the estimate: the worst case and what must not be missed, in sight (estimateNotes), then
- * calls left out and a run over the cap; the rest of the fine print folded under "How this is
- * estimated", closed at first, worded as it always was.
+ * calls left out because the folder came with them (with the way to include them), calls that
+ * cannot be replayed and a run over the cap; the rest of the fine print folded under "How this
+ * is estimated", closed at first, worded as it always was.
  */
 export function EstimateNotes({
   estimate,
   cap,
   canRaiseCap,
   onRaiseCap,
+  onIncludeRepository = () => undefined,
   starter = null,
 }: {
   estimate: Estimate;
   cap: number | null;
   canRaiseCap: boolean;
   onRaiseCap: (to: number) => void;
+  /** Ticks "Include the calls that came with the folder" and estimates again. */
+  onIncludeRepository?: () => void;
   starter?: StarterModel | null;
 }) {
-  const skipped = estimate.cannotReplay.length;
+  // those left out only because the folder came with them are said apart, with how to include them
+  const cannot = estimate.cannotReplay.filter((call) => call.fromRepository !== true);
+  const leftOut = leftOutText(estimate);
+  const skipped = cannot.length;
   const advice = capAdvice(estimate, cap);
   const { shown, folded } = estimateNotes(estimate, starter);
   return (
@@ -654,10 +692,18 @@ export function EstimateNotes({
           </p>
         ),
       )}
+      {leftOut && (
+        <p className="line">
+          {leftOut}
+          <Button aria-disabled={!canRaiseCap} onClick={onIncludeRepository}>
+            {estimate.cannotReplay.filter((call) => call.fromRepository === true).length === 1 ? 'Include it' : 'Include them'}
+          </Button>
+        </p>
+      )}
       {skipped > 0 && (
         <p className="line">
           {plural(skipped, 'call')} cannot be replayed and will not be sent:{' '}
-          {reasonsOf(estimate.cannotReplay)
+          {reasonsOf(cannot)
             .map((r) => `${plural(r.count, 'call')}, ${r.reason}`)
             .join('; ')}
           .

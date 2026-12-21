@@ -15,8 +15,9 @@ import { Verdict } from '../components/Verdict';
 import { changedOf } from '../compare';
 import type { Delta } from '../comparison';
 import { argumentsText } from '../conversation';
-import { callHref, errorText, formatCount, formatSeconds, formatTime, formatUsd, groupHref, percentText, plural, providerLabel, runHref, TILDE_NOTE, timeAgo } from '../format';
+import { callHref, errorText, formatSeconds, formatTime, formatUsd, groupHref, percentText, plural, providerLabel, runHref, TILDE_NOTE, timeAgo } from '../format';
 import {
+  answersText,
   carriedNotes,
   cellText,
   cellTitle,
@@ -150,8 +151,7 @@ export function Run({ id, callId, event, now }: { id: string; callId?: string; e
         actions={
           <RunActions
             running={running}
-            done={progress.done}
-            total={progress.total}
+            answers={answersText(run, progress)}
             groupId={run.groupId}
             cancelling={cancel.busy}
             onCancel={() => void stop()}
@@ -169,30 +169,27 @@ export function Run({ id, callId, event, now }: { id: string; callId?: string; e
 }
 
 /**
- * The run's actions in the top bar: how far it has got, its prompt, and Cancel while it
- * goes (with a quiet word that the tab is not what keeps it going), or Replay again. A run
- * whose prompt was deleted has an empty group id and no prompt to open or replay.
+ * The run's actions in the top bar: how far it has got (`answers`, from answersText: the answers,
+ * the failures and, while it goes, the requests sent), its prompt, and Cancel while it goes (with
+ * a quiet word that the tab is not what keeps it going), or Replay again. A run whose prompt was
+ * deleted has an empty group id and no prompt to open or replay.
  */
 export function RunActions({
   running,
-  done,
-  total,
+  answers,
   groupId,
   cancelling,
   onCancel,
 }: {
   running: boolean;
-  done: number;
-  total: number;
+  answers: string;
   groupId: string;
   cancelling: boolean;
   onCancel: () => void;
 }) {
   return (
     <>
-      <span className="t3 num">
-        {formatCount(done)} of {plural(total, 'answer')}
-      </span>
+      <span className="t3 num">{answers}</span>
       {groupId === '' ? (
         <span className="t3">Its prompt was deleted.</span>
       ) : (

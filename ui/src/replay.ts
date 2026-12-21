@@ -25,6 +25,8 @@ export interface Selection {
   calls: 'all' | number;
   /** Null for the default cap. */
   cap: number | null;
+  /** Also replay the calls the folder came with, which this machine did not record; left out unless ticked. */
+  includeRepository?: boolean;
 }
 
 /**
@@ -65,7 +67,17 @@ export const targetsOf = (rows: readonly TargetDraft[], starter: StarterModel | 
 
 /** Equal for two selections that would send the same run. An estimate is good only for the key it was made for. */
 export const selectionKey = (selection: Selection) =>
-  JSON.stringify([selection.targets.map((t) => [t.provider, t.model.trim()]), selection.calls, selection.cap]);
+  JSON.stringify([selection.targets.map((t) => [t.provider, t.model.trim()]), selection.calls, selection.cap, selection.includeRepository === true]);
+
+/**
+ * Whether the dialog offers to include the calls the folder came with: the prompt holds some, or
+ * the estimate left some out for that reason; and, once ticked, so it can be unticked.
+ */
+export const repositoryChoiceShown = (
+  calls: ReadonlyArray<{ id: string; fromRepository?: true }>,
+  estimate: Estimate | null,
+  ticked: boolean,
+): boolean => ticked || calls.some((call) => call.fromRepository === true) || Boolean(estimate?.cannotReplay.some((call) => call.fromRepository === true));
 
 const SAMPLES = [10, 25, 50, 100, 250, 500, 1000, 2500];
 
@@ -110,7 +122,11 @@ export function readiness(input: {
   if (input.estimateKey !== input.key) return { ready: false, blockers: ['The choices changed since the estimate. Estimate again.'] };
   if (input.estimating) return { ready: false, blockers: ['Wait for the new estimate.'] };
   const blockers: string[] = [];
-  if (estimate.requests === 0) blockers.push('None of these calls can be replayed, so there is nothing to send.');
+  if (estimate.requests === 0) {
+    // left out only because the folder came with them, they can be included (EstimateNotes says how)
+    const leftOut = estimate.cannotReplay.length > 0 && estimate.cannotReplay.every((call) => call.fromRepository === true);
+    blockers.push(leftOut ? 'Every call was left out, so there is nothing to send.' : 'None of these calls can be replayed, so there is nothing to send.');
+  }
   if (estimate.overCap) blockers.push('The run is over the cap. Raise the cap for this run, or replay fewer calls.');
   const missing = estimate.missingKeys.filter((p) => !input.keys || input.keys[p] === null);
   if (missing.length > 0) blockers.push(`Save an API key for ${joinNames(missing.map(providerLabel))} first.`);
@@ -139,6 +155,7 @@ export interface EstimateBody {
   callIds: string[];
   targets: Array<{ provider: TargetProvider; model: string }>;
   cap?: number;
+  includeRepository?: boolean;
 }
 
 /**
@@ -153,6 +170,7 @@ export function estimateRequest(groupId: string, calls: ReadonlyArray<{ id: stri
       callIds: callIdsFor(calls, selection.calls),
       targets: selection.targets.map((t) => ({ provider: t.provider, model: t.model.trim() })),
       ...(selection.cap !== null && { cap: selection.cap }),
+      ...(selection.includeRepository === true && { includeRepository: true }),
     },
     key: selectionKey(selection),
   };
@@ -424,13 +442,35 @@ export function estimateNotes(estimate: Estimate, starter: StarterModel | null =
         ]
       : []),
     // as the command line says it
+    ...(estimate.fromRepository > 0
+      ? [
+          `${plural(estimate.fromRepository, 'call')} came with the folder in .depthchart/recordings and ${estimate.fromRepository === 1 ? 'was' : 'were'} not recorded on this machine; the estimate costs them as it costs kept cases.`,
+        ]
+      : []),
     ...(estimate.fromCaseTurns > 0
       ? [
           `${plural(estimate.fromCaseTurns, 'call')} recorded here ${estimate.fromCaseTurns === 1 ? 'is' : 'are'} written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats ${estimate.fromCaseTurns === 1 ? 'it' : 'them'} as a kept case.`,
         ]
       : []),
+    ...(estimate.rebuilt > 0
+      ? [
+          `${plural(estimate.rebuilt, 'call')} ${estimate.rebuilt === 1 ? 'continues' : 'continue'} a conversation kept at the provider: Depth Chart wrote ${estimate.rebuilt === 1 ? 'it' : 'them'} out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.`,
+        ]
+      : []),
   ];
   return { shown, folded };
+}
+
+/**
+ * The calls the estimate left out only because the folder came with them, said apart from those
+ * that cannot be sent at all, as the command line says it; null when there are none. The dialog
+ * offers the way to include them beside it.
+ */
+export function leftOutText(estimate: Estimate): string | null {
+  const n = estimate.cannotReplay.filter((call) => call.fromRepository === true).length;
+  if (n === 0) return null;
+  const were = n === 1 ? 'was' : 'were';
+  return `${plural(n, 'call')} ${were} left out: the folder came with ${n === 1 ? 'it' : 'them'}, and ${were} not recorded on this machine.`;
 }
 
 /**

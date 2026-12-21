@@ -254,6 +254,48 @@ it('gives the reason for counts it assumed, once each, in the fold, and keeps wh
   );
 });
 
+it('says as the command line does how many calls came with the folder, and how many it wrote out from a conversation kept at the provider, in the fold (0.3.0)', () => {
+  const one = estimateNotes({ ...estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]), fromRepository: 1, rebuilt: 1 });
+  expect(one.folded).toContain(
+    '1 call came with the folder in .depthchart/recordings and was not recorded on this machine; the estimate costs them as it costs kept cases.',
+  );
+  expect(one.folded).toContain(
+    '1 call continues a conversation kept at the provider: Depth Chart wrote it out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.',
+  );
+  const two = estimateNotes({ ...estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]), fromRepository: 2, rebuilt: 3 });
+  expect(two.folded).toContain(
+    '2 calls came with the folder in .depthchart/recordings and were not recorded on this machine; the estimate costs them as it costs kept cases.',
+  );
+  expect(two.folded).toContain(
+    '3 calls continue a conversation kept at the provider: Depth Chart wrote them out from earlier calls recorded in this folder, so what is sent is not the recorded request, byte for byte.',
+  );
+  for (const line of [...two.shown, ...two.folded]) expect(line).not.toMatch(/^0 /);
+});
+
+it('keeps in sight the calls left out because the folder came with them, with the way to include them, apart from those that cannot be sent (0.3.0)', async () => {
+  const { EstimateNotes } = await dialog();
+  const reason = 'it was not recorded on this machine (it came with the folder, as from a repository), so it is left out unless calls from the repository are included';
+  const left = {
+    ...estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]),
+    cannotReplay: [
+      { callId: 'c1', reason, fromRepository: true as const },
+      { callId: 'c2', reason, fromRepository: true as const },
+      { callId: 'c3', reason: 'it streams audio' },
+    ],
+  };
+  const draw = (e: Estimate) =>
+    renderToStaticMarkup(createElement(EstimateNotes, { estimate: e, cap: null, canRaiseCap: true, onRaiseCap: () => undefined, onIncludeRepository: () => undefined }));
+  const html = draw(left);
+  expect(html).toContain('2 calls were left out: the folder came with them, and were not recorded on this machine.');
+  expect(html).toMatch(/not recorded on this machine\.<button[^>]*>Include them<\/button>/);
+  expect(html).toContain('1 call cannot be replayed and will not be sent: 1 call, it streams audio.');
+  expect(html).not.toContain(reason);
+  const single = draw({ ...left, cannotReplay: [left.cannotReplay[0]] });
+  expect(single).toContain('1 call was left out: the folder came with it, and was not recorded on this machine.');
+  expect(single).toContain('>Include it</button>');
+  expect(single).not.toContain('cannot be replayed');
+});
+
 it('says nothing it has no reason to: no ~, no assumed counts, no kept cases', () => {
   const notes = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]));
   expect(notes).toEqual({

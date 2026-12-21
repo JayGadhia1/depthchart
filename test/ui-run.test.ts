@@ -16,6 +16,7 @@ import {
   rowMatches,
   rowsOf,
   summaryRows,
+  answersText,
   verdictOf,
   withRunEvent,
   type RowResult,
@@ -207,6 +208,47 @@ it('sums the grid up in labelled rows, one figure per cell with its change from 
   const v = view();
   v.targets = v.targets.map((t) => ({ ...t, medianChange: null, changeRange: null }));
   expect(summaryRows(v).map((row) => row.label)).toEqual(['Cost per 1,000 calls', 'Median time', 'Same']);
+});
+
+it('says in the summary why answers failed on each model, as the command line does under its chart, and when nothing more was sent to it (0.3.0)', () => {
+  const v = view();
+  v.targets[1].firstError = { reason: 'Incorrect API key provided: Bearer [key].', httpStatus: 401, stopped: true };
+  const rows = summaryRows(v);
+  expect(rows.map((row) => row.label)).toEqual(['Cost per 1,000 calls', 'Median time', 'Same', 'Words changed', 'First error', 'After it']);
+  const [first, after] = rows.slice(-2);
+  expect(first.cells).toEqual([
+    { text: '', delta: null },
+    { text: '', delta: null },
+    {
+      text: '401 Incorrect API key provided: Bearer [key]',
+      delta: null,
+      title: 'First error: 401 Incorrect API key provided: Bearer [key]. Nothing more was sent to this model after it.',
+    },
+  ]);
+  expect(after.cells).toEqual([
+    { text: '', delta: null },
+    { text: '', delta: null },
+    { text: 'nothing more was sent', delta: null, title: 'Nothing more was sent to this model after it.', quiet: true },
+  ]);
+  // a failure with no status from the provider, after which the run went on sending: no second row
+  v.targets[1].firstError = { reason: 'network error: other side closed', httpStatus: null, stopped: false };
+  const again = summaryRows(v);
+  expect(again.map((row) => row.label)).not.toContain('After it');
+  expect(again.at(-1)!.cells[2]).toEqual({ text: 'network error: other side closed', delta: null, title: 'First error: network error: other side closed.' });
+});
+
+it('says how many answers failed and, while the run goes, how many requests were sent (0.3.0)', () => {
+  const going = runFile({ status: 'running', counts: { total: 10, ok: 2, error: 1, cannotReplay: 0, cancelled: 0, sent: 5 } });
+  expect(answersText(going, progressOf(going, undefined))).toBe('3 of 10 answers, 1 failed · 5 sent');
+  // the event is newer than the file: its progress counts, the file's failures and requests stand
+  expect(answersText(going, progressOf(going, { type: 'run', runId: 'r1', done: 4, total: 10, status: 'running' }))).toBe('4 of 10 answers, 1 failed · 5 sent');
+  const none = runFile({ status: 'running', counts: { total: 10, ok: 0, error: 0, cannotReplay: 0, cancelled: 0, sent: 3 } });
+  expect(answersText(none, progressOf(none, undefined))).toBe('0 of 10 answers · 3 sent');
+  // finished: what was answered and what failed; a run from before 0.3.0 has no count of requests
+  const done = runFile({ counts: { total: 4, ok: 3, error: 1, cannotReplay: 0, cancelled: 0, sent: 6 } });
+  expect(answersText(done, progressOf(done, undefined))).toBe('4 of 4 answers, 1 failed');
+  const older = runFile({ status: 'running', counts: { total: 4, ok: 1, error: 0, cannotReplay: 0, cancelled: 0 } });
+  expect(answersText(older, progressOf(older, undefined))).toBe('1 of 4 answers');
 });
 
 it('says in the summary when the starter’s figures leave out recorded calls that failed, and where its price came from', () => {

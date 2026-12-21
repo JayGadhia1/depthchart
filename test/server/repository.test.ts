@@ -154,6 +154,25 @@ it('will not trust with a key for this session only, and says why (round 3, N-3)
   }
 });
 
+it('says in GET /api/status why the key is for this session only, as status --json does, and null when it is the user’s own', async () => {
+  await cloned();
+  expect((await get('/api/status')).keyProblem).toBeNull();
+  await s!.close();
+  s = undefined;
+  const dir = await tmpDir();
+  const was = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(dir, 'config');
+  try {
+    s = await startStack({ dir });
+    const status = await get('/api/status');
+    expect(status.keyProblem).toMatch(/is inside the project folder, where a repository could put a key of its own, so a key for this session only is used/);
+    // the same words the trust refusal gives after its own
+    expect((await get('/api/trust')).refused).toBe(`Depth Chart is using a key for this session only, so a seal made now would not last: ${status.keyProblem}`);
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
+});
+
 it('says how many recordings the folder came with, in the state, the status and a notice', async () => {
   await cloned();
   expect((await get('/api/state')).fromRepository).toBe(2);
@@ -244,6 +263,25 @@ it('sends a call the folder came with only when the run was estimated with it in
   const sent = await run(true);
   expect(sent.rows[0].results[0].status).toBe('ok');
   expect(s.fake.seen).toHaveLength(1);
+});
+
+it('files a run of the folder’s calls under the prompt that holds them once they are trusted, as a restart would (0.3.0 app)', async () => {
+  const dir = await tmpDir();
+  await plantRepository(dir);
+  s = await startStack({ dir, env: { ANTHROPIC_API_KEY: 'sk-ant-made-up-replay-key-0123456789' } });
+  const theirs = (await get(`/api/calls/${OWN}`)).groupId;
+  const { confirm } = await estimate({ groupId: theirs, callIds: [OWN], targets: opus, cap: 5, includeRepository: true });
+  const { id } = await readJson(await s!.api('/api/runs', { method: 'POST', body: JSON.stringify({ confirm }) }));
+  await waitFor(async () => ((await get(`/api/runs/${id}`)).run.status === 'running' ? null : true));
+  expect((await get('/api/runs')).find((r: any) => r.id === id)).toMatchObject({ groupId: theirs, heldBy: theirs });
+
+  expect((await s!.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 2 }) })).status).toBe(200);
+  const mine = (await get(`/api/calls/${OWN}`)).groupId;
+  expect(mine).not.toBe(theirs);
+  // not left with a prompt that is gone, whose page would say its recordings were deleted
+  const listed = (await get('/api/runs')).find((r: any) => r.id === id);
+  expect(listed).toMatchObject({ groupId: mine, heldBy: mine });
+  expect(listed.groupName).not.toContain('(not recorded here)');
 });
 
 const hasGit = await new Promise<boolean>((resolve) => {

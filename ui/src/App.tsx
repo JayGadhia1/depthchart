@@ -12,7 +12,8 @@ import { Home } from './pages/Home';
 import { Run } from './pages/Run';
 import { Runs } from './pages/Runs';
 import { Status } from './pages/Status';
-import { withRunEvent } from './run';
+import { createRefetcher, withRunEvent, type Refetcher } from './run';
+import { outdatedNotice } from './trust';
 
 type Route =
   | { page: 'home' }
@@ -119,6 +120,12 @@ export function App() {
     });
   }, [tick]);
 
+  // once every call the folder came with is trusted, the start-up notice about them is no longer so
+  const fromRepository = state?.fromRepository;
+  useEffect(() => {
+    if (fromRepository === 0) setNotices((list) => (list.some((n) => outdatedNotice(n.message, 0)) ? list.filter((n) => !outdatedNotice(n.message, 0)) : list));
+  }, [fromRepository, notices.length]);
+
   useEffect(() => {
     let current = true;
     api.groups().then(
@@ -131,18 +138,55 @@ export function App() {
     };
   }, [tick]);
 
-  // the runs list changes when a run starts or ends, not on every answer
+  // The runs list: again at once when a run starts or ends; while one goes, at most once a second
+  // as its answers arrive (its counts of answers, failures and requests sent move), and every 5
+  // seconds while nothing arrives (a replay from the command line sends this page no events).
   const runStatuses = [...runEvents.values()].map((e) => `${e.runId}:${e.status}`).join(' ');
+  const runsFetch = useRef<Refetcher | null>(null);
   useEffect(() => {
     let current = true;
-    api.runs().then(
-      (list) => current && (setRuns(list), setRunsError('')),
-      (err) => current && setRunsError(errorText(err)),
+    const refetch = createRefetcher(() =>
+      api.runs().then(
+        (list) => {
+          if (current) (setRuns(list), setRunsError(''));
+        },
+        (err) => {
+          if (current) setRunsError(errorText(err));
+        },
+      ),
     );
+    runsFetch.current = refetch;
+    refetch.load();
     return () => {
       current = false;
+      refetch.stop();
     };
+  }, []);
+  const firstStatuses = useRef(true);
+  useEffect(() => {
+    // the first fetch is the one above
+    if (firstStatuses.current) {
+      firstStatuses.current = false;
+      return;
+    }
+    runsFetch.current?.final();
   }, [runStatuses]);
+  useEffect(() => {
+    if ([...runEvents.values()].some((e) => e.status === 'running')) runsFetch.current?.poke();
+  }, [runEvents]);
+  // prompts regrouped (trusted, merged, renamed): the prompt that holds each run may be another now
+  const firstTick = useRef(true);
+  useEffect(() => {
+    if (firstTick.current) {
+      firstTick.current = false;
+      return;
+    }
+    runsFetch.current?.poke();
+  }, [tick]);
+  const anyRunning = runs?.some((run) => run.status === 'running') ?? false;
+  useEffect(() => {
+    runsFetch.current?.watch(anyRunning);
+  }, [anyRunning]);
 
   const toggleRecording = async () => {
     if (!state) return;
@@ -172,7 +216,7 @@ export function App() {
           onFind={() => setFinding(true)}
         />
         <main className="main">
-          {route.page === 'home' && <Home state={state} boardKey={boardKey} now={now} />}
+          {route.page === 'home' && <Home state={state} prompts={groups} boardKey={boardKey} now={now} />}
           {route.page === 'group' && (
             <Group
               key={route.id}

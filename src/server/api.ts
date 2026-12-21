@@ -5,7 +5,7 @@ import { InvalidRunRequestError, RunRefusedError, type Engine } from '../replay/
 import type { Keys } from '../replay/keys.js';
 import { isCompareMode } from '../replay/change.js';
 import { loadPriceOverrides, pricedModels } from '../replay/prices.js';
-import { failRun, stillGoing, type RunStore } from '../replay/runs.js';
+import { failRun, refileRuns, stillGoing, type RunStore } from '../replay/runs.js';
 import type { RunFile, Target, TargetProvider } from '../replay/types.js';
 import { buildRunView } from '../replay/view.js';
 import type { AppState, ListedRun, Recording, ServerEvent } from '../shared/types.js';
@@ -369,13 +369,17 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
     // they join this machine's prompts: grouped again, as at start
     const before = grouper.groups().map((group) => group.id);
     await grouper.load(store.stream([]));
+    // their runs follow them into the prompts that hold them now, as at start
+    const scattered = await refileRuns(ctx.runs, grouper);
     for (const id of new Set([...before, ...grouper.groups().map((group) => group.id)])) ctx.board.forgetGroup(id);
     events.emit({ type: 'groups' });
+    if (scattered) events.emit({ type: 'notice', level: 'info', message: scattered });
     events.emit({ type: 'state', state: await ctx.state() });
     return sendJson(res, 200, { sealed });
   }
 
-  if (is('GET', 'status')) return sendJson(res, 200, await ctx.status.report());
+  // with why the recording key is for this session only, as `status --json` says it
+  if (is('GET', 'status')) return sendJson(res, 200, { ...(await ctx.status.report()), keyProblem: ctx.keyProblem() });
   if (is('GET', 'board')) return sendJson(res, 200, { rows: await ctx.board.rows() });
   // the model picker's list: read from the price tables, nothing is asked of a provider
   if (is('GET', 'models')) return sendJson(res, 200, { models: pricedModels(await loadPriceOverrides(ctx.dir)) });

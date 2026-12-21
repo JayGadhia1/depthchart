@@ -42,7 +42,7 @@ import {
   type StarterModel,
 } from '../format';
 import { meterParts } from '../meter';
-import { listCatchUp, missingPrompt, runsOfPrompt } from '../prompt';
+import { listCatchUp, missingPrompt, promptLabel, runsOfPrompt } from '../prompt';
 import { cheaperModel, promptTokens, type Suggestion, type TargetDraft } from '../replay';
 import { useBoard } from '../useBoard';
 import { RunsTable } from './Runs';
@@ -251,7 +251,8 @@ export function Group({
     }
   };
 
-  const name = group?.name ?? 'Prompt';
+  // a prompt of calls the folder came with: its name, then a quiet "not recorded here" after it
+  const { name, notHere } = group ? promptLabel(group) : { name: 'Prompt', notHere: false };
   const tabs = [
     { id: 'models', label: 'Models', count: row ? (row.starter ? 1 : 0) + row.strings.length : undefined, href: groupHref(id) },
     { id: 'calls', label: 'Calls', count: group?.calls, href: groupHref(id, 'calls') },
@@ -263,6 +264,7 @@ export function Group({
       <TopBar
         crumbs={[<a href="#/">Prompts</a>]}
         title={group ? <InlineName groupId={id} name={name} editing={renaming} onEditing={setRenaming} /> : name}
+        meta={notHere && !renaming ? 'not recorded here' : undefined}
         actions={
           <>
             {/* the next step, when there is one, is the screen's one main button */}
@@ -656,16 +658,7 @@ function CallInspector({ groupId, callId, tick }: { groupId: string; callId: str
     <Inspector
       title="Call"
       closeHref={closeHref}
-      actions={
-        kept ? (
-          <span className="t3">Kept as a test case</span>
-        ) : (
-          <Button variant="quiet" onClick={() => setKeeping(true)}>
-            <Icon name="pin" />
-            Keep as test case
-          </Button>
-        )
-      }
+      actions={<KeepAction kept={kept} fromRepository={detail.fromRepository === true} onKeep={() => setKeeping(true)} />}
     >
       {error && <Notice level="error">{error}</Notice>}
       <Props>
@@ -703,6 +696,21 @@ function CallInspector({ groupId, callId, tick }: { groupId: string; callId: str
         </ConfirmDialog>
       )}
     </Inspector>
+  );
+}
+
+/**
+ * The call inspector's action: Keep as test case, or why there is none. A call the folder came
+ * with says it is not recorded here, which is why it cannot be kept (the server refuses it).
+ */
+export function KeepAction({ kept, fromRepository, onKeep }: { kept: boolean; fromRepository: boolean; onKeep: () => void }) {
+  if (kept) return <span className="t3">Kept as a test case</span>;
+  if (fromRepository) return <span className="t3">Not recorded here</span>;
+  return (
+    <Button variant="quiet" onClick={onKeep}>
+      <Icon name="pin" />
+      Keep as test case
+    </Button>
   );
 }
 
