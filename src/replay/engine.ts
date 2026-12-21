@@ -533,7 +533,7 @@ export function createEngine(deps: EngineDeps): Engine {
     const rec = call?.recording;
     if (!call || !rec) return { reason: 'the recorded call could not be read' };
     if (!continues(rec) || rec.response.status >= 400) return { rec, kept: call.kept, notes: [], rebuilt: false };
-    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall);
+    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall, call.kept);
     if (!rebuilt.ok) return { reason: rebuilt.reason };
     return { rec: rebuilt.rec, kept: call.kept || rebuilt.fromKept, notes: rebuilt.notes, rebuilt: true };
   }

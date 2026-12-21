@@ -26,6 +26,8 @@ export function continues(rec: Recording): boolean {
 interface Entry {
   callId: string;
   recordedAt: string;
+  /** A kept case, a file a repository can carry: never an earlier turn of a call recorded here. */
+  kept: boolean;
 }
 
 /** This folder's recorded Responses calls, by the id of their answer and by the ids of its items. */
@@ -51,19 +53,25 @@ export async function indexConversations(calls: CallSummary[], readCall: (id: st
     const stored = await readCall(call.id).catch(() => null);
     const answer = stored?.recording.response.body;
     if (!isObject(answer)) continue;
-    const entry = { callId: call.id, recordedAt: stored!.recording.recordedAt };
+    const entry = { callId: call.id, recordedAt: stored!.recording.recordedAt, kept: stored!.kept };
     add(index.byResponse, answer.id, entry);
     for (const item of Array.isArray(answer.output) ? answer.output : []) if (isObject(item)) add(index.byItem, item.id, entry);
   }
   return index;
 }
 
-/** The newest call that gave this id at or before `before`, other than `self`: a conversation's turns come in order. */
-function latestBefore(entries: Entry[] | undefined, before: string, self: string): Entry | undefined {
+/**
+ * The newest call that gave this id at or before `before`, other than `self`: a conversation's
+ * turns come in order. A call recorded here (`keptAllowed` false) takes its earlier turns from
+ * this folder's recordings only, so a kept case a repository carries can neither supply one nor
+ * hide one behind the same id. A kept call may take them from either, a recording first.
+ */
+function latestBefore(entries: Entry[] | undefined, before: string, self: string, keptAllowed: boolean): Entry | undefined {
   let found: Entry | undefined;
   for (const entry of entries ?? []) {
-    if (entry.callId === self || entry.recordedAt > before) continue;
-    if (!found || entry.recordedAt > found.recordedAt) found = entry;
+    if (entry.callId === self || entry.recordedAt > before || (entry.kept && !keptAllowed)) continue;
+    const better = !found || (found.kept && !entry.kept) || (found.kept === entry.kept && entry.recordedAt > found.recordedAt);
+    if (better) found = entry;
   }
   return found;
 }
@@ -113,6 +121,8 @@ export async function rebuildConversation(
   rec: Recording,
   index: ConversationIndex,
   readCall: (id: string) => Promise<StoredCall | null>,
+  /** The call is itself a kept case; one recorded here takes its earlier turns from recordings only. */
+  kept: boolean,
 ): Promise<Rebuilt> {
   const turns = { count: 0, items: 0, reasoning: false, fromKept: false };
   /** Each earlier call read once, however many times it is referred to. */
@@ -130,7 +140,7 @@ export async function rebuildConversation(
     if (previous != null) {
       const missing = 'it continues an earlier response (previous_response_id) that is not among this folder’s recordings';
       if (!isString(previous)) return missing;
-      const entry = latestBefore(index.byResponse.get(previous), call.recordedAt, call.id);
+      const entry = latestBefore(index.byResponse.get(previous), call.recordedAt, call.id, kept);
       if (!entry) return missing;
       if (seen.has(entry.callId) || depth >= MAX_TURNS) return `the conversation it continues has more than ${MAX_TURNS} turns, or loops back on itself`;
       const earlier = await readOnce(entry.callId);
@@ -157,7 +167,7 @@ export async function rebuildConversation(
       }
       const id = (item as Record<string, unknown>).id;
       const missing = 'it refers to items stored at the provider (item_reference) that are not among this folder’s recordings';
-      const entry = isString(id) ? latestBefore(index.byItem.get(id), call.recordedAt, call.id) : undefined;
+      const entry = isString(id) ? latestBefore(index.byItem.get(id), call.recordedAt, call.id, kept) : undefined;
       const earlier = entry ? await readOnce(entry.callId) : null;
       const answer = earlier?.recording.response.body;
       const found = isObject(answer) && Array.isArray(answer.output) ? answer.output.find((out) => isObject(out) && out.id === id) : undefined;
