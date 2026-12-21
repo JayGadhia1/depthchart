@@ -1366,6 +1366,8 @@ it('start and run take --google-upstream for the app’s replays on Google, warn
   const t = terminal();
   const started = startCommand(['--dir', dir, '--port', String(port), '--no-open', ...(await nowhere()), '--google-upstream', gemini], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
   await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')), 5000);
+  // server.json is written while the server starts; start prints its warnings once it has started
+  await waitFor(() => t.err.includes(warning), 5000);
   expect(t.err).toContain(warning);
   // what the server replays on Google with, as server.json says it (origin and path)
   expect(JSON.parse(await readFile(join(dir, '.depthchart', 'server.json'), 'utf8')).upstreams.google).toBe(gemini);
@@ -1477,6 +1479,8 @@ it('start stops on SIGHUP as on SIGTERM: the server closes and server.json goes'
     const port = await closedPort();
     const started = startCommand(['--dir', dir, '--port', String(port), '--no-open', ...(await nowhere())], t.io, dir, true, { uiDir: FIXTURE_UI_DIR });
     await waitFor(() => existsSync(join(dir, '.depthchart', 'server.json')), 5000);
+    // server.json is written while the server starts; start listens for the signal once it has started
+    await waitFor(() => t.signals.listenerCount(signal) > 0, 5000);
     t.signals.emit(signal);
     expect(await started, signal).toBe(0);
     // one line: apps still pointed at it, by the variables its banner gave, fail until they are unset
