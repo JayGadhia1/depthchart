@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { MAX_PDF_PAGES, pdfPageCount, pdfPages, requestTokens, roughTokens } from '../../src/replay/count.js';
 import { objectStreamPdf, plainPdf } from './pdfs.js';
@@ -28,6 +29,49 @@ describe('pdfPages', () => {
     expect(pdfPageCount(pdf('1 0 obj << /Type /Page >> endobj 5 0 obj << /Type /ObjStm /N 40 /Filter /FlateDecode /Length 3 >> stream\nxyz\nendstream endobj'))).toEqual({ pages: 1, known: false });
     // a filter Depth Chart does not undo
     expect(pdfPageCount(pdf('5 0 obj << /Type /ObjStm /N 40 /Filter /LZWDecode >> stream\nxyz\nendstream endobj')).known).toBe(false);
+  });
+
+  /** How long `fn` takes, in ms. */
+  const timed = <T>(fn: () => T): { value: T; ms: number } => {
+    const started = performance.now();
+    const value = fn();
+    return { value, ms: performance.now() - started };
+  };
+
+  it('stays linear and bounded however many object streams a planted PDF holds (round 2, security review)', () => {
+    // tens of thousands of object streams that are each fine to read: past a few thousand, no count
+    const many = pdf(Array.from({ length: 40_000 }, (_, i) => `${i + 1} 0 obj << /Type /ObjStm /N 1 >> stream\nx\nendstream endobj`).join('\n'));
+    const fine = timed(() => pdfPageCount(many));
+    expect(fine.value.known).toBe(false);
+    expect(fine.ms).toBeLessThan(1000);
+    // markers with no stream after them: each search is bounded, and the first one ends the count
+    const bare = pdf('/Type /ObjStm '.repeat(60_000));
+    const none = timed(() => pdfPageCount(bare));
+    expect(none.value.known).toBe(false);
+    expect(none.ms).toBeLessThan(1000);
+    // with no count, the worst case gives it the most pages
+    for (const planted of [many, bare]) {
+      const counted = requestTokens(inChatPdf(planted), 0, 600);
+      expect(counted).toMatchObject({ pdfs: 1, uncountedPdfs: 1 });
+      expect(counted.ceiling).toBeGreaterThanOrEqual(PDF_CEILING);
+    }
+  });
+
+  it('stops inflating at the first stream that passes the limit, and has no count (round 2, security review)', () => {
+    const bomb = deflateSync(Buffer.alloc(17 * 1024 * 1024));
+    const streams = Array.from({ length: 100 }, (_, i) =>
+      Buffer.concat([Buffer.from(`${i + 1} 0 obj << /Type /ObjStm /N 1 /Filter /FlateDecode /Length ${bomb.length} >> stream\n`, 'latin1'), bomb, Buffer.from('\nendstream endobj\n', 'latin1')]),
+    );
+    // after the bombs, an object stream that would show five more pages: it is never inflated
+    const pages = deflateSync(Buffer.from('<< /Type /Page >>\n'.repeat(5), 'latin1'));
+    const after = Buffer.concat([Buffer.from(`900 0 obj << /Type /ObjStm /N 5 /Filter /FlateDecode /Length ${pages.length} >> stream\n`, 'latin1'), pages, Buffer.from('\nendstream endobj\n', 'latin1')]);
+    const bombs = Buffer.concat([Buffer.from('%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n', 'latin1'), ...streams, after, Buffer.from('%%EOF', 'latin1')]);
+    const result = timed(() => pdfPageCount(bombs));
+    expect(result.value).toEqual({ pages: 1, known: false });
+    expect(result.ms).toBeLessThan(1000);
+    // the real ones still count
+    expect(pdfPageCount(plainPdf(50))).toEqual({ pages: 50, known: true });
+    expect(pdfPageCount(objectStreamPdf(50))).toEqual({ pages: 50, known: true });
   });
 
   it('counts a PDF with no count once, at the expected figure’s one page, and says it has none', () => {

@@ -55,8 +55,17 @@ export const isStoredReasoning = (item: unknown): boolean =>
 
 /** Past this size a PDF's pages are not looked for; the expected figure then counts one page. */
 const MAX_PDF_SCAN_BYTES = 64 * 1024 * 1024;
-/** Past this many bytes inflated from one PDF's object streams, it is not looked through further, and has no count. */
-const MAX_PDF_INFLATED_BYTES = 64 * 1024 * 1024;
+/**
+ * A PDF can come from a file anyone could have written (a kept case, a planted recording), so
+ * reading its object streams stays linear and bounded: past this many bytes inflated, this many
+ * object streams, or this many bytes looked through for their ends, it is not read further, and
+ * has no count (the worst case then gives it the most pages).
+ */
+const MAX_PDF_INFLATED_BYTES = 16 * 1024 * 1024;
+const MAX_OBJECT_STREAMS = 2000;
+const MAX_STREAM_SCAN_BYTES = 128 * 1024 * 1024;
+/** How far from an object-stream marker its object's start, and its `stream` keyword, are looked for. */
+const DICT_WINDOW = 4096;
 
 /** The fields that hold the picture in an image part, by the part's type, in each API format and in a converted request. */
 const IMAGE_FIELDS = new Map([
@@ -202,44 +211,52 @@ export function pdfPageCount(bytes: Buffer): { pages: number; known: boolean } {
   if (bytes.length > MAX_PDF_SCAN_BYTES) return { pages: 0, known: false };
   const text = bytes.toString('latin1');
   let pages = pageObjects(text);
-  let known = true;
+  // anything that cannot be read ends the count: the PDF then has none, so reading on is no use
+  const unknown = () => ({ pages, known: false });
   let budget = MAX_PDF_INFLATED_BYTES;
-  for (const marker of text.matchAll(/\/Type\s*\/ObjStm(?![A-Za-z0-9])/g)) {
-    // the stream's dictionary runs from its object's `n g obj` to the `stream` keyword after it
-    const start = text.lastIndexOf(' obj', marker.index);
-    const keyword = text.indexOf('stream', marker.index);
-    if (start === -1 || keyword === -1) {
-      known = false;
-      continue;
-    }
-    const dict = text.slice(start, keyword);
+  let scanned = 0;
+  let streams = 0;
+  const marker = /\/Type\s*\/ObjStm(?![A-Za-z0-9])/g;
+  for (let found = marker.exec(text); found !== null; found = marker.exec(text)) {
+    streams += 1;
+    if (streams > MAX_OBJECT_STREAMS) return unknown();
+    // the dictionary runs from its object's `n g obj` to the `stream` keyword after it, each looked for close by
+    const before = text.slice(Math.max(0, found.index - DICT_WINDOW), found.index);
+    const objAt = before.lastIndexOf(' obj');
+    const keywordAt = text.slice(found.index, found.index + DICT_WINDOW).indexOf('stream');
+    if (objAt === -1 || keywordAt === -1) return unknown();
+    const keyword = found.index + keywordAt;
+    const dict = before.slice(objAt) + text.slice(found.index, keyword);
     const filter = /\/Filter\s*(\/[A-Za-z0-9]+|\[[^\]]*\])/.exec(dict)?.[1];
-    // not compressed: its objects were read with the rest
-    if (filter === undefined) continue;
-    if (filter.replace(/[[\]\s]/g, '') !== '/FlateDecode' || /\/DecodeParms/.test(dict)) {
-      known = false;
-      continue;
-    }
     let from = keyword + 'stream'.length;
     if (text[from] === '\r') from += 1;
     if (text[from] === '\n') from += 1;
-    const end = text.indexOf('endstream', from);
-    if (end === -1) {
-      known = false;
-      continue;
-    }
     // a length given directly; one given by reference (`n g R`) is not looked up, and the stream ends at endstream
     const length = /\/Length\s+(\d+)(\s+\d+\s+R)?/.exec(dict);
-    const to = length && length[2] === undefined ? Math.min(from + Number(length[1]), end) : end;
-    try {
-      const inflated = inflateSync(bytes.subarray(from, to), { maxOutputLength: budget });
-      budget -= inflated.length;
-      pages += pageObjects(inflated.toString('latin1'));
-    } catch {
-      known = false;
+    let to: number;
+    if (length && length[2] === undefined) to = Math.min(from + Number(length[1]), text.length);
+    else {
+      // each stream's end looked for once, from its start: the next marker is looked for after it
+      to = text.indexOf('endstream', from);
+      scanned += (to === -1 ? text.length : to) - from;
+      if (to === -1 || scanned > MAX_STREAM_SCAN_BYTES) return unknown();
     }
+    marker.lastIndex = Math.max(marker.lastIndex, to);
+    // not compressed: its objects were read with the rest
+    if (filter === undefined) continue;
+    if (filter.replace(/[[\]\s]/g, '') !== '/FlateDecode' || /\/DecodeParms/.test(dict)) return unknown();
+    let inflated: Buffer;
+    try {
+      // a stream that would pass what is left of the limit fails here, and ends the count
+      inflated = inflateSync(bytes.subarray(from, to), { maxOutputLength: budget });
+    } catch {
+      return unknown();
+    }
+    budget -= inflated.length;
+    pages += pageObjects(inflated.toString('latin1'));
+    if (budget <= 0) return unknown();
   }
-  return { pages, known: known && pages > 0 };
+  return { pages, known: pages > 0 };
 }
 
 /**
