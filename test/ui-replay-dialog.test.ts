@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { Estimate } from '../src/shared/types.js';
 import {
+  dialogWords,
   ESTIMATE_TILDE_NOTE,
   estimateCost,
   estimateNotes,
@@ -368,7 +369,9 @@ it('keeps the focus in a key field whose save failed, with the error read out wi
 
 it('keeps the fine print to the billing line and the price line, and the ten minutes to a refused start', async () => {
   const src = await readFile('ui/src/components/ReplayDialog.tsx', 'utf8');
-  expect(src).toContain('<span className="note">Billed to your provider accounts. Nothing is sent until you press Run.</span>');
+  // the line itself is dialogWords' (in the demo, that nothing is billed: test/ui-demo.test.ts)
+  expect(src).toContain('<span className="note">{words.foot}</span>');
+  expect(dialogWords(false).foot).toBe('Billed to your provider accounts. Nothing is sent until you press Run.');
   expect(src).not.toMatch(/within \$\{ESTIMATE_MINUTES\}|minutes\./);
   expect(src).not.toContain('Tokens are counted');
 });

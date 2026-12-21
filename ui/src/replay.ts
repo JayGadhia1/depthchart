@@ -312,6 +312,8 @@ function names(perTarget: PerTarget[], starter: StarterModel | null = null): (t:
  */
 function priceSource(t: PerTarget): { where: string; label: string | null } | null {
   if (!t.price) return null;
+  // said apart, in priceSentences: the demo's prices are no real model's
+  if (t.price.source === 'demo') return null;
   if (t.price.source === 'bundled') return { where: 'Depth Chart’s table', label: dayText(t.price.asOf) };
   const label = t.priceCheck === 'unchecked' ? 'not checked' : t.priceCheck === 'lower' ? 'lower than Depth Chart’s price' : null;
   return { where: 'depthchart/prices.json', label };
@@ -330,11 +332,15 @@ function priceSentences(estimate: Estimate, starter: StarterModel | null = null)
   // "…, not checked, for a" when the sources differ; "…, not checked." when there is one
   const named = [...sources].map(([name, models]) => (sources.size === 1 ? name.replace(/,$/, '') : `${name} for ${joinNames(models)}`));
   const unpriced = estimate.perTarget.filter((t) => t.costUsd === null).map(model);
+  const madeUp = estimate.perTarget.some((t) => t.price?.source === 'demo');
   return {
-    sources: named.length > 0 ? `Prices from ${named.join('; ')}.` : '',
+    sources: [...(madeUp ? [DEMO_PRICES_NOTE] : []), ...(named.length > 0 ? [`Prices from ${named.join('; ')}.`] : [])].join(' '),
     unpriced: unpriced.length > 0 ? `None on file for ${joinNames(unpriced)}: add it to depthchart/prices.json.` : '',
   };
 }
+
+/** Under a demo estimate, in sight: its prices are made up, so its figures are no real model's. */
+export const DEMO_PRICES_NOTE = 'Prices made up for the demo: not what any real model costs.';
 
 /** Where the estimate's prices came from, each source named once (with its models, when there are several), and the models that have none. */
 export function priceSources(estimate: Estimate): string {
@@ -410,7 +416,8 @@ export interface EstimateNoteLines {
 export function estimateNotes(estimate: Estimate, starter: StarterModel | null = null): EstimateNoteLines {
   const { perTarget } = estimate;
   const { sources, unpriced } = priceSentences(estimate, starter);
-  const untrusted = perTarget.some((t) => t.priceCheck === 'unchecked' || t.priceCheck === 'lower');
+  // a made-up price is kept in sight too: a figure from it must never pass for a real one
+  const untrusted = perTarget.some((t) => t.priceCheck === 'unchecked' || t.priceCheck === 'lower' || t.price?.source === 'demo');
   const worst = worstCase(perTarget, starter);
   const tilde = perTarget.some((t) => t.estimated && t.costUsd !== null);
   const shown = [
@@ -505,6 +512,7 @@ export function perMillion(price: { inputPerMTok: number; outputPerMTok: number 
 
 /** Where a price came from, for its title. */
 export function priceOrigin(price: PricedModel): string {
+  if (price.source === 'demo') return 'Per million tokens, made up for the demo';
   if (price.source === 'bundled') return `Per million tokens, Depth Chart’s table, ${dayText(price.asOf)}`;
   const check = price.priceCheck === 'unchecked' ? ', not checked' : price.priceCheck === 'lower' ? ', lower than Depth Chart’s price' : '';
   return `Per million tokens, from depthchart/prices.json${check}`;
@@ -576,8 +584,16 @@ const cheapest = (a: Suggestion, b: Suggestion) =>
  * The models to offer for what was typed: those with a price whose id holds it (any case),
  * grouped by provider, the starter's provider first, each group cheapest first, with what this
  * prompt's calls (`tokens`) would cost on each against the starter. Nothing is asked of a provider.
+ * `listedOnly` (the demo, which replays on its own models alone): nothing else is offered, neither
+ * what was typed nor a provider whose ids must be typed.
  */
-export function suggestModels(query: string, models: readonly PricedModel[], tokens: PromptTokens | null, starter: StarterModel | null): Suggestions {
+export function suggestModels(
+  query: string,
+  models: readonly PricedModel[],
+  tokens: PromptTokens | null,
+  starter: StarterModel | null,
+  { listedOnly = false }: { listedOnly?: boolean } = {},
+): Suggestions {
   const typed = query.trim();
   const needle = typed.toLowerCase();
   const starterPrice = starter ? models.find((m) => isAgain(m, starter)) : undefined;
@@ -586,11 +602,22 @@ export function suggestModels(query: string, models: readonly PricedModel[], tok
   const groups = order
     .map((provider) => ({ provider, items: found.filter((m) => m.provider === provider).map((m) => suggestion(m, tokens, starter, starterPrice)).sort(cheapest) }))
     .filter((group) => group.items.length > 0);
+  if (listedOnly) return { groups, asTyped: null, unpriced: [] };
   return {
     groups,
     asTyped: typed !== '' && !models.some((m) => m.model === typed) ? typed : null,
     unpriced: typed === '' ? PROVIDERS.filter((p) => !models.some((m) => m.provider === p)) : [],
   };
+}
+
+/** In the demo, where its requests go and with which key, in place of each provider's key. `host` is the fake provider's. */
+export const demoKeysLine = (host: string): string => `Every request goes to the demo’s fake provider on ${host}, with a made-up key.`;
+
+/** What the replay dialog says under its title and beside its buttons: in the demo, that its models are fake and nothing is billed. */
+export function dialogWords(demo: boolean): { sub: string; foot: string } {
+  return demo
+    ? { sub: 'Each call is sent again to the demo’s fake models below.', foot: 'Fake models, made-up prices: nothing is billed. Nothing is sent until you press Run.' }
+    : { sub: 'Each call is sent again to the models below, with your own keys.', foot: 'Billed to your provider accounts. Nothing is sent until you press Run.' };
 }
 
 /**

@@ -15,6 +15,7 @@ The design is a tool, not a page. It follows what Obsidian, Linear and Braintrus
 - **A run while it goes.** The top bar counts the answers, the failures and the requests sent ("3 of 10 answers, 1 failed · 5 sent"), and so does the run's row in the list of runs; both move as answers arrive. A finished run drops the requests sent.
 - **The baseline.** The starter replayed on itself ("again") sits right under the starter in the Models tab, unranked, its words in `--text-2` with a stronger hairline (`--line-2`) under it: the line the other models are read against. In the run grid it is the second column.
 - **One main button.** At most one per screen. On a prompt nothing has been replayed on, the next step's "Replay on …" in row 2 is the main button, and the top bar's Replay becomes an ordinary one.
+- **The demo says so.** In `depthchart demo` (and `pnpm demo:fake`) a row 28 px tall runs across the top of the frame, above the sidebar and every page, in `--side` under a `--line-2` hairline: "**Demo:** fake models, made-up prices", 12 px, centred. It cannot be closed, so no screenshot of the demo passes for real results. Its prices read "made up for the demo" in the model picker and beside a run's cost, and "Prices made up for the demo: not what any real model costs." stays in sight under the estimate.
 - **The plainer answer.** Where this file and the components do not cover a case, use a row, a line of text or a hairline.
 
 ## The mark

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppState, GroupSummary, ListedRun, RunEvent } from '../../src/shared/types';
 import { api, subscribe } from './api';
+import { cx } from './components/cx';
+import { DemoBar } from './components/DemoBar';
 import { GoTo } from './components/GoTo';
 import { isGoToShortcut } from './goto';
 import { NoticesContext, type NoticeItem } from './components/Notices';
@@ -202,7 +204,8 @@ export function App() {
 
   return (
     <NoticesContext.Provider value={{ notices, dismiss }}>
-      <div className="app">
+      <div className={cx('app', state?.demo && 'demo')}>
+        {state?.demo && <DemoBar />}
         <Sidebar
           dir={state?.dir ?? null}
           nav={NAV}

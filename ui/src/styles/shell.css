@@ -63,6 +63,14 @@
 .rec-toggle { display: inline-flex; align-items: center; gap: 6px; height: 20px; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; font-size: inherit; cursor: pointer; }
 .rec-toggle:hover { background: var(--hover); } .rec-toggle:hover b { color: var(--text); }
 
+/* ---------- the demo ---------- */
+/* Across the top of every page in the demo, above the sidebar and the page: its models are fake and its prices made up. */
+.demo-bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 16px; border-bottom: 1px solid var(--line-2); background: var(--side); color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.demo-bar b { font-weight: 600; color: var(--text); }
+.app.demo { grid-template-rows: 28px minmax(0, 1fr) 24px; }
+.app.demo > .side, .app.demo > .main { grid-row: 2; }
+.app.demo > .status { grid-row: 3; }
+
 /* ---------- small screens ---------- */
 @media (max-width: 900px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) 24px; height: auto; min-height: 100vh; }
@@ -70,6 +78,8 @@
   .side .sec, .side .find, .side .prompt-row:not(.on), .side .run-row { display: none; }
   .side-nav { flex-direction: row; }
   .main { grid-row: 2; } .status { grid-row: 3; } .body { flex-direction: column; } .insp { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .app.demo { grid-template-rows: 28px auto minmax(0, 1fr) 24px; }
+  .app.demo > .side { grid-row: 2; } .app.demo > .main { grid-row: 3; } .app.demo > .status { grid-row: 4; }
   /* a top bar with more than fits scrolls inside itself, never the page */
   .top { overflow-x: auto; } .top > * { flex-shrink: 0; } .top .crumb { flex-shrink: 1; }
   .pane { overflow-x: auto; }
