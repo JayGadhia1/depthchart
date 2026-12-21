@@ -224,9 +224,12 @@ export function parseDemoArgs(argv: string[], cwd: string): DemoOptions {
     parseArgs({ args: argv, strict: true, allowPositionals: true, options: { ...PORT, ...DIR, 'no-open': { type: 'boolean' }, ...HELP } }),
   );
   if (positionals.length > 0) throw new CliUsageError(`Unexpected argument: ${shown(positionals[0])}`);
+  const port = values.port === undefined ? null : portOf(values.port);
+  // an app set up for a real Depth Chart would send its calls, key and all, to the demo
+  if (port === DEFAULT_PORT) throw new CliUsageError(`The demo will not use port ${DEFAULT_PORT}, where apps look for a real Depth Chart. Choose another with --port, or leave it out.`);
   return {
     dir: values.dir === undefined ? null : dirOf(values.dir, cwd),
-    port: values.port === undefined ? null : portOf(values.port),
+    port,
     open: values['no-open'] !== true,
     help: values.help === true,
   };

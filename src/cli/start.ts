@@ -33,7 +33,9 @@ export function uiDir(): { path: string; built: boolean } {
   return { path: found ?? candidates[0], built: found !== undefined };
 }
 
-export const alreadyRunning = (url: string) => new AlreadyRunningError(url).message;
+/** What a start says when the folder already has its server: the demo's says it is the demo. */
+export const alreadyRunning = (url: string, demo = false) =>
+  demo ? `The Depth Chart demo is already running for this folder at ${url}.` : new AlreadyRunningError(url).message;
 
 /**
  * Said once Depth Chart has stopped: an app still pointed at it, by the variables the banner gave,
@@ -101,7 +103,7 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
 
   const running = await serverAfterClose(opts.dir, io);
   if (running) {
-    io.err(alreadyRunning(running.url));
+    io.err(alreadyRunning(running.url, running.demo === true));
     return 1;
   }
   const ui = settings.uiDir === undefined ? uiDir() : { path: settings.uiDir, built: true };

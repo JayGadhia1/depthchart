@@ -3,6 +3,8 @@
 // With no DEPTHCHART_DEMO_*_MODEL variable set this is the fake demo: a placeholder key
 // and model, sent only to this machine, and your real API keys are never read. Naming a
 // model switches that provider to your real key.
+// the demo's made-up key, the one a Depth Chart in demo mode answers
+import { DEMO_KEY } from '../../../src/demo/settings.js';
 import type { DemoConfig } from './run.js';
 
 const DEFAULT_OPENAI = 'http://127.0.0.1:4664/openai/v1';
@@ -75,8 +77,8 @@ export function configFrom(env: NodeJS.ProcessEnv): Config {
     notes,
     openaiBaseUrl: address('OPENAI_BASE_URL', DEFAULT_OPENAI),
     anthropicBaseUrl: address('ANTHROPIC_BASE_URL', DEFAULT_ANTHROPIC),
-    openaiKey: real ? (env.OPENAI_API_KEY ?? 'unused') : 'fake-key',
-    anthropicKey: real ? (env.ANTHROPIC_API_KEY ?? 'unused') : 'fake-key',
+    openaiKey: real ? (env.OPENAI_API_KEY ?? 'unused') : DEMO_KEY,
+    anthropicKey: real ? (env.ANTHROPIC_API_KEY ?? 'unused') : DEMO_KEY,
     openaiModel: real ? openaiModel : 'fake-small',
     anthropicModel: real ? anthropicModel : 'fake-small',
   };

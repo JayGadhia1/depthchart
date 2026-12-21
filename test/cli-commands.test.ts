@@ -141,6 +141,7 @@ it('status --json reads a folder with recordings while no server runs', async ()
     dir: s.dir,
     running: false,
     url: null,
+    demo: false,
     storage: { recordings: 3, kept: 1, fromRepository: 0, groups: 1, runs: 0, bytes: expect.any(Number) },
     skipped: 0,
     keyProblem: null,

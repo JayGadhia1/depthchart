@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { DEMO_PRICES } from '../../src/demo/prices.js';
+import { DEMO_KEY } from '../../src/demo/settings.js';
 import { PRICES_FILE } from '../../src/replay/prices.js';
 import { post, readJson, startStack, tmpDir, waitFor, type Stack } from '../helpers.js';
 
@@ -17,7 +18,7 @@ afterEach(async () => {
 });
 
 async function demoStack(dir?: string): Promise<Stack> {
-  s = await startStack({ demo: { prices: DEMO_PRICES }, ...(dir && { dir }) });
+  s = await startStack({ demo: { prices: DEMO_PRICES, key: DEMO_KEY }, ...(dir && { dir }) });
   return s;
 }
 
@@ -32,7 +33,7 @@ async function recorded(): Promise<string> {
     const res = await post(
       `${s!.openaiUrl}/chat/completions`,
       { model: 'fake-small', messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: `INVOICE ${n}` }] },
-      { authorization: 'Bearer fake-key-for-a-test-only' },
+      { authorization: `Bearer ${DEMO_KEY}` },
     );
     expect(res.status).toBe(200);
   }
@@ -100,7 +101,7 @@ it('refuses to estimate a replay on a model that is not one of the demo’s, so 
     expect(refused.status, target.model).toBe(400);
     expect(refused.body.error).toBe(`The demo replays on its own fake models only, and ${target.provider}:${target.model} is not one of them.`);
   }
-  expect(s!.fake.seen.filter((req) => req.headers.authorization !== 'Bearer fake-key-for-a-test-only')).toEqual([]);
+  expect(s!.fake.seen.filter((req) => req.headers.authorization !== `Bearer ${DEMO_KEY}`)).toEqual([]);
 });
 
 it('prices the run’s answers and the prompt’s board with the demo’s prices too', async () => {
@@ -120,4 +121,50 @@ it('prices the run’s answers and the prompt’s board with the demo’s prices
   const [row] = (await api('/api/board')).body.rows;
   expect(row.starter.costPer1k).toBeGreaterThan(0);
   expect(row.strings[0].costPer1k).toBeGreaterThan(0);
+});
+
+// ---- an app pointed at the demo by mistake
+
+const DEMO_ONLY = 'This is the Depth Chart demo: it answers only its own sample calls, on fake models.';
+
+it('answers a call with any other key, or on any other model, with an error the SDKs show, sending and recording nothing', async () => {
+  await demoStack();
+  const openai = (body: unknown, headers: Record<string, string>) => post(`${s!.openaiUrl}/chat/completions`, body, headers);
+  const anthropic = (body: unknown, headers: Record<string, string>) => post(`${s!.anthropicUrl}/v1/messages`, body, { 'anthropic-version': '2023-06-01', ...headers });
+  const chat = (model: string) => ({ model, messages: [{ role: 'user', content: 'A real app’s question' }] });
+  const message = (model: string) => ({ model, max_tokens: 9, messages: [{ role: 'user', content: 'A real app’s question' }] });
+
+  // a real key, on a demo model and on a real one: 401, in each provider's own shape
+  for (const res of [await openai(chat('fake-small'), { authorization: 'Bearer sk-proj-a-real-looking-key-0000' }), await openai(chat('gpt-5'), { authorization: 'Bearer sk-proj-a-real-looking-key-0000' })]) {
+    expect(res.status).toBe(401);
+    expect(await readJson(res)).toEqual({ error: { message: DEMO_ONLY, type: 'invalid_request_error', code: 'depthchart_demo' } });
+  }
+  const anthropicKeyed = await anthropic(message('fake-small'), { 'x-api-key': 'sk-ant-a-real-looking-key-0000' });
+  expect(anthropicKeyed.status).toBe(401);
+  expect(await readJson(anthropicKeyed)).toEqual({ type: 'error', error: { type: 'authentication_error', message: DEMO_ONLY } });
+  // no key at all
+  expect((await openai(chat('fake-small'), {})).status).toBe(401);
+  // the demo's key on a model that is not the demo's: 400
+  const realModel = await openai(chat('gpt-5'), { authorization: `Bearer ${DEMO_KEY}` });
+  expect(realModel.status).toBe(400);
+  expect(await readJson(realModel)).toEqual({ error: { message: DEMO_ONLY, type: 'invalid_request_error', code: 'depthchart_demo' } });
+  const anthropicModel = await anthropic(message('claude-opus-5-5'), { 'x-api-key': DEMO_KEY });
+  expect(anthropicModel.status).toBe(400);
+  expect(await readJson(anthropicModel)).toEqual({ type: 'error', error: { type: 'invalid_request_error', message: DEMO_ONLY } });
+  // a body that is not JSON, and a request that names no model
+  expect((await post(`${s!.openaiUrl}/chat/completions`, 'not json', { authorization: `Bearer ${DEMO_KEY}` })).status).toBe(400);
+  expect((await fetch(`${s!.openaiUrl}/models`, { headers: { authorization: `Bearer ${DEMO_KEY}` } })).status).toBe(400);
+
+  // none of it reached the fake, and none of it was recorded
+  expect(s!.fake.seen).toEqual([]);
+  expect((await api('/api/groups')).body).toEqual([]);
+  // the demo's own call goes through
+  expect((await openai(chat('fake-small'), { authorization: `Bearer ${DEMO_KEY}` })).status).toBe(200);
+  expect((await anthropic(message('fake-terse'), { 'x-api-key': DEMO_KEY })).status).toBe(200);
+});
+
+it('lets every call through as before in a server that is not the demo', async () => {
+  s = await startStack();
+  const res = await post(`${s.openaiUrl}/chat/completions`, { model: 'gpt-5', messages: [{ role: 'user', content: 'Hi' }] }, { authorization: 'Bearer sk-proj-any-key' });
+  expect(res.status).toBe(200);
 });

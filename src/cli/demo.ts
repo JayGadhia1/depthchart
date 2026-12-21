@@ -142,7 +142,7 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
   }
   const running = await serverAfterClose(dir, io);
   if (running) {
-    io.err(alreadyRunning(running.url));
+    io.err(alreadyRunning(running.url, running.demo === true));
     await giveUp();
     return 1;
   }
@@ -161,7 +161,7 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
       uiDir: ui.path,
       // none of the environment: the demo's made-up key is set for the session below
       env: {},
-      demo: { prices: DEMO_PRICES },
+      demo: { prices: DEMO_PRICES, key: DEMO_KEY },
       onProblem: (line) => io.err(shown(line)),
     });
   } catch (err) {

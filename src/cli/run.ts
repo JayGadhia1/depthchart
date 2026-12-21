@@ -59,6 +59,9 @@ export const NAMING_HINT = 'To name a prompt yourself, send the header x-depthch
 const ANOTHER_RUN =
   'Another `depthchart run` is recording in this folder. Start a shared server with `depthchart start`, then run both commands.';
 
+/** Its upstreams are the demo's fake provider: an app's calls, and its key, are not for it. */
+export const DEMO_RUNNING = 'A Depth Chart demo is running for this folder, with fake models. Stop it first, or run your app elsewhere.';
+
 /**
  * How long after a SIGINT in a terminal the command is given to end before it is passed the SIGINT
  * itself. Long enough for a graceful shutdown that follows a Ctrl+C, so it does not get a second one.
@@ -299,6 +302,10 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   let own: RunningServer | null = null;
   // a server that is closing is waited for: attached to, it would answer 503 to every call
   const running = await serverAfterClose(opts.dir, io);
+  if (running?.demo) {
+    io.err(DEMO_RUNNING);
+    return 2;
+  }
   // that server closes when its own command ends, and this command's calls would then fail
   if (running?.temporary) {
     io.err(ANOTHER_RUN);
@@ -324,7 +331,12 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
         return 2;
       }
       // that server answered /healthz for this folder: it is the folder's own
-      refuseWhatItCannotTake(opts, env, (await runningServer(opts.dir)) ?? { url: err.url });
+      const meanwhile = await runningServer(opts.dir);
+      if (meanwhile?.demo) {
+        io.err(DEMO_RUNNING);
+        return 2;
+      }
+      refuseWhatItCannotTake(opts, env, meanwhile ?? { url: err.url });
       url = err.url;
     }
     if (own) {

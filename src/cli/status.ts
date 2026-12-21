@@ -6,7 +6,8 @@ import { trustRefusal } from '../store/tracked.js';
 import type { StatusInfo } from '../shared/types.js';
 import { VERSION } from '../version.js';
 import { parseFolderArgs, requireFolder } from './args.js';
-import { nothingRecorded, readFolder, runningAt } from './folder.js';
+import { runningServer } from '../server/instance.js';
+import { nothingRecorded, readFolder } from './folder.js';
 import { helpFor } from './help.js';
 import { plural, safeJson, shown, size, table, type CliIo } from './io.js';
 
@@ -16,6 +17,8 @@ export interface StatusReport {
   dir: string;
   running: boolean;
   url: string | null;
+  /** The server running is `depthchart demo`'s, whose models are fake. */
+  demo: boolean;
   storage: StatusInfo['storage'];
   /** Files in the folder that could not be read. */
   skipped: number;
@@ -30,7 +33,8 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
     return 0;
   }
   requireFolder(opts.dir);
-  const url = await runningAt(opts.dir);
+  const server = await runningServer(opts.dir);
+  const url = server?.url ?? null;
   const folder = await readFolder(opts.dir);
   // on stderr, so that --json keeps stdout to the report; a refused prices file is said even
   // before anything is recorded, as it is committed with the project
@@ -41,6 +45,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
     dir: opts.dir,
     running: url !== null,
     url,
+    demo: server?.demo === true,
     storage: { recordings: 0, kept: 0, fromRepository: 0, groups: 0, runs: 0, bytes: 0 },
     skipped: 0,
     keyProblem: sealerFor(opts.dir).problem(),
@@ -66,7 +71,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
   const { recordings, kept, fromRepository, groups, runs, bytes } = report.storage;
   const rows = [
     ['Folder:', shown(opts.dir)],
-    ['Server:', url ? `running at ${url}` : 'not running'],
+    ['Server:', url ? `running at ${url}${server?.demo ? ', the demo with fake models' : ''}` : 'not running'],
   ];
   if (folder) {
     rows.push(

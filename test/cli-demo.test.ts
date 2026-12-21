@@ -426,6 +426,39 @@ it('refuses a .depthchart that is a link, writing nothing through it', async () 
   expect(await readdir(elsewhere)).toEqual([]);
 });
 
+it('says it is the demo in server.json, and run, status and a second start say so too; run will not lean on it', async () => {
+  const dir = await tmpDir();
+  const t = terminal();
+  const at = await started(t, demoCommand(['--no-open', '--dir', dir], t.io, dir, settings().settings));
+  expect(JSON.parse(await readFile(join(dir, '.depthchart', 'server.json'), 'utf8'))).toMatchObject({ demo: true, url: at.url });
+
+  const ran = join(await tmpDir(), 'ran');
+  const run = terminal({ OPENAI_API_KEY: 'sk-proj-a-real-key-0000000000' });
+  expect(await main(['run', '--dir', dir, '--', process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(ran)}, 'ran')`], run.io)).toBe(2);
+  expect(run.err).toEqual(['A Depth Chart demo is running for this folder, with fake models. Stop it first, or run your app elsewhere.']);
+  await expect(readFile(ran)).rejects.toThrow();
+
+  const status = terminal();
+  expect(await main(['status', '--dir', dir], status.io)).toBe(0);
+  expect(status.out.join('\n')).toContain(`Server:      running at ${at.url}, the demo with fake models`);
+  const json = terminal();
+  expect(await main(['status', '--dir', dir, '--json'], json.io)).toBe(0);
+  expect(JSON.parse(json.out.join('\n'))).toMatchObject({ running: true, url: at.url, demo: true });
+
+  const second = terminal();
+  expect(await main(['start', '--dir', dir, '--no-open', '--port', '4729'], second.io)).toBe(1);
+  expect(second.err).toEqual([`The Depth Chart demo is already running for this folder at ${at.url}.`]);
+
+  t.signals.emit('SIGINT');
+  expect(await at.run).toBe(0);
+}, 30_000);
+
+it('refuses port 4664, where apps look for a real Depth Chart', async () => {
+  const t = terminal();
+  expect(await main(['demo', '--port', '4664', '--no-open'], t.io)).toBe(2);
+  expect(t.err[0]).toBe('The demo will not use port 4664, where apps look for a real Depth Chart. Choose another with --port, or leave it out.');
+});
+
 it('gives its server none of the environment, only the demo’s made-up key', async () => {
   const src = await readFile('src/cli/demo.ts', 'utf8');
   const call = src.slice(src.indexOf('server = await startServer({'), src.indexOf('});', src.indexOf('server = await startServer({')));

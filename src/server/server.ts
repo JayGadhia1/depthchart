@@ -79,9 +79,11 @@ export interface ServerOptions {
   /**
    * The no-cost demo (`depthchart demo`, `pnpm demo:fake`), whose upstreams are all the fake
    * provider: its own made-up prices in place of any the folder holds, replays on those models
-   * alone, and the app says on every page that it is the demo.
+   * alone, and the app says on every page that it is the demo. Its proxy answers only calls with
+   * its made-up `key` on its own models: anything else is an app pointed at it by mistake, and gets
+   * an error saying so, sent nowhere and recorded nowhere. server.json says it is the demo.
    */
-  demo?: { prices: Record<string, Price> };
+  demo?: { prices: Record<string, Price>; key: string };
 }
 
 export interface RunningServer {
@@ -120,6 +122,35 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+/** What the demo answers a call that is not its own: an app pointed at it by mistake. */
+export const DEMO_ONLY = 'This is the Depth Chart demo: it answers only its own sample calls, on fake models.';
+
+/**
+ * In the demo, the answer to a call that does not carry its made-up key alone, or does not name one
+ * of its fake models: 401 or 400, in the provider's own shape, so that the app's SDK shows it.
+ * Null for the demo's own calls.
+ */
+function notTheDemos(
+  demo: NonNullable<ServerOptions['demo']>,
+  provider: Route['provider'],
+  call: { headers: IncomingMessage['headers']; body: Buffer },
+): { status: number; body: unknown } | null {
+  const given = [call.headers.authorization, call.headers['x-api-key']].flatMap((value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]));
+  const keyed = given.length > 0 && given.every((value) => value.replace(/^Bearer\s+/i, '') === demo.key);
+  let model: unknown;
+  try {
+    model = (JSON.parse(call.body.toString('utf8')) as { model?: unknown } | null)?.model;
+  } catch {
+    model = undefined;
+  }
+  if (keyed && typeof model === 'string' && Object.hasOwn(demo.prices, `${provider}:${model}`)) return null;
+  const body =
+    provider === 'anthropic'
+      ? { type: 'error', error: { type: keyed ? 'invalid_request_error' : 'authentication_error', message: DEMO_ONLY } }
+      : { error: { message: DEMO_ONLY, type: 'invalid_request_error', code: 'depthchart_demo' } };
+  return { status: keyed ? 400 : 401, body };
+}
 
 function parseUpstream(value: string, label: string): URL {
   let url: URL;
@@ -501,7 +532,7 @@ async function serveFolder(
         // the provider's answer reaches the app with the provider's headers only
         res.removeHeader(CORP.name);
         try {
-          forward(req, res, { route: match.route, rest, search }, { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record });
+          forward(req, res, { route: match.route, rest, search }, { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record, ...(demo && { refuse: (call) => notTheDemos(demo, match.route.provider, call) }) });
         } catch (err) {
           if (!(err instanceof UpstreamEscapeError)) throw err;
           res.setHeader(CORP.name, CORP.value);
@@ -546,6 +577,7 @@ async function serveFolder(
     version: VERSION,
     startedAt: startedAt.toISOString(),
     temporary: opts.temporary === true,
+    ...(demo && { demo: true }),
     // so that `run` can tell an address it is handed from the one this server forwards (or replays on Google) to
     upstreams: {
       openai: safeUpstream(openaiUpstream),

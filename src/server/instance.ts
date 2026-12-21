@@ -30,6 +30,8 @@ export interface InstanceFile {
   startedAt: string;
   /** Started by `run` for as long as its command runs, rather than by `start`. */
   temporary: boolean;
+  /** `depthchart demo`: its upstreams are the demo's fake provider, so no app is to lean on it. Set only when true. */
+  demo?: true;
   /**
    * Where it forwards each provider's calls, and where its replays on Google go: origin and path,
    * never a credential. Missing from files older builds wrote; `google`, from those before 0.3.0.
@@ -65,7 +67,7 @@ export async function readInstance(dir: string): Promise<InstanceFile | null> {
     return null;
   }
   if (!isObject(parsed)) return null;
-  const { pid, port, url, version, startedAt, temporary, upstreams } = parsed;
+  const { pid, port, url, version, startedAt, temporary, upstreams, demo } = parsed;
   if (!isPid(pid) || !isPort(port) || typeof url !== 'string' || typeof version !== 'string' || typeof startedAt !== 'string') return null;
   const known = isObject(upstreams) && typeof upstreams.openai === 'string' && typeof upstreams.anthropic === 'string';
   return {
@@ -75,6 +77,7 @@ export async function readInstance(dir: string): Promise<InstanceFile | null> {
     version,
     startedAt,
     temporary: temporary === true,
+    ...(demo === true && { demo: true as const }),
     ...(known && {
       upstreams: {
         openai: upstreams.openai as string,

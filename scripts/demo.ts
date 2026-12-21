@@ -70,7 +70,7 @@ export function demoServerOptions(argv: string[], fake: FakeAddresses, cwd: stri
       // none of the environment: a real key may be in it. The demo's keys come in setDemoKeys.
       env: {},
       // the app says it is the demo, and offers its fake models at their made-up prices alone
-      demo: { prices: DEMO_PRICES },
+      demo: { prices: DEMO_PRICES, key: DEMO_KEY },
     },
     open: values['no-open'] !== true,
   };

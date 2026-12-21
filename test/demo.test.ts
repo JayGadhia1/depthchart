@@ -140,7 +140,7 @@ it('pnpm demo:fake starts Depth Chart on the sample app’s folder with every up
     // no environment at all: the demo's keys are set for the session once it listens
     env: {},
     // the app says it is the demo, and offers its fake models at their made-up prices alone
-    demo: { prices: DEMO_PRICES },
+    demo: { prices: DEMO_PRICES, key: DEMO_KEY },
   });
   expect(open).toBe(false);
   expect(demoServerOptions([], fake, '/repo')).toMatchObject({ options: { port: 4664 }, open: true });
@@ -187,7 +187,8 @@ it('the demo’s server replays on OpenAI, Anthropic and Google, all at the fake
   const asked = await post(
     `${app.url}/openai/v1/chat/completions`,
     { model: 'fake-small', response_format: { type: 'json_object' }, messages: [{ role: 'system', content: EXTRACT_SYSTEM }, { role: 'user', content: 'INVOICE 1' }] },
-    { authorization: 'Bearer app-key' },
+    // the demo's own key: its server answers no other
+    { authorization: `Bearer ${DEMO_KEY}` },
   );
   expect(asked.status).toBe(200);
   const [group] = await waitFor(async () => {
@@ -212,7 +213,8 @@ it('the demo’s server replays on OpenAI, Anthropic and Google, all at the fake
   // the broken JSON shows as flagged
   expect(view.targets[0]).toMatchObject({ flagged: 1 });
 
-  const replayed = fake.seen.filter((r) => r.headers.authorization !== 'Bearer app-key');
+  // all but the recorded call
+  const replayed = fake.seen.slice(1);
   expect(replayed.map((r) => r.url).sort()).toEqual(['/v1/chat/completions', '/v1/messages', '/v1beta/models/fake-terse:generateContent']);
   for (const req of replayed) {
     const sent = String(req.headers['x-goog-api-key'] ?? req.headers['x-api-key'] ?? req.headers.authorization);
@@ -328,8 +330,8 @@ it('the sample app in fake mode sends only to this machine, with a placeholder k
   const fake = configFrom({ ...PLANTED });
   expect(fake).toMatchObject({
     real: false,
-    openaiKey: 'fake-key',
-    anthropicKey: 'fake-key',
+    openaiKey: DEMO_KEY,
+    anthropicKey: DEMO_KEY,
     openaiModel: 'fake-small',
     anthropicModel: 'fake-small',
     // the shell's addresses are another machine's, so they are not used
