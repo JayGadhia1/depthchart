@@ -1,10 +1,12 @@
 // A fake OpenAI + Anthropic + Google server. Every test and every automated
 // worker talks to this instead of a real provider, so nothing here costs money.
+// `depthchart demo` ships it: it listens on 127.0.0.1 only, and there keeps no request.
 import { createHash } from 'node:crypto';
 import http, { type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { constants as zlibConstants, createGzip, gzipSync } from 'node:zlib';
-import type { EndpointKind } from '../../src/shared/types.js';
+import { isAllowedHost, isFromBrowser } from '../server/security.js';
+import type { EndpointKind } from '../shared/types.js';
 
 /** Google is only ever a replay target, so it is a kind of the fake, not of a recording. */
 export type FakeKind = EndpointKind | 'google.generateContent';
@@ -21,6 +23,19 @@ export interface FakeProviderOptions {
   demoLatency?: boolean;
   /** The port to listen on; a free one when left out. */
   port?: number;
+  /**
+   * Keep each request in `seen`, headers and all, for a test to read: on unless set to false.
+   * The demo sets it to false, so the fake holds no key that reaches it.
+   */
+  remember?: boolean;
+  /**
+   * The behaviours only tests ask for, by a model's name: fake-hang never answers, fake-leak-key
+   * quotes the key back, fake-fail-500 fails, and so on, and any name is answered. Tests set it
+   * (test/fakes.ts); the demo never does, and then only the demo's own models are answered.
+   */
+  testSwitches?: boolean;
+  /** The longest request body read; MAX_BODY_BYTES unless replaced (tests). */
+  maxBodyBytes?: number;
 }
 
 export interface SeenRequest {
@@ -423,14 +438,34 @@ function errorBody(kind: FakeKind, status: number, message: string, type: string
   return { error: { message, type } };
 }
 
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
+/** The most of a request body the fake reads: anything longer is answered 413, and not kept. */
+export const MAX_BODY_BYTES = 25 * 1024 * 1024;
+
+class TooLargeError extends Error {}
+
+/** The request's body, or a TooLargeError once it passes `max` bytes: what comes after is not kept. */
+function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    let bytes = 0;
+    req.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > max) {
+        chunks.length = 0;
+        req.pause();
+        reject(new TooLargeError());
+      } else chunks.push(chunk);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
+
+/**
+ * The demo's models (see demoSwitches), one or several of their words after fake-, as in
+ * fake-terse-slow. Without the tests' switches, the fake answers these alone.
+ */
+const DEMO_MODEL = /^fake-(?:small|terse|wordy|json-broken|other-tool|slow|flaky)(?:-(?:terse|wordy|json-broken|other-tool|slow|flaky))*$/;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -457,10 +492,23 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
   const server = http.createServer(async (req, res) => {
     res.setHeader(FAKE_MARK, '1');
     try {
-      const raw = await readBody(req);
+      // addressed to this machine by name, and never from a web page: a page could reach a port on 127.0.0.1
+      if (!isAllowedHost(req.headers.host, port) || isFromBrowser(req)) {
+        res.setHeader('connection', 'close');
+        return json(res, 403, { error: { message: 'forbidden' } });
+      }
+      let raw: Buffer;
+      try {
+        raw = await readBody(req, opts.maxBodyBytes ?? MAX_BODY_BYTES);
+      } catch (err) {
+        if (!(err instanceof TooLargeError)) throw err;
+        res.setHeader('connection', 'close');
+        json(res, 413, { error: { message: 'request body too large' } });
+        return void res.once('finish', () => req.destroy());
+      }
       const url = req.url ?? '/';
       const pathname = new URL(url, 'http://fake').pathname;
-      seen.push({ method: req.method ?? 'GET', url, headers: req.headers, body: raw });
+      if (opts.remember !== false) seen.push({ method: req.method ?? 'GET', url, headers: req.headers, body: raw });
 
       if (req.method === 'GET' && pathname === '/v1/models') {
         return json(res, 200, { object: 'list', data: [] });
@@ -481,6 +529,10 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
         body = { ...body, model: decodeURIComponent(GOOGLE_PATH.exec(pathname)![1]) };
       }
       const model = String(body?.model);
+      if (!opts.testSwitches && !DEMO_MODEL.test(model)) {
+        const message = `The Depth Chart demo's fake provider has no model named ${model}.`;
+        return json(res, 404, errorBody(kind, 404, message, 'not_found_error'));
+      }
       const demo = demoSwitches(model);
 
       if (demo.slow) await sleep(SLOW_MS);

@@ -32,6 +32,12 @@ export interface Exchange {
 export interface ForwardOptions {
   maxCaptureBytes: number;
   onExchange(e: Exchange): void;
+  /**
+   * Asked once the whole request is in, before anything is sent: an answer to give the app in
+   * place of the provider's. Such a call is neither sent nor recorded. The demo's, for an app
+   * pointed at it by mistake.
+   */
+  refuse?(request: { headers: IncomingHttpHeaders; body: Buffer }): { status: number; body: unknown } | null;
 }
 
 // node:http, not fetch: fetch decompresses bodies, and the app must receive
@@ -187,7 +193,17 @@ export function forward(
   req.on('data', (chunk: Buffer) => chunks.push(chunk));
   req.on('end', () => {
     requestBody = Buffer.concat(chunks);
-    if (!done) send();
+    if (done) return;
+    const refused = opts.refuse?.({ headers: req.headers, body: requestBody }) ?? null;
+    if (refused) {
+      // answered here: nothing sent, and no exchange to record
+      done = true;
+      const body = Buffer.from(JSON.stringify(refused.body), 'utf8');
+      res.writeHead(refused.status, { 'content-type': 'application/json', 'content-length': String(body.length) });
+      res.end(body);
+      return;
+    }
+    send();
   });
   req.on('error', () => {
     // The 'close' handler below settles the outcome.

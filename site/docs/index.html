@@ -106,6 +106,7 @@
 <p>Depth Chart is a free, local tool for developers whose apps call language models. It records the model calls your app really makes, then replays them on other models, so you can see what switching would change (the answers, the cost, the time) before you switch.</p>
 <p>It sits between your app and the provider, saves every call as a plain file in your project, groups the calls by the prompt they came from, and shows them in a browser tab. For each prompt it keeps a depth chart: the model your app uses today (the starter) and every model you tried in its place, closest answers first.</p>
 <div class="h l2"><h2 id="quick-start">Quick start</h2><a class="anchor" href="#quick-start"><span aria-hidden="true">#</span><span class="vh">Link to this section: Quick start</span></a></div>
+<p>Try it first, without a key or an app: <code>npm i <span class="nw">-g</span> depthchart-cli &amp;&amp; depthchart demo</code>. See <a href="/docs/demo">Try the demo</a>.</p>
 <ol>
 <li><p><strong>Install it</strong> (Node 22 or later): <code>npm i <span class="nw">-g</span> depthchart-cli</code>. See <a href="#install">Install</a>.</p>
 </li>
@@ -120,7 +121,6 @@
 <li><p><strong>Read the result.</strong> The run&#39;s page shows your calls down and the models across, each answer marked the same, differs, flagged or failed, with the cost per 1,000 calls and the median time beside the starter&#39;s. Select a cell to see the two answers side by side with the changed words marked. The prompt&#39;s Models tab ranks every model tried on it, closest answers first.</p>
 </li>
 </ol>
-<p>No key yet? <a href="/docs/demo">Try the demo</a>: a fake provider, nothing billed.</p>
 <div class="h l2"><h2 id="what-each-library-needs">What each library needs</h2><a class="anchor" href="#what-each-library-needs"><span aria-hidden="true">#</span><span class="vh">Link to this section: What each library needs</span></a></div>
 <p><code>depthchart run</code> sets the variables in the second column for your command. To run Depth Chart on its own instead (<code>depthchart</code>, default port 4664), set them yourself. Use <code>127.0.0.1</code> or <code>localhost</code>; any other host name is refused with 403.</p>
 <div class="table"><table role="table">
@@ -142,12 +142,12 @@
 depthchart --version</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
 <p>The package is <code>depthchart-cli</code>; the command it installs is <code>depthchart</code>. <code>npm i <span class="nw">-g</span></code> is short for <code>npm install <span class="nw">--global</span></code>. Install it this way.</p>
 <p>To try it without installing, run <code>npx</code> from your home folder and name the project with <code><span class="nw">--dir</span></code>, never from inside a project: inside a folder, <code>npx</code> prefers a <code>depthchart-cli</code> that the folder&#39;s own <code>node_modules</code> holds, so a repository you cloned could run its own code in its place.</p>
-<div class="code"><pre><code>cd ~ &amp;&amp; npx depthchart-cli@0.3.0 --dir /path/to/your/project</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
+<div class="code"><pre><code>cd ~ &amp;&amp; npx depthchart-cli@0.3.1 --dir /path/to/your/project</code></pre><button type="button" data-copy hidden><span aria-live="polite">Copy</span></button></div>
 <p>Never run <code>npx depthchart-cli</code> inside a repository you do not trust.</p>
 <div class="h l2"><h2 id="in-these-docs">In these docs</h2><a class="anchor" href="#in-these-docs"><span aria-hidden="true">#</span><span class="vh">Link to this section: In these docs</span></a></div>
 <div class="h l3"><h3 id="getting-started">Getting started</h3><a class="anchor" href="#getting-started"><span aria-hidden="true">#</span><span class="vh">Link to this section: Getting started</span></a></div>
 <ul class="pages">
-<li><a href="/docs/demo">Try the demo</a><span>Try Depth Chart against a fake model provider: no API key, no real model, nothing billed.</span></li>
+<li><a href="/docs/demo">Try the demo</a><span>Try Depth Chart in one command, depthchart demo: a fake model provider and a sample app's calls, no API key, no app, nothing billed.</span></li>
 </ul>
 <div class="h l3"><h3 id="guide">Guide</h3><a class="anchor" href="#guide"><span aria-hidden="true">#</span><span class="vh">Link to this section: Guide</span></a></div>
 <ul class="pages">
@@ -193,7 +193,7 @@ depthchart --version</code></pre><button type="button" data-copy hidden><span ar
 </div>
 
 <footer><div class="wrap">
-  <span>Depth Chart 0.3.0</span>
+  <span>Depth Chart 0.3.1</span>
   <a href="/docs">Docs</a>
   <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
   <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>

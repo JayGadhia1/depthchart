@@ -16,6 +16,8 @@ Website: https://depthchart.dev
 
 ## Quick start
 
+Try it first, without a key or an app: `npm i -g depthchart-cli && depthchart demo`. See [Try the demo](#try-the-demo).
+
 1. **Install it** (Node 22 or later): `npm i -g depthchart-cli`. See [Install](#install).
 2. **Record.** In your project's folder, start your app through Depth Chart, with the command you use to start it:
 
@@ -27,8 +29,6 @@ Website: https://depthchart.dev
 3. **Open the app.** `run` prints its address (`UI: http://127.0.0.1:4664`) but does not open the browser; open it while your command runs. Later, `depthchart` in the same folder opens it again. Each prompt your app sent is listed with its calls.
 4. **Replay a prompt.** Open a prompt, press Replay, choose up to three models, and press Estimate. Read the estimate (requests, tokens, cost, the most it can cost), then press Run. A replay sends real requests, billed to your own key for each provider: set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` before starting Depth Chart, or paste the key into the dialog.
 5. **Read the result.** The run's page shows your calls down and the models across, each answer marked the same, differs, flagged or failed, with the cost per 1,000 calls and the median time beside the starter's. Select a cell to see the two answers side by side with the changed words marked. The prompt's Models tab ranks every model tried on it, closest answers first.
-
-No key yet? [Try the demo](#try-the-demo): a fake provider, nothing billed.
 
 ## What each library needs
 
@@ -60,7 +60,7 @@ The package is `depthchart-cli`; the command it installs is `depthchart`. `npm i
 To try it without installing, run `npx` from your home folder and name the project with `--dir`, never from inside a project: inside a folder, `npx` prefers a `depthchart-cli` that the folder's own `node_modules` holds, so a repository you cloned could run its own code in its place.
 
 ```sh
-cd ~ && npx depthchart-cli@0.3.0 --dir /path/to/your/project
+cd ~ && npx depthchart-cli@0.3.1 --dir /path/to/your/project
 ```
 
 Never run `npx depthchart-cli` inside a repository you do not trust.
@@ -78,24 +78,16 @@ The [guide](docs/guide.md) has every detail; this is what a newcomer needs.
 
 ## Try the demo
 
-No API key, no real model, nothing billed. In a copy of [this repository](https://github.com/JayGadhia1/depthchart), with Node 22 or later and [pnpm](https://pnpm.io):
+No API key, no app, no real model, nothing billed. With Node 22 or later:
 
 ```sh
-git clone https://github.com/JayGadhia1/depthchart.git
-cd depthchart
-pnpm install
-pnpm build
-pnpm demo:fake        # terminal 1: a fake model provider, and Depth Chart pointed at it
+npm i -g depthchart-cli
+depthchart demo
 ```
 
-Then, in a second terminal:
+It starts a fake model provider on this machine, sends a sample app's 19 calls through Depth Chart, and opens the app on its six prompts. Open a prompt, press Replay, pick up to three models, press Estimate, then Run. Every page says "Demo: fake models, made-up prices": the models are fake, their prices made up, and the demo reads no key or provider address from your shell. Ctrl+C stops it and says where its recordings are.
 
-```sh
-pnpm demo:calls       # a sample app sends 19 calls through Depth Chart
-pnpm demo:replay      # replays one of its prompts on two fake models
-```
-
-The browser shows the sample app's six prompts as the calls happen, and `pnpm demo:replay` asks before it sends anything, then prints the depth chart. The [guide](docs/guide.md#try-the-demo) describes the fake models and what the demo can reach.
+The [guide](docs/guide.md#try-the-demo) describes the fake models, what the demo can reach, and the route through a copy of this repository for contributors (`pnpm demo:fake`, `pnpm demo:calls`, `pnpm demo:replay`).
 
 ## Command line
 
@@ -105,6 +97,7 @@ The browser shows the sample app's six prompts as the calls happen, and `pnpm de
 |---|---|
 | `depthchart [start]` | Records the calls your app sends through Depth Chart and shows them in your browser. |
 | `depthchart run [options] -- <command...>` | Runs the command with the base URL variables pointing at Depth Chart, records its calls, and exits with the command's exit code. |
+| `depthchart demo [--dir <path>] [--port <n>] [--no-open]` | Tries the whole flow with a fake provider and a sample app's calls: no key, nothing billed. See [Try the demo](#try-the-demo). |
 | `depthchart status [--dir <path>] [--json]` | The version, whether Depth Chart is running for the folder and where, and what is stored there. |
 | `depthchart groups [--dir <path>] [--json]` | The prompts recorded. |
 | `depthchart calls <prompt> [--dir <path>] [--json]` | The calls of one prompt, by its id, its name, or the start of its name. |

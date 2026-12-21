@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { askedOf, checkProjectPrice, costOf, loadPriceOverrides, priceFactors, priceFor, type Asked, type Price } from '../../src/replay/prices.js';
+import { askedOf, checkProjectPrice, costOf, loadPriceOverrides, priceFactors, priceFor, pricedModels, type Asked, type Price } from '../../src/replay/prices.js';
 import { extractUsage } from '../../src/record/usage.js';
 import { tmpDir } from '../helpers.js';
 
@@ -62,6 +62,24 @@ describe('priceFor', () => {
       expect(priceFor('anthropic', model, {})).toBeNull();
       expect(priceFor('openai', model, JSON.parse('{}'))).toBeNull();
     }
+  });
+
+  it('says a made-up price is the demo’s, never checks it against a bundled one, and lists the demo’s alone when told to', () => {
+    const madeUp: Price = { inputPerMTok: 0.5, outputPerMTok: 2, asOf: '2026-12-17', madeUp: true };
+    expect(priceFor('openai', 'fake-terse', { 'openai:fake-terse': madeUp })).toEqual({ ...madeUp, source: 'demo' });
+    expect(checkProjectPrice('openai', 'fake-terse', priceFor('openai', 'fake-terse', { 'openai:fake-terse': madeUp }))).toBeNull();
+    const listed = pricedModels({ 'openai:fake-terse': madeUp }, { bundled: false });
+    expect(listed).toEqual([{ provider: 'openai', model: 'fake-terse', inputPerMTok: 0.5, outputPerMTok: 2, source: 'demo', asOf: '2026-12-17', priceCheck: null }]);
+    expect(pricedModels({ 'openai:fake-terse': madeUp }).length).toBeGreaterThan(1);
+  });
+
+  it('never takes a made-up price from a project’s prices.json: only the demo’s own are made up', async () => {
+    const dir = await tmpDir();
+    await mkdir(join(dir, 'depthchart'));
+    await writeFile(join(dir, 'depthchart', 'prices.json'), JSON.stringify({ 'openai:gpt-x': { inputPerMTok: 1, outputPerMTok: 2, asOf: '2026-12-01', madeUp: true } }));
+    const prices = await loadPriceOverrides(dir);
+    expect(prices['openai:gpt-x']).toEqual({ inputPerMTok: 1, outputPerMTok: 2, asOf: '2026-12-01' });
+    expect(priceFor('openai', 'gpt-x', prices)?.source).toBe('override');
   });
 });
 

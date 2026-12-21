@@ -9,6 +9,7 @@ import { anthropicRoot, matchRoute, providerPath, splitRequestUrl, unknownPathBo
 import { createRecorder } from '../record/recorder.js';
 import { bareUpstream, createSecrets, safeUpstream } from '../record/redact.js';
 import { createEngine } from '../replay/engine.js';
+import { loadPriceOverrides, type Price } from '../replay/prices.js';
 import { createKeys } from '../replay/keys.js';
 import { createRunStore, failInterruptedRuns, refileRuns } from '../replay/runs.js';
 import type { AppState, ServerEvent } from '../shared/types.js';
@@ -75,6 +76,14 @@ export interface ServerOptions {
   onProblem?: (line: string) => void;
   /** How often the server looks that .depthchart, its lock and server.json are still there. Tests only. */
   folderCheckMs?: number;
+  /**
+   * The no-cost demo (`depthchart demo`, `pnpm demo:fake`), whose upstreams are all the fake
+   * provider: its own made-up prices in place of any the folder holds, replays on those models
+   * alone, and the app says on every page that it is the demo. Its proxy answers only calls with
+   * its made-up `key` on its own models: anything else is an app pointed at it by mistake, and gets
+   * an error saying so, sent nowhere and recorded nowhere. server.json says it is the demo.
+   */
+  demo?: { prices: Record<string, Price>; key: string };
 }
 
 export interface RunningServer {
@@ -113,6 +122,35 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+/** What the demo answers a call that is not its own: an app pointed at it by mistake. */
+export const DEMO_ONLY = 'This is the Depth Chart demo: it answers only its own sample calls, on fake models.';
+
+/**
+ * In the demo, the answer to a call that does not carry its made-up key alone, or does not name one
+ * of its fake models: 401 or 400, in the provider's own shape, so that the app's SDK shows it.
+ * Null for the demo's own calls.
+ */
+function notTheDemos(
+  demo: NonNullable<ServerOptions['demo']>,
+  provider: Route['provider'],
+  call: { headers: IncomingMessage['headers']; body: Buffer },
+): { status: number; body: unknown } | null {
+  const given = [call.headers.authorization, call.headers['x-api-key']].flatMap((value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]));
+  const keyed = given.length > 0 && given.every((value) => value.replace(/^Bearer\s+/i, '') === demo.key);
+  let model: unknown;
+  try {
+    model = (JSON.parse(call.body.toString('utf8')) as { model?: unknown } | null)?.model;
+  } catch {
+    model = undefined;
+  }
+  if (keyed && typeof model === 'string' && Object.hasOwn(demo.prices, `${provider}:${model}`)) return null;
+  const body =
+    provider === 'anthropic'
+      ? { type: 'error', error: { type: keyed ? 'invalid_request_error' : 'authentication_error', message: DEMO_ONLY } }
+      : { error: { message: DEMO_ONLY, type: 'invalid_request_error', code: 'depthchart_demo' } };
+  return { status: keyed ? 400 : 401, body };
+}
 
 function parseUpstream(value: string, label: string): URL {
   let url: URL;
@@ -255,6 +293,8 @@ async function serveFolder(
   // a few recordings in memory at once, bounded by count and bytes, however many there are
   await grouper.load(store.stream(skipped));
   const runs = createRunStore(opts.dir);
+  const demo = opts.demo;
+  const prices = demo ? async () => demo.prices : () => loadPriceOverrides(opts.dir);
   // none of this server's runs can be running yet; another process's may be
   await failInterruptedRuns(runs);
   // a run whose prompt this start dropped (an upgrade groups calls differently) goes where its calls are
@@ -270,6 +310,8 @@ async function serveFolder(
     upstreams: { openai: openaiUpstream, anthropic: anthropicUpstream },
     ...(googleUpstream && { googleBaseUrl: googleUpstream.href }),
     events,
+    prices,
+    onlyPriced: demo !== undefined,
   });
   const token = randomBytes(32).toString('base64url');
 
@@ -300,9 +342,9 @@ async function serveFolder(
     pending.unshift({ type: 'notice', level: 'info', message: keyNotice });
     notes.push(keyNotice);
   }
-  // said once: without it every cost reads "unknown" with no reason given
-  const prices = await pricesFileNotice(opts.dir);
-  if (prices) pending.push({ type: 'notice', level: 'error', message: prices });
+  // said once: without it every cost reads "unknown" with no reason given. The demo reads no prices file.
+  const pricesProblem = demo ? null : await pricesFileNotice(opts.dir);
+  if (pricesProblem) pending.push({ type: 'notice', level: 'error', message: pricesProblem });
   for (const message of groupingNotices) if (pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message });
   if (scatteredRuns && pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message: scatteredRuns });
   // Notices raised while nobody is listening wait for the first subscriber.
@@ -339,6 +381,7 @@ async function serveFolder(
     fromRepository: totals().fromRepository,
     bytes: await sizeOnDisk(),
     version: VERSION,
+    demo: demo !== undefined,
   });
 
   const status = createStatus({
@@ -391,10 +434,12 @@ async function serveFolder(
     keys,
     runs,
     status,
-    board: createBoard({ dir: opts.dir, grouper, runs, readCall: async (id) => (await store.readCall(id))?.recording ?? null }),
+    board: createBoard({ dir: opts.dir, prices, grouper, runs, readCall: async (id) => (await store.readCall(id))?.recording ?? null }),
     state,
     streams,
     keyProblem: () => sealer.problem(),
+    prices,
+    demo: demo !== undefined,
     takePendingNotices() {
       const out = pending;
       pending = [];
@@ -487,7 +532,7 @@ async function serveFolder(
         // the provider's answer reaches the app with the provider's headers only
         res.removeHeader(CORP.name);
         try {
-          forward(req, res, { route: match.route, rest, search }, { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record });
+          forward(req, res, { route: match.route, rest, search }, { maxCaptureBytes: MAX_CAPTURE_BYTES, onExchange: record, ...(demo && { refuse: (call) => notTheDemos(demo, match.route.provider, call) }) });
         } catch (err) {
           if (!(err instanceof UpstreamEscapeError)) throw err;
           res.setHeader(CORP.name, CORP.value);
@@ -532,6 +577,7 @@ async function serveFolder(
     version: VERSION,
     startedAt: startedAt.toISOString(),
     temporary: opts.temporary === true,
+    ...(demo && { demo: true }),
     // so that `run` can tell an address it is handed from the one this server forwards (or replays on Google) to
     upstreams: {
       openai: safeUpstream(openaiUpstream),

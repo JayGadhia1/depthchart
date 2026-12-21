@@ -90,6 +90,13 @@
 <article>
 <p class="eyebrow">Reference</p>
 <h1 id="command-line">Command line</h1>
+<details class="dtoc">
+<summary><svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>On this page</summary>
+<ul>
+<li class="t2"><a href="#the-demo">The demo</a></li>
+<li class="t3"><a href="#one-server-per-folder">One server per folder</a></li>
+</ul>
+</details>
 <p>Every command and option of <code>depthchart</code>. The <a href="/docs">README</a> has the quick start, and the <a href="/docs#guide">guide</a> what each part does.</p>
 <p><code>depthchart <span class="nw">--help</span></code> prints every command with its options; <code>depthchart &lt;command&gt; <span class="nw">--help</span></code> prints one.</p>
 <div class="table two"><table role="table">
@@ -97,6 +104,7 @@
 <tbody role="rowgroup">
 <tr role="row"><td role="cell" data-label="Command"><code>depthchart [start]</code></td><td role="cell" data-label="What it does">Records the calls your app sends through Depth Chart and shows them in your browser.</td></tr>
 <tr role="row"><td role="cell" data-label="Command"><code>depthchart run [options] -- &lt;command...&gt;</code></td><td role="cell" data-label="What it does">Runs the command with the base URL variables pointing at Depth Chart, records its calls, and exits with the command&#39;s exit code (128 + n when signal n stopped it, 127 when it was not found; on Windows, 130 when a second Ctrl+C ended it). Uses the Depth Chart already running for the folder, or starts one for as long as the command runs.</td></tr>
+<tr role="row"><td role="cell" data-label="Command"><code>depthchart demo [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--port</span> &lt;n&gt;] [<span class="nw">--no-open</span>]</code></td><td role="cell" data-label="What it does">Tries the whole flow with no key and no app: starts a fake model provider on this machine, sends a sample app&#39;s 19 calls through Depth Chart, and opens the app on them, in demo mode. See <a href="#the-demo">The demo</a>.</td></tr>
 <tr role="row"><td role="cell" data-label="Command"><code>depthchart status [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--json</span>]</code></td><td role="cell" data-label="What it does">The version, whether Depth Chart is running for the folder and where, and what is stored there, with how many calls were not recorded here. Needs no running server.</td></tr>
 <tr role="row"><td role="cell" data-label="Command"><code>depthchart groups [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--json</span>]</code></td><td role="cell" data-label="What it does">The prompts recorded: id, name, calls, kept, last seen and models.</td></tr>
 <tr role="row"><td role="cell" data-label="Command"><code>depthchart calls &lt;prompt&gt; [<span class="nw">--dir</span> &lt;path&gt;] [<span class="nw">--json</span>]</code></td><td role="cell" data-label="What it does">The calls of one prompt, newest first. Give the prompt&#39;s id, its name (&quot;...&quot; will do for &quot;…&quot;, and so will the name without its final &quot;…&quot;), or the first 12 characters or more of its name.</td></tr>
@@ -111,12 +119,12 @@
 <div class="table"><table role="table">
 <thead role="rowgroup"><tr role="row"><th role="columnheader">Option</th><th role="columnheader">Commands</th><th role="columnheader">Meaning</th></tr></thead>
 <tbody role="rowgroup">
-<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--port</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">start, run</td><td role="cell" data-label="Meaning">The port to listen on; 4664 by default. Without it, <code>run</code> takes any free port when 4664 is taken.</td></tr>
-<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--dir</span> &lt;path&gt;</code></td><td role="cell" data-label="Commands">all but feedback</td><td role="cell" data-label="Meaning">The project folder, which must exist; the current folder by default.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--port</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">start, run, demo</td><td role="cell" data-label="Meaning">The port to listen on; 4664 by default. Without it, <code>run</code> takes any free port when 4664 is taken. <code>demo</code> listens on 4665, or any free port when that is taken, and refuses 4664.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--dir</span> &lt;path&gt;</code></td><td role="cell" data-label="Commands">all but feedback</td><td role="cell" data-label="Meaning">The project folder, which must exist; the current folder by default. For <code>demo</code>, the folder for its recordings: an empty one, or one the demo made; a new one under the temporary folder by default.</td></tr>
 <tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--openai-upstream</span> &lt;url&gt;</code></td><td role="cell" data-label="Commands">start, run, replay</td><td role="cell" data-label="Meaning">Where OpenAI-format calls go, for example an OpenAI-compatible gateway. The provider&#39;s own address by default (for <code>run</code>, the app&#39;s own <code>OPENAI_BASE_URL</code> if it has one).</td></tr>
 <tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--anthropic-upstream</span> &lt;url&gt;</code></td><td role="cell" data-label="Commands">start, run, replay</td><td role="cell" data-label="Meaning">The same for Anthropic. An address ending in <code>/v1</code> is taken as the API&#39;s root.</td></tr>
 <tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--google-upstream</span> &lt;url&gt;</code></td><td role="cell" data-label="Commands">start, run, replay</td><td role="cell" data-label="Meaning">Where replays on Google go: an address ending in <code>/v1beta</code> (any other is refused); Google&#39;s own by default.</td></tr>
-<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--no-open</span></code></td><td role="cell" data-label="Commands">start, feedback</td><td role="cell" data-label="Meaning">Do not open the browser.</td></tr>
+<tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--no-open</span></code></td><td role="cell" data-label="Commands">start, demo, feedback</td><td role="cell" data-label="Meaning">Do not open the browser.</td></tr>
 <tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--on</span> &lt;provider:model&gt;</code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">A model to replay on; the provider is <code>openai</code>, <code>anthropic</code> or <code>google</code>. Up to three.</td></tr>
 <tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--limit</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">Replay only the n newest calls that can be replayed.</td></tr>
 <tr role="row"><td role="cell" data-label="Option"><code><span class="nw">--cap</span> &lt;n&gt;</code></td><td role="cell" data-label="Commands">replay</td><td role="cell" data-label="Meaning">The most requests the run may send, retries included: 200 by default, at most 5,000.</td></tr>
@@ -129,7 +137,29 @@
 <p>An upstream given as plain <code>http</code> to another machine is warned about, since your key would cross the network unencrypted. A Depth Chart already running for a folder keeps its own settings: <code>run</code> uses it, and refuses a port flag, and an upstream flag or a base URL variable naming another address than the one it forwards to, since it cannot apply them to it.</p>
 <p><code>status</code>, <code>groups</code>, <code>calls</code> and <code>replay</code> say when <code>.depthchart/groups.json</code> is damaged or <code>depthchart/prices.json</code> was not read. <code>start</code> and <code>replay</code> stop cleanly when their terminal closes. For the version, use <code><span class="nw">--version</span></code>: <code><span class="nw">-v</span></code> is not an option.</p>
 <p>Stopping: when <code>start</code> takes a moment to stop after Ctrl+C, it says &quot;Saving recordings before stopping… (press Ctrl+C again to stop now)&quot;; a second Ctrl+C stops it at once, and the recordings still being written may be lost. In <code>run</code>, Ctrl+C in the terminal reaches your command directly; if the command is still running 2 seconds later, <code>run</code> passes it a SIGINT of its own. A SIGINT sent to <code>run</code> alone reaches the command 2 seconds later, if it is still running. Once stopped, <code>depthchart</code> (and <code>run</code>, when a signal stopped it) says that apps still pointed at it, by the <code>OPENAI_BASE_URL</code> and <code>ANTHROPIC_BASE_URL</code> it gave, will fail until you unset those variables or start Depth Chart again. On Windows, see <a href="/docs/windows">Windows</a>.</p>
-<div class="h l2"><h2 id="one-server-per-folder">One server per folder</h2><a class="anchor" href="#one-server-per-folder"><span aria-hidden="true">#</span><span class="vh">Link to this section: One server per folder</span></a></div>
+<div class="h l2"><h2 id="the-demo">The demo</h2><a class="anchor" href="#the-demo"><span aria-hidden="true">#</span><span class="vh">Link to this section: The demo</span></a></div>
+<p><code>depthchart demo</code> needs no key, no app and no setup. It starts a fake model provider on <code>127.0.0.1</code>, at a port the system chooses, and Depth Chart in demo mode on port 4665 (or any free port when that is taken) with every provider, Google&#39;s replays included, at the fake. It sends the sample app&#39;s 19 calls through it, as <code>pnpm demo:calls</code> does, three prompts at a time and counting them on one line in a terminal, then opens the app and prints what to try:</p>
+<div class="code"><pre><code>Depth Chart demo: fake models, made-up prices, no key needed, nothing billed.
+
+  UI:      http://127.0.0.1:4665
+  Folder:  /tmp/depthchart-demo-a1B2c3
+
+Sending a sample app’s 19 calls through Depth Chart…
+19 calls recorded, in 6 prompts.
+
+Open a prompt and press Replay.
+Pick up to three models, press Estimate, then Run.
+The models are fake and the prices made up; nothing leaves this machine.
+
+Press Ctrl+C to stop.</code></pre></div>
+<ul>
+<li><strong>The folder.</strong> A new one under the system&#39;s temporary folder, unless <code><span class="nw">--dir</span></code> names one. <code><span class="nw">--dir</span></code> must name an empty folder, or one the demo made: its mark, <code>.depthchart/demo.json</code>, lists the recordings it made there and is sealed with this machine&#39;s recording key, and the folder is opened again, without sending the calls twice, only when everything recorded there is in that list. Any other folder is refused, a project&#39;s with nothing recorded yet included, and so is <code><span class="nw">--dir</span> &quot;&quot;</code>. Like any first use of Depth Chart, the demo uses this machine&#39;s recording key, and makes one if there is none.</li>
+<li><strong>Stopping.</strong> Ctrl+C stops it as it stops <code>start</code>, and says where the recordings are and how to open them again, quoted for the shell (on Windows, no ready-to-run line for a folder whose name cmd or PowerShell would read). A temporary folder is said to be one, to delete when you are done. Stopped before its calls are all sent, or by a failure, it takes away a folder it made for itself; in a folder it was given, it says the demo is incomplete, and named again that folder is refused as &quot;a demo that was stopped before its calls were all sent&quot;.</li>
+<li><strong>Nothing real.</strong> It takes every variable a provider&#39;s key or address is read from out of its environment (<code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GOOGLE_GENERATIVE_AI_API_KEY</code>, <code>AI_GATEWAY_API_KEY</code>, <code>VERCEL_OIDC_TOKEN</code>, <code>OPENAI_BASE_URL</code>, <code>OPENAI_API_BASE</code>, <code>ANTHROPIC_BASE_URL</code>, <code>ANTHROPIC_API_URL</code>), gives its server none of the environment, and uses a made-up key. It takes no upstream flag. What it sends to <code>127.0.0.1</code> goes there directly, even with Node&#39;s env proxy on. The fake answers only the demo&#39;s own models, only requests addressed to <code>127.0.0.1</code> that no web page made, and keeps nothing it is sent.</li>
+<li><strong>An app pointed at it by mistake.</strong> Its proxy answers only the demo&#39;s own calls: a call with any other key, or on any other model, gets a 401 or 400 in the provider&#39;s own shape, &quot;This is the Depth Chart demo: it answers only its own sample calls, on fake models.&quot;, and is sent and recorded nowhere. <code>server.json</code> says it is the demo: <code>run</code> refuses to use it, and <code>status</code> and a second <code>start</code> say it is the demo. <code>replay</code> in a folder the demo made says, before its estimate, that these are the demo&#39;s sample calls.</li>
+<li><strong>Demo mode.</strong> Every page of the app says &quot;Demo: fake models, made-up prices&quot;. The model picker offers the fake models alone, a replay on any other model is refused, and the estimate&#39;s prices are the demo&#39;s own, made up, whatever <code>depthchart/prices.json</code> the folder holds.</li>
+</ul>
+<div class="h l3"><h3 id="one-server-per-folder">One server per folder</h3><a class="anchor" href="#one-server-per-folder"><span aria-hidden="true">#</span><span class="vh">Link to this section: One server per folder</span></a></div>
 <p>One Depth Chart serves a folder at a time, and <code>.depthchart/server.lock</code> holds the claim. A second <code>depthchart start</code> there says <code>A Depth Chart server is already running for this folder at http://127.0.0.1:&lt;port&gt;.</code> and exits; <code>run</code> uses the one running. A <code>run</code> beside another <code>run</code>&#39;s temporary server exits 2: start a shared server with <code>depthchart start</code>, then run both commands.</p>
 <ul>
 <li><strong>A server shutting down</strong> keeps the folder until what it was writing is written; meanwhile <code>start</code> and <code>run</code> say &quot;Waiting for the Depth Chart that is closing in this folder…&quot;, and take the folder once it is done.</li>
@@ -141,10 +171,18 @@
 <p class="edit"><a href="https://github.com/JayGadhia1/depthchart/edit/main/docs/cli.md">Edit this page on GitHub</a></p>
 <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/privacy"><span>Previous</span>Privacy and safety</a><a class="next" href="/docs/windows"><span>Next</span>Windows</a></nav>
 </main>
+
+<nav class="toc" aria-labelledby="toc-label">
+<p id="toc-label">On this page</p>
+<ul>
+<li class="t2"><a href="#the-demo">The demo</a></li>
+<li class="t3"><a href="#one-server-per-folder">One server per folder</a></li>
+</ul>
+</nav>
 </div>
 
 <footer><div class="wrap">
-  <span>Depth Chart 0.3.0</span>
+  <span>Depth Chart 0.3.1</span>
   <a href="/docs">Docs</a>
   <a href="https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md">Changelog</a>
   <a href="https://github.com/JayGadhia1/depthchart">GitHub</a>

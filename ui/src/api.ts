@@ -16,7 +16,7 @@ import type {
   StatusInfo,
   TargetProvider,
 } from '../../src/shared/types';
-import { messageForStatus, RESTARTED } from './format';
+import { messageForStatus, RESTARTED, STOPPED } from './format';
 
 // The server writes the session token into the page; every API request sends it back.
 // Read when first needed rather than when this file loads, so the components that import
@@ -51,11 +51,17 @@ export class ApiError extends Error {
 export const isNotFound = (err: unknown) => err instanceof ApiError && err.status === 404;
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: { 'x-depthchart-token': sessionToken(), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { 'x-depthchart-token': sessionToken(), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // the browser's own words ("Failed to fetch") say nothing of why: nothing answers, so it has stopped
+    throw new ApiError(STOPPED, 0);
+  }
   if (!res.ok) {
     let serverMessage: string | undefined;
     try {
@@ -117,7 +123,12 @@ export const api = {
  * Live events from the server. Read with fetch rather than EventSource so the
  * token travels in a header, never in a URL. Reconnects after a second.
  */
-export function subscribe(onEvent: (event: ServerEvent) => void): () => void {
+/**
+ * Follows /api/events, reconnecting after a second when the stream drops. `onConnected` hears
+ * true once the stream is open, and false when a reconnect fails: nothing answers, so Depth Chart
+ * has stopped (or is stopping). A stream that drops and comes straight back says nothing.
+ */
+export function subscribe(onEvent: (event: ServerEvent) => void, onConnected: (connected: boolean) => void = () => undefined): () => void {
   const controller = new AbortController();
   let stopped = false;
 
@@ -131,6 +142,7 @@ export function subscribe(onEvent: (event: ServerEvent) => void): () => void {
           return;
         }
         if (!res.ok || !res.body) throw new Error(`events answered ${res.status}`);
+        onConnected(true);
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -154,7 +166,8 @@ export function subscribe(onEvent: (event: ServerEvent) => void): () => void {
           }
         }
       } catch {
-        // fall through to the retry
+        // nothing answered, or it is shutting down (503): stopped, until a reconnect says otherwise
+        if (!stopped) onConnected(false);
       }
       if (!stopped) await new Promise((resolve) => setTimeout(resolve, 1000));
     }

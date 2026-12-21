@@ -8,9 +8,23 @@ import { cx } from './cx';
  * Depth Chart listens, what it holds, where each provider's calls are sent, the version,
  * and Feedback: GitHub's bug form in a new tab, told nothing of this page.
  */
-export function StatusBar({ state, onToggleRecording }: { state: AppState | null; onToggleRecording: () => void }) {
+export function StatusBar({ state, stopped = false, onToggleRecording }: { state: AppState | null; stopped?: boolean; onToggleRecording: () => void }) {
   if (!state) return <footer className="status" />;
   const { recording } = state;
+  // the server has stopped: nothing is recorded, and nothing here may look live
+  if (stopped) {
+    return (
+      <footer className="status">
+        <span className="rec-toggle">
+          <span className="dot paused" aria-hidden="true" />
+          <b aria-live="polite">Stopped</b>
+        </span>
+        <span>127.0.0.1:{state.port} is not answering</span>
+        <span className="sp" />
+        <span>Depth Chart {state.version}</span>
+      </footer>
+    );
+  }
   const openai = hostOf(state.upstreams.openai);
   const anthropic = hostOf(state.upstreams.anthropic);
   return (

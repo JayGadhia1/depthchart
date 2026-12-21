@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppState, GroupSummary, ListedRun, RunEvent } from '../../src/shared/types';
 import { api, subscribe } from './api';
+import { cx } from './components/cx';
+import { DemoBar } from './components/DemoBar';
 import { GoTo } from './components/GoTo';
 import { isGoToShortcut } from './goto';
 import { NoticesContext, type NoticeItem } from './components/Notices';
 import { Sidebar, type NavItem } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
-import { errorText } from './format';
+import { Notice } from './components/Notice';
+import { errorText, STOPPED } from './format';
 import { CallRoute, Group, type GroupTab } from './pages/Group';
 import { Home } from './pages/Home';
 import { Run } from './pages/Run';
@@ -61,6 +64,8 @@ export function App() {
   /** Bumped whenever the server says calls or groups changed; lists refetch on it. */
   const [tick, setTick] = useState(0);
   const [notices, setNotices] = useState<NoticeItem[]>([]);
+  /** Whether the server still answers: once it has stopped, the page says so, and nothing looks live. */
+  const [connected, setConnected] = useState(true);
   /** The latest event of each replay run. Kept apart from `tick`: a run sends one per answer. */
   const [runEvents, setRunEvents] = useState<ReadonlyMap<string, RunEvent>>(() => new Map());
   const [groups, setGroups] = useState<GroupSummary[] | null>(null);
@@ -110,7 +115,7 @@ export function App() {
         else if (event.type === 'notice') addNotice(event.level, event.message);
         else if (event.type === 'run') setRunEvents((events) => withRunEvent(events, event));
         else setTick((n) => n + 1);
-      }),
+      }, setConnected),
     [],
   );
 
@@ -202,7 +207,8 @@ export function App() {
 
   return (
     <NoticesContext.Provider value={{ notices, dismiss }}>
-      <div className="app">
+      <div className={cx('app', state?.demo && 'demo')}>
+        {state?.demo && <DemoBar />}
         <Sidebar
           dir={state?.dir ?? null}
           nav={NAV}
@@ -216,6 +222,11 @@ export function App() {
           onFind={() => setFinding(true)}
         />
         <main className="main">
+          {!connected && (
+            <Notice level="error" announce>
+              {STOPPED}
+            </Notice>
+          )}
           {route.page === 'home' && <Home state={state} prompts={groups} boardKey={boardKey} now={now} />}
           {route.page === 'group' && (
             <Group
@@ -241,7 +252,7 @@ export function App() {
             <Status state={state} changes={`${boardKey}|${notices.at(-1)?.id ?? 0}`} now={now} />
           )}
         </main>
-        <StatusBar state={state} onToggleRecording={toggleRecording} />
+        <StatusBar state={state} stopped={!connected} onToggleRecording={toggleRecording} />
       </div>
       {finding && <GoTo prompts={groups ?? []} runs={runs ?? []} onClose={() => setFinding(false)} />}
     </NoticesContext.Provider>

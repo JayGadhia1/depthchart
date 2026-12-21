@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { safeRead, SMALL_FILE_BYTES } from '../store/safeRead.js';
-import type { Provider, Usage } from '../shared/types.js';
+import type { PriceSource, Provider, Usage } from '../shared/types.js';
 import type { TargetProvider } from './types.js';
 
 export interface Price {
@@ -28,6 +28,11 @@ export interface Price {
    * estimate. An OpenAI search model is replayed on, or from, only when its price has one.
    */
   note?: string;
+  /**
+   * The demo's own price (src/demo/prices.ts), made up: never a real model's. Its source is
+   * `demo`, and it is said to be made up wherever it is shown. No file can set it.
+   */
+  madeUp?: true;
 }
 
 /**
@@ -97,14 +102,14 @@ const isAmount = (x: unknown): x is number => typeof x === 'number' && Number.is
 
 /** A price and where it came from, so a cost can be labelled honestly. */
 export interface SourcedPrice extends Price {
-  source: 'bundled' | 'override';
+  source: PriceSource;
 }
 
-/** The override if there is one, else the bundled price, else null. */
+/** The override if there is one (the demo's own, in the demo), else the bundled price, else null. */
 export function priceFor(provider: TargetProvider | Provider, model: string, overrides: Record<string, Price>): SourcedPrice | null {
   const key = `${provider}:${model}`;
   // own keys only: a model called "constructor" must not find Object.prototype's
-  if (Object.hasOwn(overrides, key)) return { ...overrides[key], source: 'override' };
+  if (Object.hasOwn(overrides, key)) return { ...overrides[key], source: overrides[key].madeUp ? 'demo' : 'override' };
   const bundled = BUNDLED.get(key);
   return bundled ? { ...bundled, source: 'bundled' } : null;
 }
@@ -115,7 +120,7 @@ export interface PricedModel {
   model: string;
   inputPerMTok: number;
   outputPerMTok: number;
-  source: 'bundled' | 'override';
+  source: PriceSource;
   asOf: string;
   priceCheck: 'unchecked' | 'lower' | 'not-lower' | null;
 }
@@ -124,9 +129,10 @@ export interface PricedModel {
  * Every model with a price, for the model picker: the bundled table, and the entries of the
  * project's depthchart/prices.json, which stand in for a bundled price as they do in an estimate,
  * each saying how it stands against Depth Chart's own. A long prompt's higher price is not listed.
+ * Without `bundled` (the demo, whose models are its own), only the given prices.
  */
-export function pricedModels(overrides: Record<string, Price>): PricedModel[] {
-  const keys = new Set([...BUNDLED.keys(), ...Object.keys(overrides)]);
+export function pricedModels(overrides: Record<string, Price>, { bundled = true }: { bundled?: boolean } = {}): PricedModel[] {
+  const keys = new Set([...(bundled ? BUNDLED.keys() : []), ...Object.keys(overrides)]);
   const out: PricedModel[] = [];
   for (const key of keys) {
     const at = key.indexOf(':');

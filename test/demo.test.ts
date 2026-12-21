@@ -28,7 +28,8 @@ import type { CliIo } from '../src/cli.js';
 import { words } from '../src/group/tokens.js';
 import { loadPriceOverrides, PRICES_FILE } from '../src/replay/prices.js';
 import { startServer } from '../src/server/server.js';
-import { demoLatencyMs, startFakeProvider, type FakeProvider } from './fakes/provider.js';
+import { demoLatencyMs, startFakeProvider, type FakeProvider } from './fakes.js';
+import { DEMO_PRICES } from '../src/demo/prices.js';
 import { closedPort, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor } from './helpers.js';
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -138,6 +139,8 @@ it('pnpm demo:fake starts Depth Chart on the sample app’s folder with every up
     googleUpstream: fake.google,
     // no environment at all: the demo's keys are set for the session once it listens
     env: {},
+    // the app says it is the demo, and offers its fake models at their made-up prices alone
+    demo: { prices: DEMO_PRICES, key: DEMO_KEY },
   });
   expect(open).toBe(false);
   expect(demoServerOptions([], fake, '/repo')).toMatchObject({ options: { port: 4664 }, open: true });
@@ -184,7 +187,8 @@ it('the demo’s server replays on OpenAI, Anthropic and Google, all at the fake
   const asked = await post(
     `${app.url}/openai/v1/chat/completions`,
     { model: 'fake-small', response_format: { type: 'json_object' }, messages: [{ role: 'system', content: EXTRACT_SYSTEM }, { role: 'user', content: 'INVOICE 1' }] },
-    { authorization: 'Bearer app-key' },
+    // the demo's own key: its server answers no other
+    { authorization: `Bearer ${DEMO_KEY}` },
   );
   expect(asked.status).toBe(200);
   const [group] = await waitFor(async () => {
@@ -209,7 +213,8 @@ it('the demo’s server replays on OpenAI, Anthropic and Google, all at the fake
   // the broken JSON shows as flagged
   expect(view.targets[0]).toMatchObject({ flagged: 1 });
 
-  const replayed = fake.seen.filter((r) => r.headers.authorization !== 'Bearer app-key');
+  // all but the recorded call
+  const replayed = fake.seen.slice(1);
   expect(replayed.map((r) => r.url).sort()).toEqual(['/v1/chat/completions', '/v1/messages', '/v1beta/models/fake-terse:generateContent']);
   for (const req of replayed) {
     const sent = String(req.headers['x-goog-api-key'] ?? req.headers['x-api-key'] ?? req.headers.authorization);
@@ -258,6 +263,8 @@ it('the demo’s prices are made up, say so, and price every fake model at every
   const terse = prices['openai:fake-terse'];
   const small = prices['openai:fake-small'];
   expect(terse.inputPerMTok).not.toBe(small.inputPerMTok);
+  // the same figures as depthchart demo's own, which the package carries
+  expect(Object.fromEntries(Object.entries(DEMO_PRICES).map(([key, { madeUp, ...price }]) => (expect(madeUp).toBe(true), [key, price])))).toEqual({ ...prices });
 });
 
 it('pnpm demo:replay sends a Google replay to the fake too, and says so', async () => {
@@ -323,8 +330,8 @@ it('the sample app in fake mode sends only to this machine, with a placeholder k
   const fake = configFrom({ ...PLANTED });
   expect(fake).toMatchObject({
     real: false,
-    openaiKey: 'fake-key',
-    anthropicKey: 'fake-key',
+    openaiKey: DEMO_KEY,
+    anthropicKey: DEMO_KEY,
     openaiModel: 'fake-small',
     anthropicModel: 'fake-small',
     // the shell's addresses are another machine's, so they are not used
@@ -444,7 +451,8 @@ async function answerTime(fake: FakeProvider, model: string, stream = false): Pr
 // from above only loosely, as "not stuck"; and the models to one another by their order,
 // which a delay common to all of them does not change.
 it('answers in those times when the demo starts the fake, streamed or not', async () => {
-  expect(DEMO_FAKE_OPTIONS).toMatchObject({ demoLatency: true });
+  // pnpm demo:fake's fake, as depthchart demo's, keeps nothing it is sent
+  expect(DEMO_FAKE_OPTIONS).toMatchObject({ demoLatency: true, remember: false });
   const fake = await startFakeProvider(DEMO_FAKE_OPTIONS);
   cleanup.push(() => fake.close());
   const took: Record<string, number> = {};

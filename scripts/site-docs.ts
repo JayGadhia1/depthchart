@@ -50,7 +50,7 @@ export const GROUPS: GroupSpec[] = [
         description:
           'Depth Chart records the model calls your app makes and replays them on other models. Install it, record, replay and read the result, with what each library needs.',
       },
-      { slug: 'demo', source: GUIDE, section: 'try-the-demo', description: 'Try Depth Chart against a fake model provider: no API key, no real model, nothing billed.' },
+      { slug: 'demo', source: GUIDE, section: 'try-the-demo', description: 'Try Depth Chart in one command, depthchart demo: a fake model provider and a sample app\'s calls, no API key, no app, nothing billed.' },
     ],
   },
   {

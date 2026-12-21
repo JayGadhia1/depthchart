@@ -1,6 +1,8 @@
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chat, closedPort, post, readJson } from '../helpers.js';
-import { FAKE_MARK, fakeAnswer, fakeNonStreamBody, startFakeProvider, type FakeProvider } from './provider.js';
+import { startFakeProvider as startShippedFake } from '../../src/demo/fake.js';
+import { chat, closedPort, post, rawRequest, readJson } from '../helpers.js';
+import { FAKE_MARK, fakeAnswer, fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../fakes.js';
 
 let fake: FakeProvider;
 beforeAll(async () => {
@@ -344,4 +346,70 @@ it('listens on the port it is given, so the demo can write its address down', as
   } finally {
     await fixed.close();
   }
+});
+
+it('keeps no request, and so no key, when told not to, as depthchart demo runs it', async () => {
+  const forgetful = await startFakeProvider({ remember: false });
+  try {
+    const key = 'fake-key-that-must-not-be-kept-anywhere';
+    expect((await post(`${forgetful.openaiBase}/chat/completions`, chat, { authorization: `Bearer ${key}` })).status).toBe(200);
+    const message = { model: 'fake-small', max_tokens: 9, messages: [{ role: 'user', content: 'Hi' }] };
+    expect((await post(`${forgetful.anthropicBase}/v1/messages`, message, { 'x-api-key': key })).status).toBe(200);
+    expect(forgetful.seen).toEqual([]);
+  } finally {
+    await forgetful.close();
+  }
+});
+
+it('listens on 127.0.0.1 only, never on every address', async () => {
+  const src = await readFile('src/demo/fake.ts', 'utf8');
+  expect(src.match(/\.listen\(/g)).toHaveLength(1);
+  expect(src).toContain("server.listen(opts.port ?? 0, '127.0.0.1', resolve)");
+  expect(new URL(fake.url).hostname).toBe('127.0.0.1');
+});
+
+// ---- the copy depthchart demo ships: the demo's models alone, and nothing a test asks for by name
+
+describe('as the demo runs it', () => {
+  let shipped: FakeProvider;
+  beforeAll(async () => {
+    shipped = await startShippedFake({ maxBodyBytes: 4096 });
+  });
+  afterAll(async () => {
+    await shipped.close();
+  });
+  const ask = (model: string) => post(`${shipped.openaiBase}/chat/completions`, { ...chat, model }, { authorization: 'Bearer k' });
+
+  it('answers the demo’s models, alone or combined, and any other model with a 404 the SDKs show', async () => {
+    for (const model of ['fake-small', 'fake-terse', 'fake-json-broken', 'fake-other-tool', 'fake-terse-slow', 'fake-flaky-wordy']) expect((await ask(model)).status, model).toBe(200);
+    for (const model of ['gpt-5', 'claude-opus-5-5', 'fake-hang', 'fake-leak-key', 'fake-leak-key-ok', 'fake-vanish', 'fake-drop', 'fake-html', 'fake-fail-500', 'fake-flaky-429', 'fake-gzip', 'fake-big', 'fake-small-misdirected', 'fake-']) {
+      const res = await ask(model);
+      expect(res.status, model).toBe(404);
+      expect(await readJson(res), model).toEqual({ error: { message: `The Depth Chart demo's fake provider has no model named ${model}.`, type: 'not_found_error' } });
+    }
+    const anthropic = await post(`${shipped.anthropicBase}/v1/messages`, { model: 'claude-haiku-5-5', max_tokens: 9, messages: [{ role: 'user', content: 'Hi' }] }, { 'x-api-key': 'k' });
+    expect(anthropic.status).toBe(404);
+    const google = await post(`${shipped.googleBase}/models/gemini-3:generateContent`, { contents: [{ role: 'user', parts: [{ text: 'Hi' }] }] }, { 'x-goog-api-key': 'k' });
+    expect(google.status).toBe(404);
+  });
+
+  it('refuses a body over its limit with 413, and keeps none of it', async () => {
+    const res = await post(`${shipped.openaiBase}/chat/completions`, { ...chat, padding: 'x'.repeat(8192) }, { authorization: 'Bearer k' }).catch((err: Error) => err);
+    // a client may see the 413, or the connection end while it is still sending
+    if (res instanceof Response) expect(res.status).toBe(413);
+    else expect(res).toBeInstanceOf(Error);
+    expect((await ask('fake-small')).status).toBe(200);
+    expect(await readFile('src/demo/fake.ts', 'utf8')).toContain('export const MAX_BODY_BYTES = 25 * 1024 * 1024;');
+  });
+
+  it('answers only requests addressed to 127.0.0.1 or localhost at its port, and never a web page’s', async () => {
+    const port = new URL(shipped.url).port;
+    const body = { ...chat, model: 'fake-small' };
+    expect((await rawRequest('POST', `${shipped.openaiBase}/chat/completions`, { headers: { host: 'evil.example', authorization: 'Bearer k' }, body })).status).toBe(403);
+    expect((await rawRequest('POST', `${shipped.openaiBase}/chat/completions`, { headers: { host: `127.0.0.1:${port}`, authorization: 'Bearer k' }, body })).status).toBe(200);
+    expect((await rawRequest('POST', `${shipped.openaiBase}/chat/completions`, { headers: { host: `localhost:${port}`, authorization: 'Bearer k' }, body })).status).toBe(200);
+    for (const browser of [{ origin: 'http://evil.example' }, { 'sec-fetch-site': 'cross-site' }] as Array<Record<string, string>>) {
+      expect((await rawRequest('POST', `${shipped.openaiBase}/chat/completions`, { headers: { ...browser, authorization: 'Bearer k' }, body })).status).toBe(403);
+    }
+  });
 });

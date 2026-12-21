@@ -4,7 +4,7 @@ import type { Recorder } from '../record/recorder.js';
 import { InvalidRunRequestError, RunRefusedError, type Engine } from '../replay/engine.js';
 import type { Keys } from '../replay/keys.js';
 import { isCompareMode } from '../replay/change.js';
-import { loadPriceOverrides, pricedModels } from '../replay/prices.js';
+import { pricedModels, type Price } from '../replay/prices.js';
 import { failRun, refileRuns, stillGoing, type RunStore } from '../replay/runs.js';
 import type { RunFile, Target, TargetProvider } from '../replay/types.js';
 import { buildRunView } from '../replay/view.js';
@@ -42,6 +42,10 @@ export interface ApiContext {
   streams: Set<ServerResponse>;
   /** Why the recording key is for this session only, or null when it is the user's own. */
   keyProblem(): string | null;
+  /** The prices in force: the project's depthchart/prices.json, or in the demo the demo's own. */
+  prices(): Promise<Record<string, Price>>;
+  /** The demo: the model picker offers the demo's own models alone. */
+  demo: boolean;
 }
 
 class HttpError extends Error {
@@ -135,10 +139,13 @@ function openEventStream(req: IncomingMessage, res: ServerResponse, ctx: ApiCont
     'x-content-type-options': 'nosniff',
   });
   res.flushHeaders();
-  const send = (event: ServerEvent) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+  // Closing ends the stream before the recordings still being written are done, and each says so
+  // when it is: written after the end, it would be an 'error' nothing handles, ending the process.
+  const write = (text: string) => void (res.writableEnded || res.destroyed || res.write(text));
+  const send = (event: ServerEvent) => write(`data: ${JSON.stringify(event)}\n\n`);
   for (const event of ctx.takePendingNotices()) send(event);
   const unsubscribe = ctx.events.subscribe(send);
-  const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
+  const ping = setInterval(() => write(': ping\n\n'), PING_MS);
   ctx.streams.add(res);
   req.on('close', () => {
     clearInterval(ping);
@@ -382,7 +389,7 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
   if (is('GET', 'status')) return sendJson(res, 200, { ...(await ctx.status.report()), keyProblem: ctx.keyProblem() });
   if (is('GET', 'board')) return sendJson(res, 200, { rows: await ctx.board.rows() });
   // the model picker's list: read from the price tables, nothing is asked of a provider
-  if (is('GET', 'models')) return sendJson(res, 200, { models: pricedModels(await loadPriceOverrides(ctx.dir)) });
+  if (is('GET', 'models')) return sendJson(res, 200, { models: pricedModels(await ctx.prices(), { bundled: !ctx.demo }) });
   if (is('GET', 'keys')) return sendJson(res, 200, keys.status());
   if (is('POST', 'keys')) {
     const { provider, key } = checkedKey(await readJson(req));
@@ -436,7 +443,7 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
         const run = stored && (engine.progress(b) ?? stored);
         if (!run) throw notFound();
         const results = await runs.readResults(b);
-        const overrides = await loadPriceOverrides(ctx.dir);
+        const overrides = await ctx.prices();
         // one at a time: a run can name thousands of calls
         const calls: Recording[] = [];
         for (const id of run.callIds) {

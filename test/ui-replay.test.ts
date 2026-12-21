@@ -43,7 +43,7 @@ import {
   type Selection,
 } from '../ui/src/replay.js';
 import type { PricedModel } from '../src/shared/types.js';
-import { fakeNonStreamBody } from './fakes/provider.js';
+import { fakeNonStreamBody } from '../src/demo/fake.js';
 import { tmpDir } from './helpers.js';
 
 const NO_KEYS: KeySources = { openai: null, anthropic: null, google: null };

@@ -82,14 +82,21 @@ export interface CompareInfo {
   choices: Array<{ mode: CompareMode; available: boolean; same: number; total: number }>;
 }
 
-/** GET /api/models: each model with a price, from Depth Chart's table or the project's depthchart/prices.json. */
+/**
+ * Where a price came from: Depth Chart's own table (`bundled`), the project's
+ * depthchart/prices.json (`override`), or the demo's made-up prices (`demo`), which are never a
+ * real model's and are said to be made up wherever they are shown.
+ */
+export type PriceSource = 'bundled' | 'override' | 'demo';
+
+/** GET /api/models: each model with a price, from Depth Chart's table or the project's depthchart/prices.json; in the demo, the demo's alone. */
 export interface PricedModel {
   provider: TargetProvider;
   model: string;
   /** Dollars per million tokens. */
   inputPerMTok: number;
   outputPerMTok: number;
-  source: 'bundled' | 'override';
+  source: PriceSource;
   /** The day the price was checked, YYYY-MM-DD. */
   asOf: string;
   /** For a price from depthchart/prices.json, how it stands against Depth Chart's own (see Estimate's priceCheck); null otherwise. */
@@ -127,6 +134,11 @@ export interface AppState {
   fromRepository: number;
   bytes: number;
   version: string;
+  /**
+   * The no-cost demo (`depthchart demo`): every provider is a fake one on this machine, and the
+   * prices are made up. The app says so on every page, so that no screenshot passes for real results.
+   */
+  demo: boolean;
 }
 
 /** GET /api/status. Every number is observed from what Depth Chart did; nothing is probed to find it. */
@@ -266,7 +278,7 @@ export interface Estimate {
     outputTokens: number;
     costUsd: number | null;
     estimated: boolean;
-    price: { source: 'bundled' | 'override'; asOf: string } | null;
+    price: { source: PriceSource; asOf: string } | null;
     /** Output tokens if every answer ran to its request's limit; null when a call sets none. */
     maxOutputTokens: number | null;
     /** "Up to": the cost if every answer ran to its limit, at the output rate; null when the price or a limit is unknown. */
@@ -327,7 +339,7 @@ export interface RunView {
     p95Ms: number | null;
     estimated: boolean;
     /** Where the recorded model's price came from; null when it is unknown. */
-    price: { source: 'bundled' | 'override'; asOf: string } | null;
+    price: { source: PriceSource; asOf: string } | null;
     /** How many of the successful calls ran in fast mode, which a replay never asks for: their times are not like a replay's. */
     fastMode: number;
   };
@@ -347,7 +359,7 @@ export interface RunView {
     p95Ms: number | null;
     /** The cost rests on token counts that were estimated, where the provider reported none. */
     estimated: boolean;
-    price: { source: 'bundled' | 'override'; asOf: string } | null;
+    price: { source: PriceSource; asOf: string } | null;
     /**
      * Why answers failed on this model: the first failure in the run's order of calls that was
      * sent, with the provider's status (null when there was none, as for a dropped connection).

@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { forward, type Exchange } from '../src/proxy/forward.js';
 import { matchRoute, splitRequestUrl, UpstreamEscapeError, type Route } from '../src/proxy/upstream.js';
 import { SseParser } from '../src/record/sse.js';
-import { startServer, type RunningServer } from '../src/server/server.js';
+import { startServer, type RunningServer, type ServerOptions } from '../src/server/server.js';
 import type { ServerEvent } from '../src/shared/types.js';
-import { startFakeProvider, type FakeProvider, type FakeProviderOptions } from './fakes/provider.js';
+import { startFakeProvider, type FakeProvider, type FakeProviderOptions } from './fakes.js';
 
 // ---- small utilities -------------------------------------------------------
 
@@ -60,8 +60,8 @@ export function homeAt(home: string): { configDir: string; restore: () => void }
   };
 }
 
-/** Polls every 20 ms and resolves with the first truthy value. */
-export async function waitFor<T>(fn: () => T | Promise<T>, timeoutMs = 2000): Promise<NonNullable<T>> {
+/** Polls every 20 ms and resolves with the first truthy value. 5 seconds by default: a recording can land late on a slow runner (Windows CI). */
+export async function waitFor<T>(fn: () => T | Promise<T>, timeoutMs = 5000): Promise<NonNullable<T>> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await fn();
@@ -268,7 +268,7 @@ export async function collectEvents(app: RunningServer, into: ServerEvent[]): Pr
 }
 
 export async function startStack(
-  opts: { fake?: FakeProviderOptions; dir?: string; env?: NodeJS.ProcessEnv } = {},
+  opts: { fake?: FakeProviderOptions; dir?: string; env?: NodeJS.ProcessEnv; demo?: ServerOptions['demo'] } = {},
 ): Promise<Stack> {
   const fake = await startFakeProvider(opts.fake);
   const dir = opts.dir ?? (await tmpDir());
@@ -280,6 +280,7 @@ export async function startStack(
     uiDir: FIXTURE_UI_DIR,
     // never the developer's own keys: a test must not be able to spend
     env: opts.env ?? {},
+    ...(opts.demo && { demo: opts.demo, googleUpstream: fake.googleBase }),
   });
   const events: ServerEvent[] = [];
   const stopEvents = await collectEvents(app, events);

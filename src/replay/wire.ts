@@ -11,6 +11,7 @@
 // that one request through the handler fetch gives it: no async context or shared state is
 // needed to tell concurrent requests apart. A second dispatch for the same attempt is refused
 // before anything of it is written.
+import { directDispatcher, globalDispatcher, isLoopbackUrl, type Dispatcher } from '../proxy/direct.js';
 
 /** What became of one attempt's request on its connection. */
 export interface Wire {
@@ -32,21 +33,15 @@ export class ResendRefusedError extends Error {
   code = 'DEPTHCHART_RESEND_REFUSED';
 }
 
-interface Dispatcher {
-  dispatch(opts: unknown, handler: object): boolean;
-}
-
 /**
- * The dispatcher fetch uses when it is given none: Node keeps it on globalThis once fetch has
- * loaded (undici 8 under the `.2` name, with a `.1` wrapper for older handlers; undici 6 and 7
- * under `.1`). Read when a request is dispatched, so fetch has loaded by then.
+ * The dispatcher fetch would use for the request, read when it is dispatched, so fetch has loaded
+ * by then (see direct.ts): for an upstream on this machine, one that connects directly, never
+ * through the proxy Node's env proxy names, which would be handed the key.
  */
-function globalDispatcher(): Dispatcher | undefined {
-  for (const name of ['undici.globalDispatcher.2', 'undici.globalDispatcher.1']) {
-    const dispatcher = (globalThis as Record<symbol, unknown>)[Symbol.for(name)];
-    if (typeof dispatcher === 'object' && dispatcher !== null && typeof (dispatcher as Dispatcher).dispatch === 'function') return dispatcher as Dispatcher;
-  }
-  return undefined;
+function dispatcherFor(opts: unknown): Dispatcher | undefined {
+  const origin = typeof opts === 'object' && opts !== null ? (opts as { origin?: unknown }).origin : undefined;
+  const local = (typeof origin === 'string' || origin instanceof URL) && isLoopbackUrl(origin);
+  return (local ? directDispatcher() : undefined) ?? globalDispatcher();
 }
 
 /**
@@ -89,7 +84,7 @@ function onceDispatcher(wire: Wire): Dispatcher {
         throw new ResendRefusedError(`the client tried to send the request again after a ${wire.status ?? 'failed'} answer; Depth Chart does not`);
       }
       dispatched = true;
-      const real = globalDispatcher();
+      const real = dispatcherFor(opts);
       if (!real) throw new Error('Node’s HTTP client could not be found, so the request was not sent');
       wire.seen = true;
       return real.dispatch(opts, watched(handler, wire));

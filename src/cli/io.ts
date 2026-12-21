@@ -35,6 +35,11 @@ export interface CliIo {
    * Ctrl+C reaches every process in the group. Read from stdin being a terminal, unless replaced (tests).
    */
   foreground?: boolean;
+  /**
+   * Writes `line` over the line it wrote last, for a count that moves ("7 of 19"); `last` ends the
+   * line. Only when stdout is a terminal: elsewhere it is left out, and a command says its line once.
+   */
+  progress?: (line: string, last?: boolean) => void;
 }
 
 /**
@@ -61,6 +66,8 @@ export const processIo: CliIo = {
   ask: (question) => readAnswer(question, process.stdin, process.stderr),
   // fd 0 asked directly: process.stdin would open a stream on it
   foreground: isatty(0),
+  // fd 1 asked directly, as fd 0 is above
+  ...(isatty(1) && { progress: (line: string, last = false) => void process.stdout.write(`\r${line}\u001b[K${last ? '\n' : ''}`) }),
 };
 
 // ---- printing ------------------------------------------------------------------------

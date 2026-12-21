@@ -303,7 +303,7 @@ export function Group({
       {tab === 'calls' && <CallsTab groupId={id} calls={calls} callId={callId} tick={tick} now={now} />}
       {tab === 'runs' && <RunsTab runs={promptRuns} error={runsError} now={now} />}
       {replaying && group && calls && state && (
-        <ReplayDialog groupId={id} kind={group.kind} calls={calls} upstreams={state.upstreams} starter={starter} initial={replayWith} onClose={closeReplay} />
+        <ReplayDialog groupId={id} kind={group.kind} calls={calls} upstreams={state.upstreams} starter={starter} initial={replayWith} demo={state.demo} onClose={closeReplay} />
       )}
       {deleting && (
         <ConfirmDialog title="Delete recordings" action="Delete" onConfirm={() => api.deleteGroupCalls(id).then(() => undefined)} onClose={() => setDeleting(false)}>

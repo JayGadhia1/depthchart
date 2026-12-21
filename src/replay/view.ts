@@ -1,5 +1,5 @@
 import { previewOf } from '../group/parts.js';
-import type { Provider, Recording, Usage } from '../shared/types.js';
+import type { PriceSource, Provider, Recording, Usage } from '../shared/types.js';
 import { answerOf } from './answer.js';
 import { changeBetween, COMPARE_MODES, modesFor, usualMode, type CompareMode } from './change.js';
 import { ASKED_NOTHING, askedOf, costOf, priceFor, type Asked, type Price } from './prices.js';
@@ -27,7 +27,7 @@ export interface RunView {
     medianMs: number | null;
     p95Ms: number | null;
     estimated: boolean;
-    price: { source: 'bundled' | 'override'; asOf: string } | null;
+    price: { source: PriceSource; asOf: string } | null;
     /** How many of the successful calls ran in fast mode, which a replay never asks for: their times are not like a replay's. */
     fastMode: number;
   };
@@ -53,7 +53,7 @@ export interface RunView {
     p95Ms: number | null;
     /** The cost rests on token counts that were estimated, where the provider reported none. */
     estimated: boolean;
-    price: { source: 'bundled' | 'override'; asOf: string } | null;
+    price: { source: PriceSource; asOf: string } | null;
     /**
      * Why answers failed on this model: the first failure in the run's order of calls that was
      * sent, with the provider's status (null when there was none, as for a dropped connection).

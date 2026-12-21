@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { AssemblyError, assembleStream, isStreamComplete } from '../../src/record/assemble.js';
 import { SseParser, type SseEvent } from '../../src/record/sse.js';
 import type { EndpointKind } from '../../src/shared/types.js';
-import { fakeNonStreamBody, fakeStreamBytes } from '../fakes/provider.js';
+import { fakeNonStreamBody, fakeStreamBytes } from '../../src/demo/fake.js';
 import { text, tool, USER_TEXT } from '../helpers.js';
 
 const kinds: EndpointKind[] = ['openai.chat', 'openai.responses', 'anthropic.messages'];

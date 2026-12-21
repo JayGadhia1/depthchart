@@ -7,6 +7,8 @@ import {
   callChoices,
   capAdvice,
   DEFAULT_CAP,
+  demoKeysLine,
+  dialogWords,
   estimateCost,
   estimateNotes,
   estimateRequest,
@@ -61,6 +63,7 @@ export function ReplayDialog({
   upstreams,
   starter = null,
   initial,
+  demo = false,
   onClose,
 }: {
   groupId: string;
@@ -72,6 +75,8 @@ export function ReplayDialog({
   starter?: StarterModel | null;
   /** The models to start with, as the next step proposes them. */
   initial?: TargetDraft[];
+  /** The demo (AppState.demo): its fake models alone, a made-up key, nothing billed. */
+  demo?: boolean;
   onClose: () => void;
 }) {
   const nextUid = useRef(1);
@@ -190,9 +195,10 @@ export function ReplayDialog({
   const sources = keys ? chosenProviders.filter((p) => keys[p] !== null) : [];
   // a key the estimate on screen waits for: the reason sits beside its field too
   const waitingFor = new Set(current && !estimating ? current.estimate.missingKeys : []);
+  const words = dialogWords(demo);
 
   return (
-    <Dialog title={replayTitle(calls.length, selection.calls)} sub="Each call is sent again to the models below, with your own keys." onClose={onClose}>
+    <Dialog title={replayTitle(calls.length, selection.calls)} sub={words.sub} onClose={onClose}>
       <div className="rows">
         {drafts.map((draft, index) => (
           <TargetRow
@@ -205,6 +211,7 @@ export function ReplayDialog({
             models={models}
             tokens={tokens}
             starter={starter}
+            listedOnly={demo}
             inputRef={(element) => {
               if (element) fields.current.set(draft.uid, element);
               else fields.current.delete(draft.uid);
@@ -248,9 +255,12 @@ export function ReplayDialog({
             {cap === null ? `at most ${formatCount(DEFAULT_CAP)} requests per run, retries included` : `at most ${formatCount(cap)} requests for this run, retries included`}
           </span>
         </FieldBox>
-        {sources.length > 0 && (
-          <p className="t3 keys">{sources.map((p) => `${providerLabel(p)} key ${SOURCE[keys![p]!]}, sent to ${destinationHost(p, upstreams)}.`).join(' ')}</p>
-        )}
+        {sources.length > 0 &&
+          (demo ? (
+            <p className="t3 keys">{demoKeysLine(destinationHost(sources[0], upstreams))}</p>
+          ) : (
+            <p className="t3 keys">{sources.map((p) => `${providerLabel(p)} key ${SOURCE[keys![p]!]}, sent to ${destinationHost(p, upstreams)}.`).join(' ')}</p>
+          ))}
         {asked.map((provider) => (
           <KeyField key={provider} provider={provider} host={destinationHost(provider, upstreams)} blocking={waitingFor.has(provider)} onSaved={loadKeys} />
         ))}
@@ -288,7 +298,7 @@ export function ReplayDialog({
       )}
 
       <div className="foot">
-        <span className="note">Billed to your provider accounts. Nothing is sent until you press Run.</span>
+        <span className="note">{words.foot}</span>
         {/* never given the focus when the focused control goes: a second Enter would close the dialog */}
         <Button variant="quiet" data-avoid-focus onClick={onClose}>
           Cancel
@@ -349,6 +359,7 @@ export function TargetRow({
   models = null,
   tokens = null,
   starter = null,
+  listedOnly = false,
   inputRef,
   onChange,
   onRemove,
@@ -363,6 +374,8 @@ export function TargetRow({
   models?: PricedModel[] | null;
   tokens?: PromptTokens | null;
   starter?: StarterModel | null;
+  /** The demo: the list offers its models alone, never what was typed. */
+  listedOnly?: boolean;
   inputRef?: (element: HTMLInputElement | null) => void;
   onChange: (change: Partial<TargetDraft>) => void;
   onRemove: () => void;
@@ -373,7 +386,10 @@ export function TargetRow({
   const listId = `${id}-list`;
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const found = useMemo(() => (models && models.length > 0 ? suggestModels(model, models, tokens, starter) : null), [model, models, tokens, starter]);
+  const found = useMemo(
+    () => (models && models.length > 0 ? suggestModels(model, models, tokens, starter, { listedOnly }) : null),
+    [model, models, tokens, starter, listedOnly],
+  );
   const options: Option[] = found
     ? [...found.groups.flatMap((g) => g.items.map((item): Option => ({ kind: 'model', item }))), ...(found.asTyped !== null ? [{ kind: 'typed', text: found.asTyped } as Option] : [])]
     : [];

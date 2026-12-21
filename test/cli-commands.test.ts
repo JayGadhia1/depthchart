@@ -15,7 +15,7 @@ import type { Recording } from '../src/shared/types.js';
 import { newRecordingId } from '../src/store/paths.js';
 import { createStore } from '../src/store/store.js';
 import { VERSION } from '../src/version.js';
-import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from './fakes/provider.js';
+import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from './fakes.js';
 import { closedPort, configFolderAt, FIXTURE_UI_DIR, post, readJson, startStack, tmpDir, waitFor, type Stack } from './helpers.js';
 
 // Windows has no POSIX signals, symlinks need a privilege, and control characters cannot be in file names there.
@@ -141,6 +141,7 @@ it('status --json reads a folder with recordings while no server runs', async ()
     dir: s.dir,
     running: false,
     url: null,
+    demo: false,
     storage: { recordings: 3, kept: 1, fromRepository: 0, groups: 1, runs: 0, bytes: expect.any(Number) },
     skipped: 0,
     keyProblem: null,
@@ -479,6 +480,22 @@ it('run sets the names LangChain reads first too, and forwards to an address the
   expect(t.err).toContain(`OpenAI calls are forwarded to ${gateway.openaiBase} (from OPENAI_API_BASE)`);
   expect(t.err).toContain(`Anthropic calls are forwarded to ${gateway.anthropicBase} (from ANTHROPIC_API_URL)`);
   expect(t.err).toContain('2 calls recorded.');
+});
+
+it('run adds this machine to NO_PROXY and no_proxy for its command, keeping what they held, so an env proxy never carries the app’s key', async () => {
+  const dir = await tmpDir();
+  const port = await closedPort();
+  const report = join(await tmpDir(), 'report.json');
+  const printEnv = `require('node:fs').writeFileSync(process.env.REPORT, JSON.stringify({ NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy }))`;
+  const t = terminal({ env: { REPORT: report, NO_PROXY: 'corp.example,.internal', no_proxy: '' } });
+  expect(await main(['run', '--dir', dir, '--port', String(port), '--', process.execPath, '-e', printEnv], t.io)).toBe(0);
+  const seen = JSON.parse(await readFile(report, 'utf8'));
+  if (process.platform === 'win32') {
+    // one variable whatever its case: the last one set wins
+    expect(seen.NO_PROXY).toMatch(/127\.0\.0\.1,localhost,::1$/);
+  } else {
+    expect(seen).toEqual({ NO_PROXY: 'corp.example,.internal,127.0.0.1,localhost,::1', no_proxy: 'corp.example,.internal,127.0.0.1,localhost,::1' });
+  }
 });
 
 it('run refuses a provider’s two variables naming different addresses, names both, and runs nothing; the same address twice is no conflict', async () => {

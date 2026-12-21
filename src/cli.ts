@@ -2,6 +2,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isCommand } from './cli/args.js';
+import { demoCommand } from './cli/demo.js';
 import { feedbackCommand } from './cli/feedback.js';
 import { CliUsageError, processIo, shown, type CliIo } from './cli/io.js';
 import { callsCommand, groupsCommand } from './cli/list.js';
@@ -9,6 +10,7 @@ import { replayCommand } from './cli/replay.js';
 import { runCommand } from './cli/run.js';
 import { startCommand } from './cli/start.js';
 import { statusCommand } from './cli/status.js';
+import { noProxyForLoopback } from './proxy/direct.js';
 import { trustCommand } from './cli/trust.js';
 import { VERSION } from './version.js';
 
@@ -56,6 +58,8 @@ export async function main(argv: string[], io: CliIo = processIo): Promise<numbe
         return await startCommand(rest, io, cwd, named);
       case 'run':
         return await runCommand(rest, io, cwd);
+      case 'demo':
+        return await demoCommand(rest, io, cwd);
       case 'status':
         return await statusCommand(rest, io, cwd);
       case 'groups':
@@ -104,6 +108,9 @@ export function ignoreClosedOutput(streams: Array<Pick<NodeJS.WriteStream, 'on'>
 const entry = process.argv[1];
 if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) {
   ignoreClosedOutput([process.stdout, process.stderr]);
+  // a second guard beside the direct dispatcher (proxy/direct.ts): Node's env proxy reads NO_PROXY on
+  // every request, so nothing this program sends to 127.0.0.1 goes through a proxy, whatever Node does
+  noProxyForLoopback(process.env);
   main(process.argv.slice(2)).then(
     async (code) => {
       await Promise.all([flushed(process.stdout), flushed(process.stderr)]);

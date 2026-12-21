@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants } from 'node:os';
+import { noProxyForLoopback } from '../proxy/direct.js';
 import { anthropicRoot } from '../proxy/upstream.js';
 import { safeUpstream } from '../record/redact.js';
 import { AlreadyRunningError, runningServer, type InstanceFile } from '../server/instance.js';
@@ -57,6 +58,9 @@ export const NAMING_HINT = 'To name a prompt yourself, send the header x-depthch
 
 const ANOTHER_RUN =
   'Another `depthchart run` is recording in this folder. Start a shared server with `depthchart start`, then run both commands.';
+
+/** Its upstreams are the demo's fake provider: an app's calls, and its key, are not for it. */
+export const DEMO_RUNNING = 'A Depth Chart demo is running for this folder, with fake models. Stop it first, or run your app elsewhere.';
 
 /**
  * How long after a SIGINT in a terminal the command is given to end before it is passed the SIGINT
@@ -298,6 +302,10 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   let own: RunningServer | null = null;
   // a server that is closing is waited for: attached to, it would answer 503 to every call
   const running = await serverAfterClose(opts.dir, io);
+  if (running?.demo) {
+    io.err(DEMO_RUNNING);
+    return 2;
+  }
   // that server closes when its own command ends, and this command's calls would then fail
   if (running?.temporary) {
     io.err(ANOTHER_RUN);
@@ -323,7 +331,12 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
         return 2;
       }
       // that server answered /healthz for this folder: it is the folder's own
-      refuseWhatItCannotTake(opts, env, (await runningServer(opts.dir)) ?? { url: err.url });
+      const meanwhile = await runningServer(opts.dir);
+      if (meanwhile?.demo) {
+        io.err(DEMO_RUNNING);
+        return 2;
+      }
+      refuseWhatItCannotTake(opts, env, meanwhile ?? { url: err.url });
       url = err.url;
     }
     if (own) {
@@ -397,9 +410,13 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   });
   for (const [signal, listener] of listeners) signals.on(signal, listener);
   const startedAt = new Date();
+  // Depth Chart's address is on this machine: an app whose HTTP client honours an env proxy (Node's
+  // NODE_USE_ENV_PROXY, among others) would otherwise send its calls, key and all, to that proxy
+  const childEnv = { ...env, ...addresses };
+  noProxyForLoopback(childEnv);
   let ending: Ending;
   try {
-    ending = await runChild(opts.command, { ...env, ...addresses }, io.cwd ?? process.cwd(), (started) => {
+    ending = await runChild(opts.command, childEnv, io.cwd ?? process.cwd(), (started) => {
       child = started;
     });
     exited = true;
