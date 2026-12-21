@@ -41,11 +41,12 @@ export function isCrossSiteFetch(req: IncomingMessage): boolean {
 }
 
 /**
- * Did a browser make this request at all? Browsers send Sec-Fetch-Site on
- * every request, typed addresses included; SDKs and Node's fetch never do.
+ * Did a browser make this request at all? Browsers send Sec-Fetch-Site on every request, typed
+ * addresses included, with Sec-Fetch-Dest (and Sec-Fetch-User on a navigation); SDKs send none of
+ * them, nor Origin. Sec-Fetch-Mode alone is not a browser's: Node's own fetch, which SDKs use, sends it.
  */
 export function isFromBrowser(req: IncomingMessage): boolean {
-  return req.headers.origin !== undefined || fetchSite(req) !== undefined;
+  return req.headers.origin !== undefined || Object.keys(req.headers).some((name) => name.startsWith('sec-fetch-') && name !== 'sec-fetch-mode');
 }
 
 const digest = (text: string) => createHash('sha256').update(text).digest();

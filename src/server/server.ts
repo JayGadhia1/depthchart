@@ -507,6 +507,8 @@ async function serveFolder(
       // HEAD (the page takes no other), and what an SDK given the bare address asks for (/v1/...)
       const method = req.method ?? '';
       if (match || (method !== 'GET' && method !== 'HEAD') || pathname === '/v1' || pathname.startsWith('/v1/')) {
+        // a web page's request gets no hint, and no line in the terminal: it could word that line
+        if (isFromBrowser(req)) return sendJson(res, 403, { error: 'browser requests are not accepted' });
         return unknownPath(req, res, pathname);
       }
 
