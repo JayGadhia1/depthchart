@@ -603,12 +603,16 @@ export function createEngine(deps: EngineDeps): Engine {
     httpStatus,
   });
 
-  /** A request that got no answer at all, not even a status line: sent again only when it never left whole. */
+  /** A request that got no answer at all, not even a status line: sent again only when none of it was written. */
   function noAnswer(err: unknown, wire: Wire): Failure {
     const detail = `network error: ${causeOf(err)}`;
     if (mayResend(wire, err)) return { kind: 'failure', retry: true, reason: reasonOf(detail) };
-    const when = wire.whole ? 'the connection closed after the whole request was sent' : 'the request may have reached the provider';
-    return { kind: 'failure', retry: false, reason: reasonOf(`${detail}; ${when}, so it was not tried again: the provider may already be doing the work`) };
+    const why = wire.whole
+      ? 'the connection closed after the whole request was sent, so it was not tried again: the provider may already be doing the work'
+      : wire.started
+        ? 'the connection failed while the request was being sent, so it was not tried again'
+        : 'the request may have reached the provider, so it was not tried again';
+    return { kind: 'failure', retry: false, reason: reasonOf(`${detail}; ${why}`) };
   }
 
   async function fetchOnce(req: HttpRequest, runSignal: AbortSignal, onSend: () => void, wire: Wire): Promise<{ kind: 'body'; body: unknown; httpStatus: number } | Failure> {
