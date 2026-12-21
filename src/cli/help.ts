@@ -3,6 +3,7 @@ import type { Command } from './args.js';
 const SECTIONS: Record<Command, string> = {
   start: `depthchart [start] [options]
   Records the model calls your app sends through Depth Chart, and shows them in your browser.
+  To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.
 
   --port <n>                  Port to listen on (default 4664)
   --dir <path>                Project folder; recordings go in <path>/.depthchart (default: current folder)
@@ -15,6 +16,7 @@ const SECTIONS: Record<Command, string> = {
   Runs the command with OPENAI_BASE_URL and ANTHROPIC_BASE_URL pointing at Depth Chart, so its
   model calls are recorded, and exits with the command's exit code. Uses the Depth Chart already
   running for the folder, or starts one for as long as the command runs.
+  To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.
 
   Calls are forwarded where they would have gone without Depth Chart: to the address the command's
   own OPENAI_BASE_URL or ANTHROPIC_BASE_URL named, if it had one, unless an upstream flag says

@@ -9,6 +9,7 @@ import { afterEach, expect, it } from 'vitest';
 import { main, type CliIo } from '../src/cli.js';
 import { fastModeLine, replayCommand } from '../src/cli/replay.js';
 import { broadFolderWarning, startupProblem } from '../src/cli/folder.js';
+import { helpFor } from '../src/cli/help.js';
 import { startCommand } from '../src/cli/start.js';
 import type { Recording } from '../src/shared/types.js';
 import { newRecordingId } from '../src/store/paths.js';
@@ -1538,7 +1539,9 @@ it('run says how many calls it recorded when its command ends, and what to check
   const report = join(await tmpDir(), 'report.json');
   const one = terminal({ env: { REPORT: report, EXIT_CODE: '0' } });
   expect(await main(['run', '--dir', await tmpDir(), '--port', String(await closedPort()), ...upstreams, '--', process.execPath, '-e', CALL_AND_REPORT], one.io)).toBe(0);
-  expect(one.err.at(-1)).toBe('1 call recorded.');
+  // and how to name a prompt, said where a first-time user looks (test A, item 1)
+  expect(one.err.slice(-2)).toEqual(['1 call recorded.', 'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.']);
+  for (const section of ['start', 'run'] as const) expect(helpFor(section), section).toContain(`  ${'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.'}`);
 
   const none = terminal();
   expect(await main(['run', '--dir', await tmpDir(), '--port', String(await closedPort()), ...upstreams, '--', process.execPath, '-e', ''], none.io)).toBe(0);
@@ -1640,7 +1643,7 @@ itWindows('on Windows, Ctrl+C, Ctrl+Break and closing the window are left to the
     // the command's own shutdown, which still calls the model
     await writeFile(stop, '');
     expect(await running).toBe(42);
-    expect(t.err.at(-1)).toBe('2 calls recorded.');
+    expect(t.err.slice(-2)).toEqual(['2 calls recorded.', 'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.']);
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) expect(t.signals.listenerCount(signal), signal).toBe(0);
     expect(existsSync(join(dir, '.depthchart', 'server.json'))).toBe(false);
   }
@@ -1669,7 +1672,7 @@ itWindows('on Windows, a second Ctrl+C or Ctrl+Break while the command still run
     t.signals.emit(presses[1]);
     expect(await running, presses.join(', ')).toBe(130);
     expect(t.err).toContain('The command was still running at a second Ctrl+C or Ctrl+Break, so Depth Chart ended it.');
-    expect(t.err.at(-1)).toBe('1 call recorded.');
+    expect(t.err.slice(-2)).toEqual(['1 call recorded.', 'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.']);
     expect(t.err.join('\n')).not.toContain('The command was ended by');
     expect(existsSync(join(dir, '.depthchart', 'server.json'))).toBe(false);
   }

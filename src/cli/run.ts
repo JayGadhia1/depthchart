@@ -52,6 +52,9 @@ const PROVIDERS = [
 
 type ProviderEntry = (typeof PROVIDERS)[number];
 
+/** How to name a prompt, as the app's empty screen and the help say it. */
+export const NAMING_HINT = 'To name a prompt yourself, send the header x-depthchart-prompt: <name> with its calls.';
+
 const ANOTHER_RUN =
   'Another `depthchart run` is recording in this folder. Start a shared server with `depthchart start`, then run both commands.';
 
@@ -410,6 +413,8 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   }
   const recorded = await recordedSince(opts.dir, startedAt);
   io.err(recorded > 0 ? `${plural(recorded, 'call')} recorded.` : 'No calls recorded: check that your app uses OPENAI_BASE_URL or ANTHROPIC_BASE_URL.');
+  // said where a first-time user looks, once there are calls to name
+  if (recorded > 0) io.err(NAMING_HINT);
   if (ending.signal) {
     // said already; and as a shell says a Ctrl+C: 128 + 2
     if (endedHere) return 130;
