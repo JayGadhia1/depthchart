@@ -23,14 +23,29 @@ const SECTIONS: Record<Command, string> = {
   --port <n>, --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start`,
 
   status: `depthchart status [--dir <path>] [--json]
-  The version, whether Depth Chart is running for the folder and where, and what is stored there.
-  Needs no running server.`,
+  The version, whether Depth Chart is running for the folder and where, and what is stored there:
+  Recordings (the calls, how many are kept as test cases, and in how many prompts), Runs (the
+  replays), Size (on disk) and any files that could not be read. Needs no running server.
+
+  --dir <path>                Project folder (default: current folder)
+  --json                      Print it as JSON instead`,
 
   groups: `depthchart groups [--dir <path>] [--json]
-  The prompts recorded, each a group of calls: id, name, calls, kept, last seen and models.`,
+  The prompts recorded, each a group of calls, one line each: ID and NAME (either names the prompt
+  for calls and replay), CALLS, KEPT (calls kept as test cases), LAST SEEN (the newest call) and
+  MODELS (the models the calls were made on).
+
+  --dir <path>                Project folder (default: current folder)
+  --json                      Print the prompts as JSON, as the app reads them`,
 
   calls: `depthchart calls <prompt> [--dir <path>] [--json]
-  The calls of one prompt, newest first. <prompt> is the prompt's id or its exact name.`,
+  The calls of one prompt, newest first, one line each: ID, RECORDED (when), MODEL, STATUS (the
+  provider's HTTP status), TOKENS (input / output; ~ where Depth Chart estimated them), TIME, KEPT
+  (kept as a test case) and PREVIEW (the start of the first user message). <prompt> is the prompt's id or
+  its exact name.
+
+  --dir <path>                Project folder (default: current folder)
+  --json                      Print the calls as JSON, as the app reads them`,
 
   replay: `depthchart replay <prompt> --on <provider:model> [--on ...] [options]
   Replays the prompt's calls on one to three other models, then prints for each model the cost per
@@ -44,6 +59,7 @@ const SECTIONS: Record<Command, string> = {
   --cap <n>                   The most requests the run may send, retries included (default 200, at most 5000)
   --yes                       Do not ask before sending
   --json                      Print the finished run as JSON
+  --google-upstream <url>     Where Google requests go (default https://generativelanguage.googleapis.com/v1beta)
   --dir <path>, --openai-upstream <url>, --anthropic-upstream <url>   As for start
 
   Keys are read from the environment only: OPENAI_API_KEY, ANTHROPIC_API_KEY and

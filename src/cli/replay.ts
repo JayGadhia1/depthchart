@@ -1,5 +1,6 @@
 import { bareUpstream, safeUpstream } from '../record/redact.js';
 import { createEngine, MAX_CAP, RunRefusedError, type Estimate } from '../replay/engine.js';
+import type { TargetProvider } from '../replay/types.js';
 import { createKeys, ENV_NAMES } from '../replay/keys.js';
 import { loadPriceOverrides } from '../replay/prices.js';
 import { createRunStore, runPath } from '../replay/runs.js';
@@ -13,6 +14,8 @@ import { findGroup, noSuchGroup, nothingRecorded, readFolder } from './folder.js
 import { helpFor } from './help.js';
 import { STOPPING } from './start.js';
 import { duration, plural, safeJson, shown, table, usd, type CliIo } from './io.js';
+
+const PROVIDERS: TargetProvider[] = ['openai', 'anthropic', 'google'];
 
 /** Calls listed by id when they cannot be replayed; the rest are counted. */
 const LISTED = 10;
@@ -28,6 +31,12 @@ const ESTIMATED_COUNTS =
   "~ marks counts Depth Chart estimated: where the provider reported none, where the request holds more than was recorded, or where an image's or a document's tokens are assumed.";
 
 const nameOf = (target: Target) => `${target.provider}:${shown(target.model)}`;
+
+/** `a`, `a and b`, `a, b and c`. */
+const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** Notes listed for each model under the chart; the rest are counted, and --json has them all. */
+const NOTES_LISTED = 10;
 const count = (n: number, estimated: boolean) => `${estimated ? '~' : ''}${n}`;
 
 function printEstimate(say: Say, group: GroupSummary, calls: number, estimate: Estimate, cap: number): void {
@@ -81,10 +90,15 @@ function printSpendNotes(say: Say, estimate: Estimate, cap: number): void {
       say(`Up to ${usd(t.upToUsd)} on ${nameOf(t.target)} (${priceLabel(t)}) if every answer runs to its output limit (${t.maxOutputTokens} tokens in all).`);
     }
     if (t.priceWarning) say(shown(t.priceWarning));
-    if (t.imageNote) say(shown(t.imageNote));
-    if (t.documentNote) say(shown(t.documentNote));
-    for (const note of t.ceilingNotes) say(shown(note));
   }
+  // each note once: a note every model has is said plainly, one only some have names them
+  const byNote = new Map<string, string[]>();
+  for (const t of estimate.perTarget) {
+    for (const note of [t.imageNote, t.documentNote, ...t.ceilingNotes]) {
+      if (note) byNote.set(note, [...(byNote.get(note) ?? []), nameOf(t.target)]);
+    }
+  }
+  for (const [note, names] of byNote) say(shown(names.length === estimate.perTarget.length ? note : `${listed(names)}: ${note}`));
   if (estimate.fromCases > 0) {
     const verb = estimate.fromCases === 1 ? 'comes' : 'come';
     say(`${plural(estimate.fromCases, 'call')} ${verb} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`);
@@ -117,10 +131,14 @@ function printDestinations(say: Say, opts: ReplayOptions, env: NodeJS.ProcessEnv
     // the app's address is the run command's business; replay sends only where it is told
     if (isDefault && env[variable]?.trim()) say(`${variable} is set, but replay does not read it: to send there, pass --${provider}-upstream.`);
   }
-  if (providers.has('google')) say(google ? `google requests go to ${shown(safeUpstream(google))}` : "google requests go to Google's own address");
+  if (providers.has('google')) {
+    // an address from code (the demo's fake) is not the flag's
+    const flag = opts.googleUpstream !== null ? ' (--google-upstream)' : '';
+    say(google ? `google requests go to ${shown(safeUpstream(google))}${flag}` : "google requests go to Google's own address");
+  }
 }
 
-/** What only code can ask of a replay, never its command line: the no-cost demo sends Google replays to the fake provider. */
+/** What only code can ask of a replay: the no-cost demo sends Google replays to the fake provider. --google-upstream wins. */
 export interface ReplaySettings {
   googleUpstream?: string;
 }
@@ -196,6 +214,17 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
 
   // the environment only: a key is never typed into the command line, where the shell keeps it
   const keys = createKeys(io.env ?? process.env);
+  // before anything else: an estimate the run cannot follow is only in the way
+  const missing = PROVIDERS.filter((provider) => opts.targets.some((t) => t.provider === provider) && !keys.get(provider));
+  if (missing.length > 0) {
+    const problems = keys.problems();
+    for (const provider of missing) {
+      const problem = problems[provider];
+      // a key that is set but cannot be used is not "unset": saying so would send the user looking in the wrong place
+      io.err(problem ? `${ENV_NAMES[provider]} is set, but Depth Chart cannot use it: ${problem}.` : `Set ${ENV_NAMES[provider]} to replay on ${provider}.`);
+    }
+    return 1;
+  }
   // a recording an older build wrote with a replay key quoted back in it is printed without the key
   const folder = await readFolder(opts.dir, { secrets: () => keys.values() });
   if (!folder) {
@@ -207,7 +236,8 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
   const group = findGroup(groups, opts.group);
   if (!group) return noSuchGroup(io, groups, opts.group);
   for (const warning of upstreamWarnings(opts)) io.err(warning);
-  const google = settings.googleUpstream === undefined ? null : bareUpstream(new URL(settings.googleUpstream));
+  const googleAddress = opts.googleUpstream ?? settings.googleUpstream;
+  const google = googleAddress === undefined ? null : bareUpstream(new URL(googleAddress));
 
   const events = createEventHub();
   const engine = createEngine({
@@ -245,18 +275,16 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
     io.err(`Raise the cap with --cap (at most ${MAX_CAP}), or replay fewer calls with --limit.`);
     return 1;
   }
-  if (estimate.missingKeys.length > 0) {
-    const problems = keys.problems();
-    for (const provider of estimate.missingKeys) {
-      const problem = problems[provider];
-      // a key that is set but cannot be used is not "unset": saying so would send the user looking in the wrong place
-      io.err(problem ? `${ENV_NAMES[provider]} is set, but Depth Chart cannot use it: ${problem}.` : `Set ${ENV_NAMES[provider]} to replay on ${provider}.`);
-    }
-    return 1;
-  }
   if (!opts.yes) {
-    const answer = (await io.ask('Proceed? [y/N] ')).trim().toLowerCase();
-    if (answer !== 'y' && answer !== 'yes') {
+    const answer = await io.ask('Proceed? [y/N] ');
+    if (answer === null) {
+      // no answer at all, as when nothing is there to type one: not a "no" a script could take for done
+      io.err('');
+      io.err('Nothing was sent: nobody answered the question. To replay without being asked, pass --yes.');
+      return 1;
+    }
+    const said = answer.trim().toLowerCase();
+    if (said !== 'y' && said !== 'yes') {
       say('Nothing was sent.');
       return 0;
     }
@@ -346,12 +374,38 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
   } else {
     say('');
     printChart(say, view, calls.find((rec) => rec.model === view.baseline.model)?.provider ?? null);
+    printNotCarried(say, view);
     printFailures(say, view, counts);
     say(`Saved in ${shown(runPath(opts.dir, run.id))}`);
   }
   // a run in which nothing came back did not do what it was asked: a script must be able to tell
   const allFailed = counts.ok === 0 && counts.error > 0;
   return file.status === 'done' && !allFailed ? 0 : 1;
+}
+
+/**
+ * Under the chart: what each model was not given as recorded, or was given in another form, by
+ * Depth Chart or by the target's own library, with how many of its answers each note is on.
+ */
+function printNotCarried(say: Say, view: RunView): void {
+  for (const t of view.targets) {
+    const notes = new Map<string, number>();
+    let answers = 0;
+    for (const row of view.rows) {
+      for (const result of row.results) {
+        if (result.targetId !== t.target.id || result.status === 'cannot-replay') continue;
+        answers += 1;
+        for (const note of [...result.notCarriedOver, ...result.libraryWarnings.map((warning) => `the target’s library: ${warning}`)]) {
+          notes.set(note, (notes.get(note) ?? 0) + 1);
+        }
+      }
+    }
+    if (notes.size === 0) continue;
+    say(`Not carried over to ${nameOf(t.target)} as recorded:`);
+    const all = [...notes];
+    for (const [note, n] of all.slice(0, NOTES_LISTED)) say(`  ${shown(note)} (${n} of ${plural(answers, 'answer')})`);
+    if (all.length > NOTES_LISTED) say(`  and ${all.length - NOTES_LISTED} more; --json lists them`);
+  }
 }
 
 /** Under the chart: why answers failed on each model, the first reason each gave, and how many failed in all. */

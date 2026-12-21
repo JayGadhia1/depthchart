@@ -137,10 +137,10 @@ it('--help documents every command, and <command> --help prints only that part',
   const parts: Record<string, { has: string[]; lacks: string[] }> = {
     start: { has: ['--port', '--no-open'], lacks: ['--on', 'depthchart replay'] },
     run: { has: ['-- <command', 'OPENAI_BASE_URL'], lacks: ['--no-open', '--on'] },
-    status: { has: ['--json', '--dir'], lacks: ['--on', '--port'] },
-    groups: { has: ['--json'], lacks: ['--on', '--port'] },
-    calls: { has: ['<prompt>', '--json'], lacks: ['--on', '<group>'] },
-    replay: { has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY'], lacks: ['--no-open', '--port'] },
+    status: { has: ['--json', '--dir', 'Recordings', 'Size'], lacks: ['--on', '--port'] },
+    groups: { has: ['--json', '--dir', 'KEPT', 'LAST SEEN', 'MODELS'], lacks: ['--on', '--port'] },
+    calls: { has: ['<prompt>', '--json', '--dir', 'newest first', 'TOKENS', 'PREVIEW'], lacks: ['--on', '<group>'] },
+    replay: { has: ['--on <provider:model>', '--limit', '--cap', '--yes', 'OPENAI_API_KEY', '--google-upstream <url>'], lacks: ['--no-open', '--port'] },
     feedback: { has: ['--bug', '--idea', '--model', '--no-open'], lacks: ['--dir', '--port', '--on'] },
   };
   for (const [command, { has, lacks }] of Object.entries(parts)) {
@@ -149,6 +149,14 @@ it('--help documents every command, and <command> --help prints only that part',
     const text = t.out.join('\n');
     for (const want of has) expect(text, `${command} --help`).toContain(want);
     for (const unwanted of lacks) expect(text, `${command} --help`).not.toContain(unwanted);
+  }
+  // each of these says what its options do, on a line of their own (0.3, test A)
+  for (const command of ['status', 'groups', 'calls']) {
+    const t = capture();
+    await main([command, '--help'], t.io);
+    const text = t.out.join('\n');
+    expect(text, command).toMatch(/^ {2}--dir <path> +\S/m);
+    expect(text, command).toMatch(/^ {2}--json +\S/m);
   }
 });
 
@@ -330,8 +338,11 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     json: false,
     dir: resolve('/work'),
     ...DEFAULT_UPSTREAMS,
+    // Google's own address
+    googleUpstream: null,
     help: false,
   });
+  expect(parseReplayArgs(['g', '--on', 'google:gemini-x', '--google-upstream', 'http://127.0.0.1:4701/v1beta'], '/work').googleUpstream).toBe('http://127.0.0.1:4701/v1beta');
   expect(
     parseReplayArgs(
       ['g', '--on', 'openai:ft:gpt-4o:org:abc', '--on', 'google:gemini-x', '--limit', '5', '--cap', '5000', '--yes', '--json', '--dir', 'app', '--openai-upstream', 'http://127.0.0.1:4701/v1'],
@@ -347,6 +358,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     dir: resolve('/work/app'),
     openaiUpstream: 'http://127.0.0.1:4701/v1',
     anthropicUpstream: 'https://api.anthropic.com',
+    googleUpstream: null,
     help: false,
   });
   expect(parseReplayArgs(['--help'], '/work').help).toBe(true);
@@ -373,6 +385,7 @@ it('reads replay: targets split at the first colon, limit, cap and the flags', (
     ['g', ...on('openai:m'), '--limit', '1.5'],
     ['g', ...on('openai:m'), '--port', '5000'],
     ['g', ...on('openai:m'), '--anthropic-upstream', 'ftp://example.test'],
+    ['g', ...on('google:m'), '--google-upstream', 'file:///etc/passwd'],
   ]) {
     expect(() => parseReplayArgs(argv, '/work'), JSON.stringify(argv)).toThrow(CliUsageError);
   }
@@ -397,7 +410,7 @@ it('every usage error exits 2 and says where the options are', async () => {
 
 // ---- output helpers ----------------------------------------------------------------
 
-it('the default question reads one line, and an input that has ended answers no', async () => {
+it('the default question reads one line, and an input that has ended answers null, not an empty line', async () => {
   const typed = new PassThrough();
   const shownTo = new PassThrough();
   const answer = readAnswer('Proceed? [y/N] ', typed, shownTo);
@@ -407,12 +420,18 @@ it('the default question reads one line, and an input that has ended answers no'
 
   const closed = new PassThrough();
   closed.end();
-  expect(await readAnswer('Proceed? [y/N] ', closed, new PassThrough())).toBe('');
+  expect(await readAnswer('Proceed? [y/N] ', closed, new PassThrough())).toBeNull();
 
   const silent = new PassThrough();
   const pending = readAnswer('Proceed? [y/N] ', silent, new PassThrough());
   silent.end('');
-  expect(await pending).toBe('');
+  expect(await pending).toBeNull();
+
+  // Enter with nothing typed is an answer: the default
+  const enter = new PassThrough();
+  const empty = readAnswer('Proceed? [y/N] ', enter, new PassThrough());
+  enter.write('\n');
+  expect(await empty).toBe('');
 });
 
 it('tables are plain aligned text', () => {
