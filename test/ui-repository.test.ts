@@ -96,6 +96,23 @@ it('keeps such a prompt’s name readable in a narrow list: the quiet words go t
   expect(narrow).toMatch(/td \.named \.not-here \{[^}]*margin-left: 0;/);
 });
 
+it('says on such a prompt’s Models tab that its starter came with the folder, and offers no next step priced on its counts (release review L3)', async () => {
+  const { ModelsTab, nextStepFor } = await import('../ui/src/pages/Group.tsx' as string);
+  const row = boardRow({ groupId: 'r-1', name: theirs.name, calls: 2 });
+  const html = draw(ModelsTab, { row, rows: [row], error: '', group: theirs, now, onReplay: () => undefined });
+  expect(html).toContain('came with the folder, 2 calls');
+  expect(html).not.toContain('recorded from your app');
+  const own = boardRow({});
+  expect(draw(ModelsTab, { row: own, rows: [own], error: '', group: mine, now, onReplay: () => undefined })).toContain('recorded from your app, 12 calls');
+  // the next step is priced on the prompt's own token counts: not offered on counts the folder came with
+  const models = [{ provider: 'openai', model: 'gpt-5-nano', inputPerMTok: 0.05, outputPerMTok: 0.4, source: 'bundled', asOf: '2026-12-01', priceCheck: null }];
+  const tokens = { input: 1000, output: 100 };
+  const starter = { provider: 'openai', model: 'gpt-5-mini' };
+  const startPriced = (r: BoardRow) => ({ ...r, starter: { ...r.starter!, costPer1k: 0.42 } });
+  expect(nextStepFor(starter, startPriced(own), mine, [...models, { ...models[0], model: 'gpt-5-mini', inputPerMTok: 0.25, outputPerMTok: 2 }], tokens)).not.toBeNull();
+  expect(nextStepFor(starter, startPriced(row), theirs, [...models, { ...models[0], model: 'gpt-5-mini', inputPerMTok: 0.25, outputPerMTok: 2 }], tokens)).toBeNull();
+});
+
 it('says a prompt of the folder’s calls was replayed when a run holds its calls, until they are trusted', async () => {
   const { PromptsTable } = await import('../ui/src/pages/Home.tsx' as string);
   const rows = [boardRow({ groupId: 'r-1', name: theirs.name, replayedBeforeTrust: true }), boardRow({})];

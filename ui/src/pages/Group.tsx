@@ -43,7 +43,7 @@ import {
 } from '../format';
 import { meterParts } from '../meter';
 import { listCatchUp, missingPrompt, promptLabel, runsOfPrompt } from '../prompt';
-import { cheaperModel, promptTokens, type Suggestion, type TargetDraft } from '../replay';
+import { cheaperModel, promptTokens, type PromptTokens, type Suggestion, type TargetDraft } from '../replay';
 import { useBoard } from '../useBoard';
 import { RunsTable } from './Runs';
 
@@ -210,8 +210,7 @@ export function Group({
 
   const starter: StarterModel | null = row?.starter ? { provider: row.starter.provider, model: row.starter.model } : null;
   const tokens = useMemo(() => promptTokens(calls ?? [], starter), [calls, starter?.provider, starter?.model]);
-  // nothing replayed yet: the cheapest priced model of the starter's provider is the first thing to try
-  const next = starter && row && row.strings.length === 0 && models ? cheaperModel(starter, models, tokens) : null;
+  const next = nextStepFor(starter, row, group, models, tokens);
 
   if (missing) {
     return (
@@ -346,6 +345,22 @@ function AddRow({ onReplay, columns }: { onReplay: () => void; columns: number }
  * fields) changed in them. On a prompt nothing has been replayed on, row 2 proposes the next
  * step (`next`): the cheapest priced model of the starter's provider, as the screen's main button.
  */
+/**
+ * The first thing to try on a prompt nothing has been replayed on: the cheapest priced model of
+ * the starter's provider, priced on the prompt's own token counts. None for a prompt of calls the
+ * folder came with, whose counts nothing vouches for.
+ */
+export function nextStepFor(
+  starter: StarterModel | null,
+  row: BoardRow | undefined,
+  group: GroupSummary | undefined,
+  models: readonly PricedModel[] | null,
+  tokens: PromptTokens | null,
+): Suggestion | null {
+  if (!starter || !row || row.strings.length > 0 || !models || group?.fromRepository) return null;
+  return cheaperModel(starter, models, tokens);
+}
+
 export function ModelsTab({
   row,
   rows,
@@ -371,6 +386,8 @@ export function ModelsTab({
 }) {
   const starter = row?.starter ?? null;
   const strings = row?.strings ?? [];
+  // where the starter's calls came from: this app, or the folder, as a repository brought them
+  const from = group?.fromRepository ? 'came with the folder' : 'recorded from your app';
   const named = sharedIds(starter?.model ?? group?.models[0], strings.map((s) => s.target));
   const showWords = strings.some((s) => s.medianChange !== null);
   const columns = showWords ? 6 : 5;
@@ -442,8 +459,8 @@ export function ModelsTab({
                       </td>
                       <td className="t3">
                         {starter
-                          ? `recorded from your app, ${plural(row.calls, 'call')}${starter.otherModels > 0 ? `, ${plural(starter.otherModels, 'other model')} too` : ''}`
-                          : `recorded from your app, ${plural(row.calls, 'call')}, none of them measurable`}
+                          ? `${from}, ${plural(row.calls, 'call')}${starter.otherModels > 0 ? `, ${plural(starter.otherModels, 'other model')} too` : ''}`
+                          : `${from}, ${plural(row.calls, 'call')}, none of them measurable`}
                       </td>
                       {showWords && <td />}
                       {starter?.costPer1k != null ? (
