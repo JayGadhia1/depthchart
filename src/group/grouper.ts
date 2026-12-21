@@ -14,7 +14,8 @@ import {
   SYSTEM_THRESHOLD,
   type WordCounts,
 } from './match.js';
-import { extractGroupParts, previewText } from './parts.js';
+import { extractGroupParts, isSpecificSystem, previewText } from './parts.js';
+import { olderName, promptName } from './names.js';
 import { bandKeysOf, likelySimilar, signatureOf } from './sketch.js';
 import { VERSION } from '../version.js';
 import { words } from './tokens.js';
@@ -108,16 +109,42 @@ const isGroup = (x: any): x is Group =>
   typeof x.name === 'string' &&
   ((x.type === 'auto' && isParts(x.exemplar)) || x.type === 'named' || (x.type === 'catch-all' && typeof x.catchAllKey === 'string'));
 
-/** The first six words of a text, at most 48 characters. */
-const shortName = (text: string) => text.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 48).trimEnd();
+/** Where a prompt's instructions are: its system prompt or its first user message. */
+const instructionsOf = (parts: GroupParts) => (parts.source === 'system' ? parts.system : parts.firstUser);
 
-/** Named after wherever the instructions are: the system prompt or the first user message. */
-function defaultName(parts: GroupParts): string {
-  return shortName(parts.source === 'system' ? parts.system : parts.firstUser) || 'Untitled prompt';
-}
+/** Named after wherever the instructions are (see promptName). */
+const defaultName = (parts: GroupParts): string => promptName(instructionsOf(parts)) || 'Untitled prompt';
 
 /** The calls in a catch-all share its short system prompt, so that is what tells one catch-all from another. */
-const catchAllName = (parts: GroupParts) => shortName(parts.system) || CATCH_ALL_NAME;
+const catchAllName = (parts: GroupParts) => promptName(parts.system) || CATCH_ALL_NAME;
+
+/**
+ * A number standing on its own: digits with the separators of decimals, thousands, dates and
+ * times ("50", "4.5", "1,500", "2026-12-17", "10:30", "12/17"), or a date with its time
+ * ("2026-12-20T10:31:00Z"). A word with a digit in it ("B2B", "v2", "GPT-4o") is not one.
+ */
+const NUMBER =
+  /(?<![\p{L}\p{N}_])(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|\p{N}+(?:[.,:/-]\p{N}+)*)(?![\p{L}\p{N}_])/gu;
+/** A text with every number in it read as one and the same number. */
+const withoutNumbers = (text: string) => text.replace(NUMBER, '0');
+
+/** Is `name` `base`, perhaps with the number that keeps names unique, once their dates and numbers are left out? */
+function isNumberedButForNumbers(name: string, base: string): boolean {
+  const unnumbered = /^(.*) \d+$/u.exec(name)?.[1];
+  const want = withoutNumbers(base);
+  return withoutNumbers(name) === want || (unnumbered !== undefined && withoutNumbers(unnumbered) === want);
+}
+
+/**
+ * Is `name` the default name of a group, as this version or an earlier one gave it, perhaps
+ * with a number? The catch-all of a short system prompt that says which prompt it is holds the
+ * calls of every date or number in it, and is named after the first: a name that differs from
+ * this text's only in those is its default too.
+ */
+const isDefaultName = (name: string, text: string, none: string) =>
+  isNumbered(name, promptName(text) || none) ||
+  isNumbered(name, olderName(text) || none) ||
+  (/\p{N}/u.test(name) && (isNumberedButForNumbers(name, promptName(text) || none) || isNumberedButForNumbers(name, promptName(withoutNumbers(text)) || none)));
 
 /**
  * What a group remembers of the call that started it: only what matching reads.
@@ -157,7 +184,17 @@ function sideHolds(group: Group): boolean {
   if (group.type === 'catch-all') return (group.catchAllKey ?? '').startsWith(REPOSITORY_BUCKET) === theirs;
   return true;
 }
-const catchAllKeyOf = (parts: GroupParts) => `${bucketOf(parts)}\n${parts.system}`;
+
+/** A key two different first messages can share: their lead or their last line (see edgeKeys), not the exact text or the earlier turns. */
+const isTemplateKey = (key: string) => key.startsWith('^') || key.startsWith('$');
+
+/**
+ * The calls in a catch-all share its endpoint, tools and short system prompt (and the side of the
+ * line, which bucketOf's first line holds, so the system prompt is always from the third line on).
+ * One that says which prompt it is keeps its words only: a date, a time or an id in it does not
+ * make a prompt for each value.
+ */
+const catchAllKeyOf = (parts: GroupParts, specific: boolean) => `${bucketOf(parts)}\n${specific ? withoutNumbers(parts.system) : parts.system}`;
 
 const cleanName = (name: string | undefined) => (name ?? '').trim().slice(0, MAX_NAME_LENGTH);
 
@@ -170,22 +207,43 @@ function caseGroupName(rec: Recording): string {
 /** Is `name` the name `base`, perhaps with the number that keeps names unique? */
 const isNumbered = (name: string, base: string) => name === base || (name.startsWith(`${base} `) && /^\d+$/.test(name.slice(base.length + 1)));
 
-/** Is this the name the call's own catch-all gets, perhaps with the number that keeps names unique? */
+/**
+ * Is this the name the call's own catch-all gets, perhaps with the number that keeps names
+ * unique? A kept case saved by an older version carries the name that version gave it.
+ */
 function namesOwnCatchAll(name: string, parts: GroupParts): boolean {
-  return parts.source === 'first-user' && isNumbered(name, catchAllName(parts));
+  return parts.source === 'first-user' && isDefaultName(name, parts.system, CATCH_ALL_NAME);
 }
 
 /**
- * Did a person name this group? Its name is not one Depth Chart gives it. A group named by the
- * header or a kept case holds the calls that carry that name, so it never empties this way.
+ * Did a person name this group? Its name is not one Depth Chart gives it, nor one an older
+ * version gave it. A group named by the header or a kept case holds the calls that carry that
+ * name, so it never empties this way.
  */
 function namedByHand(group: Group): boolean {
-  const given = (name: string) => (isRepositoryGroup(group.id) ? `${name}${NOT_RECORDED_HERE}` : name);
-  if (group.type === 'auto' && group.exemplar) return !isNumbered(group.name, given(defaultName(group.exemplar)));
+  const name = unmarkedName(group);
+  if (name === undefined) return true;
+  if (group.type === 'auto' && group.exemplar) return !isDefaultName(name, instructionsOf(group.exemplar), 'Untitled prompt');
   if (group.type !== 'catch-all' || group.catchAllKey === undefined) return false;
+  // the key's first line may carry the side of the line (REPOSITORY_BUCKET), never a line of its own
   const system = group.catchAllKey.split('\n').slice(2).join('\n');
   // older versions called every catch-all the same
-  return !isNumbered(group.name, given(shortName(system) || CATCH_ALL_NAME)) && !isNumbered(group.name, CATCH_ALL_NAME);
+  return !isDefaultName(name, system, CATCH_ALL_NAME) && !isNumbered(name, CATCH_ALL_NAME);
+}
+
+/**
+ * A group's name as this machine's calls of its prompt would have it. A prompt of calls the folder
+ * came with is named that way with NOT_RECORDED_HERE after it, before the number that keeps names
+ * unique ("… (not recorded here) 2"); that mark is taken out. Undefined for such a prompt whose
+ * name has no mark, which only a person can have given it.
+ */
+function unmarkedName(group: Group): string | undefined {
+  if (!isRepositoryGroup(group.id)) return group.name;
+  const at = group.name.lastIndexOf(NOT_RECORDED_HERE);
+  if (at < 0) return undefined;
+  const number = group.name.slice(at + NOT_RECORDED_HERE.length);
+  if (number !== '' && !/^ \d+$/u.test(number)) return undefined;
+  return `${group.name.slice(0, at)}${number}`;
 }
 
 /** What a group shares with the call that started it, or with any call of its catch-all. */
@@ -196,8 +254,10 @@ function originOf(group: Group): string {
     ? `s\n${bucketOf(exemplar)}\n${exemplar.system}`
     : `f\n${bucketOf(exemplar)}\n${exemplar.system}\n${exemplar.firstUser}`;
 }
-const originsOf = (parts: GroupParts) => [
-  `c\n${catchAllKeyOf(parts)}`,
+/** An older version's catch-all is keyed by the exact text, dates and numbers included. */
+const originsOf = (parts: GroupParts, specific: boolean) => [
+  `c\n${catchAllKeyOf(parts, false)}`,
+  ...(specific ? [`c\n${catchAllKeyOf(parts, true)}`] : []),
   `s\n${bucketOf(parts)}\n${parts.system}`,
   `f\n${bucketOf(parts)}\n${parts.system}\n${parts.firstUser}`,
 ];
@@ -303,6 +363,20 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       sketches.set(group, (sketch = rest));
     }
     return sketch;
+  };
+
+  /** The last short system prompt read: a chatbot's calls all send the same one. */
+  let lastShort: { system: string; specific: boolean } | undefined;
+  /**
+   * Is this a call whose short system prompt says which prompt it is (see isSpecificSystem)?
+   * Then its calls are one prompt unless two different first messages share a template: a lead
+   * such as "Summarize this ticket:", or a last line. An identical message, or the same earlier
+   * turns, does not start a prompt of its own there, as it does under a generic one or none.
+   */
+  const underSpecificSystem = (parts: GroupParts): boolean => {
+    if (parts.source !== 'first-user' || parts.system === '') return false;
+    if (lastShort?.system !== parts.system) lastShort = { system: parts.system, specific: isSpecificSystem(parts.system) };
+    return lastShort.specific;
   };
 
   /** The full comparison, for a candidate whose sketch says it may be close. */
@@ -423,14 +497,21 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
    * Groups made while loading took their numbers while groups that were then dropped still
    * held the name (after an upgrade, the old catch-alls). Nobody has seen those numbers yet,
    * so each takes the lowest its name needs now. A name already saved is never changed.
+   * Every number they took is freed first, and then they are numbered in one pass, in the
+   * order they were made: counting up from 2 again for each would take time that grows with
+   * the square of how many share a name.
    */
   const renumber = (made: Group[]) => {
-    for (const group of made) {
+    const numbered = made.filter((group) => {
       const base = wanted.get(group);
-      if (base === undefined || group.name === base || !byId.has(group.id) || registry.merged[group.id] !== undefined) continue;
+      return base !== undefined && group.name !== base && byId.has(group.id) && registry.merged[group.id] === undefined;
+    });
+    for (const group of numbered) {
       names.delete(group.name);
-      nextSuffix.delete(base);
-      group.name = uniqueName(base);
+      nextSuffix.delete(wanted.get(group)!);
+    }
+    for (const group of numbered) {
+      group.name = uniqueName(wanted.get(group)!);
       names.set(group.name, group);
     }
   };
@@ -503,9 +584,10 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
    * The earliest call waiting in a catch-all that can start a group with `parts`. Under a
    * lead or last-line key, the calls with the same first message are the turns of one
    * conversation, which never pair: they are kept apart by first message, and not visited.
-   * Under the exact text or the earlier turns, every call pairs; each group's first is the earliest.
+   * Under the exact text or the earlier turns, every call pairs; each group's first is the
+   * earliest. Under a short system prompt that says which prompt it is, only a template does.
    */
-  const pairingWith = (catchAllId: string, parts: GroupParts): Entry | undefined => {
+  const pairingWith = (catchAllId: string, parts: GroupParts, specific: boolean): Entry | undefined => {
     const pairable = pairing.get(catchAllId);
     if (!pairable) return undefined;
     let earliest: Entry | undefined;
@@ -516,8 +598,8 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     for (const key of pairKeys(parts)) {
       const byFirst = pairable.get(key);
       if (!byFirst) continue;
-      if (key.startsWith('=') || key.startsWith('#')) {
-        for (const set of byFirst.values()) consider(set);
+      if (!isTemplateKey(key)) {
+        if (!specific) for (const set of byFirst.values()) consider(set);
         continue;
       }
       for (const [firstUser, set] of byFirst) if (firstUser !== parts.firstUser) consider(set);
@@ -525,8 +607,12 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     return earliest && partsPair(earliest.parts!, parts) ? earliest : undefined;
   };
 
-  /** The earliest-created auto group whose exemplar matches, as a scan of all groups would find it. */
-  const matchingGroup = (parts: GroupParts): Group | undefined => {
+  /**
+   * The earliest-created auto group whose exemplar matches, as a scan of all groups would find it.
+   * Under a short system prompt that says which prompt it is, only by a template: a group an
+   * older version made of identical messages there is not looked for.
+   */
+  const matchingGroup = (parts: GroupParts, specific: boolean): Group | undefined => {
     const bucket = bucketOf(parts);
     if (parts.source === 'system') {
       // An identical prompt can only belong to the group it started: had an earlier
@@ -556,14 +642,35 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     const keyed = firstUserGroups.get(bucket);
     if (!keyed) return undefined;
     const found = new Set<Group>();
-    for (const key of joinKeys(parts)) for (const group of keyed.get(key) ?? []) found.add(group);
+    for (const key of joinKeys(parts)) {
+      if (specific && !isTemplateKey(key)) continue;
+      for (const group of keyed.get(key) ?? []) found.add(group);
+    }
     return [...found]
       .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
       .find((group) => group.exemplar !== undefined && partsMatch(group.exemplar, parts));
   };
 
+  /** A catch-all changed its key since the groups file was last written. */
+  let rekeyed = false;
+  /**
+   * 0.2.x keyed the catch-all of a short system prompt by its exact text, numbers included.
+   * The first call that finds no catch-all under the new key takes over the one stored under
+   * its exact text, and stores it under the new key: it keeps its id (links to it, and its
+   * runs), its name, its merges and its kept cases.
+   */
+  const takeOverOlderCatchAll = (parts: GroupParts, key: string): Group | undefined => {
+    const older = catchAllByKey.get(catchAllKeyOf(parts, false));
+    if (!older) return undefined;
+    catchAllByKey.delete(older.catchAllKey!);
+    older.catchAllKey = key;
+    catchAllByKey.set(key, older);
+    rekeyed = true;
+    return older;
+  };
+
   /** Chooses the group for a call. Synchronous, so two calls arriving together cannot both create it. */
-  const pick = (rec: Recording, parts: GroupParts): string => {
+  const pick = (rec: Recording, parts: GroupParts, specific: boolean): string => {
     // every group a call can go to is on its side of the line (see REPOSITORY_ID)
     const theirs = parts.fromRepository === true;
     const side = theirs ? REPOSITORY_ID : '';
@@ -589,25 +696,31 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const existing = names.get(caseGroup);
       if (existing && onSide(existing.id)) return existing.id;
       // No such group yet (a fresh clone): rebuild it from the case itself, so
-      // new calls of the same prompt join it instead of forming a twin.
+      // new calls of the same prompt join it instead of forming a twin. Each case
+      // gets the group its name says, so a clone shows the cases as the machine
+      // that kept them does.
       const canMatch = parts.source === 'system' || joinKeys(parts).length > 0;
       return (canMatch ? createAutoGroup(parts, caseGroup) : createGroup({ type: 'named' }, 'n', caseGroup, caseGroup)).id;
     }
 
     // 4. an existing group whose prompt matches
-    const match = matchingGroup(parts);
+    const match = matchingGroup(parts, specific);
     if (match) return match.id;
 
     // 5. the instructions are in the first user message: a group forms only
-    //    once two calls share a template; until then calls wait in a catch-all
+    //    once two calls share a template; until then calls wait in a catch-all.
+    //    Under a short system prompt that says which prompt it is, the catch-all is
+    //    that prompt, and only a template two different messages share leaves it.
     if (parts.source === 'first-user') {
-      const key = catchAllKeyOf(parts);
-      const catchAll = catchAllByKey.get(key);
+      // the key's bucket holds the side of the line, so a catch-all found or taken over is on this call's side
+      const key = catchAllKeyOf(parts, specific);
+      const catchAll = catchAllByKey.get(key) ?? (specific ? takeOverOlderCatchAll(parts, key) : undefined);
+      // its name is worked out only now: most calls find their catch-all made
       if (!catchAll) return createGroup({ type: 'catch-all', catchAllKey: key }, `${side}c`, key, catchAllName(parts)).id;
       // a person merged these calls into a prompt: none of them leaves it to form another
       if (registry.merged[catchAll.id] !== undefined) return catchAll.id;
 
-      const earlier = pairingWith(catchAll.id, parts);
+      const earlier = pairingWith(catchAll.id, parts, specific);
       if (!earlier) return catchAll.id;
 
       const exemplar = earlier.parts!;
@@ -631,11 +744,12 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       takeOut(previous);
     }
     const parts: GroupParts = fromRepository ? { ...extractGroupParts(rec), fromRepository: true } : extractGroupParts(rec);
+    const specific = underSpecificSystem(parts);
     // a call the person moved left its prompt by their hand, not by the rules
     if (origins && origins.size > 0 && registry.moved[rec.id] === undefined) {
-      for (const key of originsOf(parts)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
+      for (const key of originsOf(parts, specific)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
     }
-    const groupId = pick(rec, parts);
+    const groupId = pick(rec, parts, specific);
     const entry: Entry = {
       groupId: '',
       seq: nextSeq++,
@@ -755,8 +869,9 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
 
     async assign(rec, kept = false) {
       const before = registry.groups.length;
+      rekeyed = false;
       const entry = place(rec, kept);
-      if (registry.groups.length !== before) await persist();
+      if (registry.groups.length !== before || rekeyed) await persist();
       return view(entry);
     },
 

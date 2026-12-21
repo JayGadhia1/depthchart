@@ -10,7 +10,7 @@ import { createEventHub } from '../server/events.js';
 import type { GroupSummary, Provider, Recording, ServerEvent } from '../shared/types.js';
 import { createStore } from '../store/store.js';
 import { DEFAULT_ANTHROPIC_UPSTREAM, DEFAULT_OPENAI_UPSTREAM, parseReplayArgs, requireFolder, upstreamWarnings, type ReplayOptions } from './args.js';
-import { findGroup, noSuchGroup, nothingRecorded, readFolder } from './folder.js';
+import { findGroup, namesExactly, noSuchGroup, nothingRecorded, readFolder } from './folder.js';
 import { helpFor } from './help.js';
 import { STOPPING } from './start.js';
 import { duration, plural, safeJson, shown, table, usd, type CliIo } from './io.js';
@@ -215,6 +215,13 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
   const groups = folder.grouper.groups();
   const group = findGroup(groups, opts.group);
   if (!group) return noSuchGroup(io, groups, opts.group);
+  // nobody is asked, so a name typed loosely or cut short must not choose the prompt
+  if (opts.yes && !namesExactly(group, opts.group)) {
+    io.err(
+      `With --yes, replay takes only a prompt's exact id or name, so that a script never replays another prompt. "${shown(opts.group)}" would mean "${shown(group.name)}" (${shown(group.id)}).`,
+    );
+    return 2;
+  }
   for (const warning of upstreamWarnings(opts)) io.err(warning);
   const google = settings.googleUpstream === undefined ? null : bareUpstream(new URL(settings.googleUpstream));
 

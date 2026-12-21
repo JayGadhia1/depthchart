@@ -94,7 +94,7 @@ it('a template in the first message still groups its calls, one turn or several'
   const c = await g.assign(ticket('cannot log in', 2));
   expect(g.call(a.id)!.groupId).toBe(b.groupId);
   expect(c.groupId).toBe(b.groupId);
-  expect(g.groups()).toMatchObject([{ name: 'Summarize this ticket: the tent zipper', calls: 3 }]);
+  expect(g.groups()).toMatchObject([{ name: 'Summarize this ticket: the tent zipper split', calls: 3 }]);
 });
 
 it('calls of one tool-using task share their first message, but are not a prompt of their own', async () => {
@@ -152,7 +152,7 @@ it('few-shot calls, the examples sent as earlier turns, are one prompt per set o
   }
   await liveAndRestarted(recs);
   expect(sizes(g)).toEqual([
-    ['I love this tent, it kept', 40],
+    ['I love this tent, it kept me dry all night', 40],
     ['Where is my parcel', 40],
   ]);
 });
@@ -172,7 +172,7 @@ it('chats whose instructions are their one-line first message are one prompt, la
   }
   // the first chat's later turns arrive before any prompt exists: they wait for it
   await liveAndRestarted(recs);
-  expect(sizes(g)).toEqual([['You are Ava, the travel helper', 90]]);
+  expect(sizes(g)).toEqual([['You are Ava, the travel helper for Acme Tours.', 90]]);
 });
 
 it('conversations that open with the same greeting are its prompt; the others stay in the catch-all', async () => {

@@ -3,8 +3,25 @@ import type { Recording } from '../shared/types.js';
 import type { GroupParts } from '../store/store.js';
 import { words } from './tokens.js';
 
-/** A system prompt shorter than this says too little to identify a prompt on its own. */
+/** A system prompt shorter than this is too short to compare with another by its words. */
 export const WEAK_SYSTEM_WORDS = 20;
+/**
+ * A shorter system prompt of at least this many words, numbers left out, still says what the
+ * prompt is when it is sent exactly the same ("You narrate a long story about a lantern, one
+ * sentence at a time, for a bedtime app."). One with fewer is generic ("You are a helpful
+ * assistant.", "Be kind.", "You are a helpful assistant. Today is 2026-12-10."): an app sends
+ * it with every task, so the first user message tells its prompts apart.
+ */
+export const SPECIFIC_SYSTEM_WORDS = 10;
+/** A word, not a number, a date, a time ("20t10") or an id. */
+const WORD = /^[^\p{N}]*\p{L}[^\p{N}]*$/u;
+
+/** Does this system prompt say what the prompt is, short as it may be? Dates, times and ids are not counted. */
+export function isSpecificSystem(system: string): boolean {
+  let count = 0;
+  for (const word of words(system)) if (WORD.test(word) && ++count >= SPECIFIC_SYSTEM_WORDS) return true;
+  return false;
+}
 
 const isObject = (x: unknown): x is Record<string, any> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);

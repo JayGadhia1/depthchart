@@ -152,7 +152,7 @@ it('says once which named prompts a start emptied, and how to bring each back', 
   await store.saveRecording(chatRec(SUPPORT, 'Where is my order?'));
   await store.saveRecording(chatRec(SUPPORT, 'Can I return my tent?'));
   const first = await startWithNotices();
-  expect(first.grouper.groups()).toMatchObject([{ name: 'You are the support assistant for', calls: 2 }]);
+  expect(first.grouper.groups()).toMatchObject([{ name: 'You are the support assistant for Acme Outdoor.', calls: 2 }]);
   expect(first.notices).toHaveLength(1);
   expect(first.notices[0]).toContain('"Support tickets"');
   expect(first.notices[0]).toMatch(/move its calls into one prompt and rename it/);

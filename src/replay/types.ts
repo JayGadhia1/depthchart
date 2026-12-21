@@ -56,6 +56,11 @@ export interface RunFile {
    */
   pid?: number;
   /**
+   * Set when a start has said that this run's prompt is gone and its calls are now in several
+   * prompts, so that no prompt shows it (see refileRuns): that is said once.
+   */
+  spreadNoticed?: true;
+  /**
    * `cancelled` counts the answers that were never finished; nothing is written for them.
    * `sent` counts every request sent, retries included. `inFlight`, written when a run was
    * stopped, counts the requests that had been sent and were waiting for their answers then:

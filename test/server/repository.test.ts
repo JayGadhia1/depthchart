@@ -110,7 +110,8 @@ it('keeps a recording the folder came with out of a replay unless it is included
   expect(groups.find((g: any) => g.id === own)).toMatchObject({ calls: 2, fromRepository: true });
   expect(groups.find((g: any) => g.id === kept).fromRepository).toBeUndefined();
   // named for what they are, so this machine's prompts keep their own names, whichever was loaded first
-  expect(groups.find((g: any) => g.id === own).name).toBe('Summarise this. (not recorded here)');
+  // (a short system prompt of 10 words or more is the prompt, so it names it: see the grouping rules)
+  expect(groups.find((g: any) => g.id === own).name).toBe('You summarise the documents customers of a small accounting… (not recorded here)');
   expect(groups.find((g: any) => g.id === kept).name).not.toContain('(not recorded here)');
 
   // left out unless asked for, and said why

@@ -71,7 +71,7 @@ it('a chatbot with an 11-word system prompt: one group named after it, no questi
     'Can I change my delivery address?',
   ];
   expect(await groupSizes(questions.map((q) => [bot, q]))).toEqual([6]);
-  expect(g.groups()[0].name).toBe('You are the Acme Outdoor help');
+  expect(g.groups()[0].name).toBe('You are the Acme Outdoor help bot.');
 });
 
 it('a Japanese system prompt with the date in front: one group', async () => {

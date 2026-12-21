@@ -30,7 +30,9 @@ const SECTIONS: Record<Command, string> = {
   The prompts recorded, each a group of calls: id, name, calls, kept, last seen and models.`,
 
   calls: `depthchart calls <prompt> [--dir <path>] [--json]
-  The calls of one prompt, newest first. <prompt> is the prompt's id or its exact name.`,
+  The calls of one prompt, newest first.
+  <prompt> is the prompt's id, its name ("..." will do for "…", and so will the name without
+  its final "…"), or the start of its name, at least 12 characters, that no other name has.`,
 
   replay: `depthchart replay <prompt> --on <provider:model> [--on ...] [options]
   Replays the prompt's calls on one to three other models, then prints for each model the cost per
@@ -42,7 +44,7 @@ const SECTIONS: Record<Command, string> = {
   --on <provider:model>       A model to replay on; the provider is openai, anthropic or google
   --limit <n>                 Replay only the n newest calls
   --cap <n>                   The most requests the run may send (default 200, at most 5000)
-  --yes                       Do not ask before sending
+  --yes                       Do not ask before sending; <prompt> must then be the prompt's exact id or name
   --include-repository        Also replay calls the folder came with, which were not recorded on
                               this machine (they are left out otherwise, and costed as kept cases)
   --json                      Print the finished run as JSON
