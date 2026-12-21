@@ -5,7 +5,8 @@ import type { Readable, Writable } from 'node:stream';
 /** An argument a command cannot use. The command exits 2. */
 export class CliUsageError extends Error {}
 
-export type Signal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+/** SIGBREAK: Ctrl+Break, on Windows only. */
+export type Signal = 'SIGINT' | 'SIGTERM' | 'SIGHUP' | 'SIGBREAK';
 
 export interface Signals {
   on(signal: Signal, listener: () => void): unknown;
@@ -22,7 +23,7 @@ export interface CliIo {
   env?: NodeJS.ProcessEnv;
   /** Where relative paths start, and where `run` runs its command. process.cwd() unless replaced. */
   cwd?: string;
-  /** Where SIGINT, SIGTERM and SIGHUP arrive. The process unless replaced (tests). */
+  /** Where SIGINT, SIGTERM, SIGHUP and (on Windows) SIGBREAK arrive. The process unless replaced (tests). */
   signals?: Signals;
   /** Opens a URL in the browser, for `start` and `feedback`. openBrowser (browser.ts) unless replaced (tests). */
   open?: (url: string) => void;
