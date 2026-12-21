@@ -94,6 +94,36 @@ function firstNamed(env: NodeJS.ProcessEnv, provider: ProviderEntry, port: numbe
   return null;
 }
 
+/** An address as the terminal may show it: origin and path, never user info or a query, which can carry a key. */
+function shownAddress(value: string): string {
+  try {
+    return shown(safeUpstream(new URL(value)));
+  } catch {
+    return 'not a URL';
+  }
+}
+
+/** The same address, whatever the trailing slashes. */
+const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+
+/**
+ * Both of a provider's variables name an address, and not the same one: which one the app reads
+ * depends on its library, so where its calls (and its key) would go cannot be told. Refused, naming
+ * both, rather than one picked in silence.
+ */
+function refuseTwoAddresses(env: NodeJS.ProcessEnv, provider: ProviderEntry, port: number): void {
+  const named = provider.variables.flatMap((variable) => {
+    const value = namedBy(env, variable, port);
+    return value === null ? [] : [{ variable, value }];
+  });
+  if (named.length < 2 || sameAddress(named[0].value, named[1].value)) return;
+  const [first, second] = named;
+  throw new CliUsageError(
+    `${first.variable} (${shownAddress(first.value)}) and ${second.variable} (${shownAddress(second.value)}) name different addresses for ${provider.label}, ` +
+      `so Depth Chart cannot tell where your app's ${provider.label} calls go. Unset one of them, or pass ${provider.flag}.`,
+  );
+}
+
 /**
  * Where each provider's calls go when `run` starts its own server on `port`. Depth Chart
  * passes calls through, so the app's key must go where it would have gone without it:
@@ -104,6 +134,7 @@ export function chooseUpstreams(opts: RunOptions, env: NodeJS.ProcessEnv, port: 
   const choose = (provider: ProviderEntry): UpstreamChoice => {
     const flag = opts[provider.option];
     if (flag !== null) return { url: flag, from: 'flag' };
+    refuseTwoAddresses(env, provider, port);
     const named = firstNamed(env, provider, port);
     if (named !== null) return { url: upstream(named.value, named.variable), from: 'variable' };
     return { url: provider.fallback, from: 'default' };

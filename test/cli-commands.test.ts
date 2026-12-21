@@ -434,6 +434,31 @@ it('run sets the names LangChain reads first too, and forwards to an address the
   expect(t.err).toContain('2 calls recorded.');
 });
 
+it('run refuses a provider’s two variables naming different addresses, names both, and runs nothing; the same address twice is no conflict (review L-2)', async () => {
+  const dir = await tmpDir();
+  const marker = join(await tmpDir(), 'ran');
+  const command = ['--', process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`];
+  const cases = [
+    { env: { OPENAI_BASE_URL: 'https://one.example/v1', OPENAI_API_BASE: 'https://user:SECRET@two.example/v1?key=SECRET' }, label: 'OpenAI', names: ['OPENAI_BASE_URL', 'OPENAI_API_BASE'], shownAs: ['https://one.example/v1', 'https://two.example/v1'], flag: '--openai-upstream' },
+    { env: { ANTHROPIC_BASE_URL: 'https://one.example', ANTHROPIC_API_URL: 'https://two.example' }, label: 'Anthropic', names: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_URL'], shownAs: ['https://one.example', 'https://two.example'], flag: '--anthropic-upstream' },
+  ];
+  for (const { env, label, names, shownAs, flag } of cases) {
+    const t = terminal({ env });
+    expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), ...command], t.io), label).toBe(2);
+    expect(t.err[0], label).toBe(
+      `${names[0]} (${shownAs[0]}) and ${names[1]} (${shownAs[1]}) name different addresses for ${label}, so Depth Chart cannot tell where your app's ${label} calls go. ` +
+        `Unset one of them, or pass ${flag}.`,
+    );
+    expect(t.log.join('\n')).not.toContain('SECRET');
+    expect(existsSync(marker), label).toBe(false);
+  }
+  // the same address under both, a trailing slash apart: no conflict
+  const fake = await fakeProvider();
+  const same = terminal({ env: { OPENAI_BASE_URL: fake.openaiBase, OPENAI_API_BASE: `${fake.openaiBase}/` } });
+  expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), '--anthropic-upstream', fake.anthropicBase, ...command], same.io)).toBe(0);
+  expect(same.err).toContain(`OpenAI calls are forwarded to ${fake.openaiBase} (from OPENAI_BASE_URL)`);
+});
+
 it('run refuses settings the server already running for the folder cannot take, and runs nothing', async () => {
   const s = await stack();
   const marker = join(await tmpDir(), 'ran');
