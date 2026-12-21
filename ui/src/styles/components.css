@@ -74,7 +74,9 @@ td .named { display: flex; align-items: baseline; min-width: 0; } td .named > a 
 .goto-list .row .not-here { flex: none; margin-left: 0; } .goto-list .row[aria-selected="true"] .not-here { color: var(--text-2); }
 /* in a narrow window the name keeps the line, and the quiet words go under it, never clipped */
 @media (max-width: 640px) {
-  td .named { flex-wrap: wrap; }
+  /* the list of prompts keeps room for a name; the table scrolls sideways instead */
+  td.wide.prompt { min-width: 12em; max-width: 16em; }
+  td .named { flex-wrap: wrap; min-width: 12em; }
   td .named > a { flex: 1 1 100%; }
   td .named .not-here { margin-left: 0; }
 }

@@ -81,7 +81,7 @@ it('marks such a prompt in the list of prompts with a quiet word after its name'
   const rows = [boardRow({}), boardRow({ groupId: 'r-1', name: theirs.name })];
   const html = draw(PromptsTable, { rows, error: '', now, prompts: [mine, theirs] });
   // the name is cut short in a narrow window, never the quiet words after it
-  expect(html).toContain('<span class="named"><a href="#/group/r-1">Summarise the documents…</a><span class="not-here">not recorded here</span></span>');
+  expect(html).toContain('<td class="wide prompt"><span class="named"><a href="#/group/r-1">Summarise the documents…</a><span class="not-here">not recorded here</span></span>');
   expect(html).toContain('<a href="#/group/g-1">Classify the message</a></td>');
   expect(html).not.toContain('(not recorded here)');
 });
@@ -90,7 +90,8 @@ it('keeps such a prompt’s name readable in a narrow list: the quiet words go t
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../ui/src/styles/components.css', import.meta.url), 'utf8');
   const narrow = /@media \(max-width: 640px\) \{([^@]*?)\n\}/.exec(css)?.[1] ?? '';
-  expect(narrow).toMatch(/td \.named \{[^}]*flex-wrap: wrap;/);
+  expect(narrow).toMatch(/td\.wide\.prompt \{ min-width: 12em; max-width: 16em; \}/);
+  expect(narrow).toMatch(/td \.named \{[^}]*flex-wrap: wrap;[^}]*min-width: 12em;/);
   // the name keeps a width of its own rather than shrinking to nothing beside the words
   expect(narrow).toMatch(/td \.named > a \{[^}]*flex: 1 1 100%;/);
   expect(narrow).toMatch(/td \.named \.not-here \{[^}]*margin-left: 0;/);

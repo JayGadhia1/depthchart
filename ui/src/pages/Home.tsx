@@ -72,7 +72,7 @@ export function PromptsTable({
           const label = promptLabel({ name: row.name, ...(theirs.has(row.groupId) && { fromRepository: true as const }) });
           return (
             <tr key={row.groupId} className="go" onClick={() => (window.location.hash = href)}>
-              <td className="wide">
+              <td className="wide prompt">
                 {label.notHere ? (
                   // in a narrow window the name is cut short, not the words after it
                   <span className="named">
