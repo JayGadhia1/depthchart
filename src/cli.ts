@@ -10,6 +10,7 @@ import { replayCommand } from './cli/replay.js';
 import { runCommand } from './cli/run.js';
 import { startCommand } from './cli/start.js';
 import { statusCommand } from './cli/status.js';
+import { noProxyForLoopback } from './proxy/direct.js';
 import { trustCommand } from './cli/trust.js';
 import { VERSION } from './version.js';
 
@@ -107,6 +108,9 @@ export function ignoreClosedOutput(streams: Array<Pick<NodeJS.WriteStream, 'on'>
 const entry = process.argv[1];
 if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) {
   ignoreClosedOutput([process.stdout, process.stderr]);
+  // a second guard beside the direct dispatcher (proxy/direct.ts): Node's env proxy reads NO_PROXY on
+  // every request, so nothing this program sends to 127.0.0.1 goes through a proxy, whatever Node does
+  noProxyForLoopback(process.env);
   main(process.argv.slice(2)).then(
     async (code) => {
       await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
