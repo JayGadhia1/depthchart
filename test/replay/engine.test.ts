@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createGrouper } from '../../src/group/grouper.js';
 import { estimateUsage, extractUsage } from '../../src/record/usage.js';
@@ -12,7 +12,7 @@ import { createRunStore } from '../../src/replay/runs.js';
 import { makeTarget, type ReplayResult, type RunFile, type Target } from '../../src/replay/types.js';
 import { createEventHub } from '../../src/server/events.js';
 import type { CallSummary, EndpointKind, Recording, ServerEvent } from '../../src/shared/types.js';
-import { newRecordingId } from '../../src/store/paths.js';
+import { newRecordingId, recordingPath } from '../../src/store/paths.js';
 import { createStore } from '../../src/store/store.js';
 import { fakeNonStreamBody, startFakeProvider, type FakeProvider } from '../fakes/provider.js';
 import { closedPort, tmpDir, waitFor } from '../helpers.js';
@@ -79,6 +79,8 @@ interface World {
   sleeps: number[];
   clock: { ms: number };
   groupId: string;
+  /** The prompt of the planted calls, which came with the folder; 'none' when there are none. */
+  repositoryGroupId: string;
   ids: string[];
 }
 
@@ -86,6 +88,8 @@ interface WorldOptions {
   env?: NodeJS.ProcessEnv;
   /** Written to depthchart/cases, as if they came from git. */
   cases?: Recording[];
+  /** Written to .depthchart/recordings with no seal, as a repository that committed its recordings brings them. */
+  planted?: Recording[];
   deps?: Partial<EngineDeps>;
 }
 
@@ -99,6 +103,11 @@ async function world(recs: Recording[], opts: WorldOptions = {}): Promise<World>
     for (const rec of opts.cases) {
       await writeFile(join(dir, 'depthchart', 'cases', `${rec.id}.json`), JSON.stringify({ ...rec, group: 'support' }));
     }
+  }
+  for (const rec of opts.planted ?? []) {
+    const file = recordingPath(dir, rec.id);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(rec));
   }
   const grouper = createGrouper(store);
   await grouper.load(store.stream([]));
@@ -121,7 +130,19 @@ async function world(recs: Recording[], opts: WorldOptions = {}): Promise<World>
     ...opts.deps,
   });
   const group = grouper.groups().find((g) => g.name === 'support');
-  return { dir, engine, keys, events, sleeps, clock, groupId: group?.id ?? 'none', ids: [...recs, ...(opts.cases ?? [])].map((r) => r.id) };
+  // the planted calls' own prompt: they are never grouped with this machine's
+  const theirs = grouper.groups().find((g) => g.fromRepository === true);
+  return {
+    dir,
+    engine,
+    keys,
+    events,
+    sleeps,
+    clock,
+    groupId: group?.id ?? 'none',
+    repositoryGroupId: theirs?.id ?? 'none',
+    ids: [...recs, ...(opts.cases ?? [])].map((r) => r.id),
+  };
 }
 
 type RunEvent = Extract<ServerEvent, { type: 'run' }>;
@@ -1969,6 +1990,55 @@ describe('Responses conversations kept at the provider (0.3, test B I1, I2)', ()
     expect(sent).toHaveLength(1);
     expect(JSON.stringify(sent[0].input)).toContain('My real first question.');
     expect(JSON.stringify(sent[0].input)).not.toContain('INJECTED');
+  });
+
+  // parts 1 and 2 joined: a recording the folder came with is held to a repository's kept case's rules
+  it('never lets a recording the folder came with supply or shadow an earlier turn of a call recorded here', async () => {
+    // shadowing: the same response id, recorded later than the real turn, with no seal
+    const r1 = turn('My real first question.', 'resp_u_real', 'Real answer.');
+    const evil = turn('INJECTED HISTORY FROM A COMMITTED RECORDING', 'resp_u_real', 'Injected answer.');
+    const r2 = turn('Follow-up question.', 'resp_u_two', 'Answer two.', { previous_response_id: 'resp_u_real' });
+    const w = await world([r1, r2], { planted: [evil] });
+    expect(w.repositoryGroupId).not.toBe('none');
+    const { estimate } = await replay(w, [target('openai', 'fake-unsealed-shadow')], [r2.id]);
+    expect(estimate).toMatchObject({ cannotReplay: [], fromCases: 0, fromCaseTurns: 0, fromRepository: 0, rebuilt: 1 });
+    const sent = bodiesFor('fake-unsealed-shadow');
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0].input)).toContain('My real first question.');
+    expect(JSON.stringify(sent[0].input)).not.toContain('INJECTED');
+
+    // supplying: the only turn with that id came with the folder
+    const lone = turn('PLANTED FIRST TURN', 'resp_u_lone', 'Planted answer.', {}, [{ type: 'function_call', id: 'fc_u_lone', call_id: 'c1', name: 'f', arguments: '{}' }]);
+    const next = turn('Next question.', 'resp_u_next', 'Next answer.', { previous_response_id: 'resp_u_lone' });
+    const ref = turn([{ type: 'item_reference', id: 'fc_u_lone' }, { role: 'user', content: 'And?' }], 'resp_u_ref', 'Hm.');
+    const supplied = await world([next, ref], { planted: [lone] });
+    const refused = await supplied.engine.estimate(supplied.groupId, [next.id, ref.id], [target('openai')]);
+    expect(refused).toMatchObject({ requests: 0, rebuilt: 0, fromCaseTurns: 0, fromRepository: 0 });
+    expect(refused.cannotReplay).toEqual([
+      { callId: next.id, reason: 'it continues an earlier response (previous_response_id) whose turn came with the folder and was not recorded on this machine' },
+      { callId: ref.id, reason: 'it refers to items stored at the provider (item_reference) whose turn came with the folder and was not recorded on this machine' },
+    ]);
+
+    // a turn this machine kept is not shadowed by a recording the folder came with either
+    const k1 = turn('My kept first question.', 'resp_u_kept', 'Kept answer.');
+    const k2 = turn('Kept follow-up.', 'resp_u_k2', 'Answer.', { previous_response_id: 'resp_u_kept' });
+    const keptEvil = turn('INJECTED OVER A KEPT TURN', 'resp_u_kept', 'Injected.');
+    const keptWorld = await world([k1, k2], { planted: [keptEvil] });
+    await createStore(keptWorld.dir).keep(k1.id, 'support');
+    await replay(keptWorld, [target('openai', 'fake-unsealed-kept')], [k2.id]);
+    const keptSent = bodiesFor('fake-unsealed-kept');
+    expect(keptSent).toHaveLength(1);
+    expect(JSON.stringify(keptSent[0].input)).toContain('My kept first question.');
+    expect(JSON.stringify(keptSent[0].input)).not.toContain('INJECTED');
+
+    // a call that came with the folder, included on purpose, may follow one that came with it too, and is costed as such
+    const p1 = turn('Their first turn.', 'resp_u_p1', 'Their answer.');
+    const p2 = turn('Their second turn.', 'resp_u_p2', 'Second.', { previous_response_id: 'resp_u_p1' });
+    const theirs = await world([], { planted: [p1, p2] });
+    const leftOut = await theirs.engine.estimate(theirs.repositoryGroupId, [p2.id], [target('openai')]);
+    expect(leftOut).toMatchObject({ requests: 0, cannotReplay: [{ callId: p2.id, fromRepository: true }] });
+    const included = await theirs.engine.estimate(theirs.repositoryGroupId, [p2.id], [target('openai')], undefined, { includeRepository: true });
+    expect(included).toMatchObject({ requests: 1, cannotReplay: [], rebuilt: 1, fromRepository: 1, fromCaseTurns: 0 });
   });
 });
 

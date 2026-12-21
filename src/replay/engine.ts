@@ -610,7 +610,7 @@ export function createEngine(deps: EngineDeps): Engine {
     // a recording the folder came with is held to a kept case's rules: anyone could have written either
     const unvouched = call.kept || call.fromRepository === true;
     if (!continues(rec) || rec.response.status >= 400) return { rec, kept: unvouched, fromCaseTurn: false, notes: [], rebuilt: false };
-    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall, call.kept);
+    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall, unvouched);
     if (!rebuilt.ok) return { reason: rebuilt.reason };
     return { rec: rebuilt.rec, kept: unvouched || rebuilt.fromKept, fromCaseTurn: !unvouched && rebuilt.fromKept, notes: rebuilt.notes, rebuilt: true };
   }
