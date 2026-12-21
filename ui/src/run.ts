@@ -139,8 +139,10 @@ export interface SummaryRow {
 /**
  * The grid's summary, as labelled rows with one figure per cell: the cost per 1,000 calls and
  * the median time, each with its change from the starter's (the p95 time is in the time's
- * title); how many answers are the same; and, when some differ, the median share of words (or
- * fields) changed in them, with their range in its title.
+ * title); how many answers are the same; when some differ, the median share of words (or
+ * fields) changed in them, with their range in its title; and, when answers failed, each model's
+ * first error and whether nothing more was sent to it after it, as the command line says them
+ * under its chart.
  */
 export function summaryRows(view: RunView): SummaryRow[] {
   const { baseline } = view;
@@ -196,7 +198,32 @@ export function summaryRows(view: RunView): SummaryRow[] {
       ],
     });
   }
+  if (order.some((t) => t.firstError !== null)) {
+    rows.push({
+      label: 'First error',
+      cells: [{ text: '', delta: null }, ...order.map((t) => firstErrorCell(t.firstError))],
+    });
+  }
+  if (order.some((t) => t.firstError?.stopped)) {
+    rows.push({
+      label: 'After it',
+      cells: [
+        { text: '', delta: null },
+        ...order.map((t): SummaryCell => (t.firstError?.stopped ? { text: 'nothing more was sent', delta: null, title: STOPPED, quiet: true } : { text: '', delta: null })),
+      ],
+    });
+  }
   return rows;
+}
+
+/** Said of a model that answered 401 or 403: the run stopped sending to it (src/cli/replay.ts says it so). */
+const STOPPED = 'Nothing more was sent to this model after it.';
+
+/** A model's first error, with its status: "401 Incorrect API key provided", whole in its title with what happened after it. */
+function firstErrorCell(error: RunView['targets'][number]['firstError']): SummaryCell {
+  if (error === null) return { text: '', delta: null };
+  const why = `${error.httpStatus === null ? '' : `${error.httpStatus} `}${error.reason.replace(/[\s.]+$/, '')}`;
+  return { text: why, delta: null, title: `First error: ${why}.${error.stopped ? ` ${STOPPED}` : ''}` };
 }
 
 /** What to say when recordings were deleted after the run; null when every one is still stored. */
@@ -345,10 +372,10 @@ export interface RunProgress {
 }
 
 /**
- * How far a run has got. A finished run's own counts are final. A running run's file
- * is only written at the start and the end, so its progress comes from the latest
- * event, or from `answered`, the answers already fetched, when no event came (a
- * replay from the command line sends none to this page).
+ * How far a run has got. A finished run's own counts are final. A running run's counts
+ * are as the server last served them (it counts as answers arrive, and a replay from the
+ * command line writes its run.json about once a second), so its progress is the furthest of
+ * those, the latest event, and `answered`, the answers already fetched.
  */
 export function progressOf(run: RunFile, event: RunEvent | undefined, answered = 0): RunProgress {
   const { counts } = run;
@@ -361,6 +388,17 @@ export function progressOf(run: RunFile, event: RunEvent | undefined, answered =
     done: Math.max(event?.done ?? 0, answered, written),
     total: event?.total ?? counts.total,
   };
+}
+
+/**
+ * A run's answers in words for its page and its row: how far it has got, how many failed and,
+ * while it goes, how many requests were sent ("3 of 10 answers, 1 failed · 5 sent"). The counts
+ * move while it runs: the server serves them as they are (RunFile.counts).
+ */
+export function answersText(run: RunFile, progress: RunProgress): string {
+  const failed = run.counts.error > 0 ? `, ${formatCount(run.counts.error)} failed` : '';
+  const sent = progress.status === 'running' && run.counts.sent !== undefined ? ` · ${formatCount(run.counts.sent)} sent` : '';
+  return `${formatCount(progress.done)} of ${plural(progress.total, 'answer')}${failed}${sent}`;
 }
 
 /** Requests that were sent when a run stopped, whose answers it did not keep. */

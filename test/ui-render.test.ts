@@ -25,6 +25,33 @@ it('says why the runs could not be read, rather than loading for ever', async ()
   expect(html).not.toContain('Loading');
 });
 
+// ---- the empty screen
+
+it('names the x-depthchart-prompt header in one line of the empty screen, and nowhere else in the app (0.3.0)', async () => {
+  const { Home } = await import('../ui/src/pages/Home.tsx' as string);
+  const state = {
+    recording: true,
+    dir: '/tmp/p',
+    port: 4664,
+    baseUrls: { openai: 'http://127.0.0.1:4664/openai/v1', anthropic: 'http://127.0.0.1:4664/anthropic' },
+    upstreams: { openai: 'https://api.openai.com/v1', anthropic: 'https://api.anthropic.com', google: 'https://generativelanguage.googleapis.com/v1beta' },
+    calls: 0,
+    fromRepository: 0,
+    bytes: 0,
+    version: '0.3.0',
+  };
+  const html = draw(Home, { state, prompts: [], boardKey: '', now });
+  expect(html.split('x-depthchart-prompt')).toHaveLength(2);
+  expect(html).toContain('Calls are grouped by prompt. To name a prompt yourself, send the <code>x-depthchart-prompt</code> header with its calls.');
+  // one line in the app's own words: no other screen says it again
+  const { readdir, readFile } = await import('node:fs/promises');
+  // as / on every system, Windows too
+  const files = (await readdir('ui/src', { recursive: true })).map((f) => f.replaceAll('\\', '/')).filter((f) => /\.tsx?$/.test(f));
+  const saying = [];
+  for (const file of files) if ((await readFile(`ui/src/${file}`, 'utf8')).includes('x-depthchart-prompt')) saying.push(file);
+  expect(saying).toEqual(['pages/Home.tsx']);
+});
+
 // ---- the Models tab
 
 const groupSummary: GroupSummary = { id: 'g1', name: 'Summarize', kind: 'openai.chat', calls: 24, kept: 0, lastSeen: '2026-12-16T15:28:00Z', models: ['gpt-5-mini'] };
@@ -372,16 +399,40 @@ it('shows a model’s provider beside its id in the grid and over its answer whe
 
 it('says next to Cancel that closing the tab does not stop a run that is going', async () => {
   const { RunActions } = await runPage();
-  const going = draw(RunActions, { running: true, done: 3, total: 10, groupId: 'g1', cancelling: false, onCancel: () => undefined });
+  const going = draw(RunActions, { running: true, answers: '3 of 10 answers', groupId: 'g1', cancelling: false, onCancel: () => undefined });
   expect(going).toMatch(/<span class="t3">Closing this tab does not stop the run\.<\/span><button[^>]*>Cancel<\/button>/);
-  const ended = draw(RunActions, { running: false, done: 10, total: 10, groupId: 'g1', cancelling: false, onCancel: () => undefined });
+  const ended = draw(RunActions, { running: false, answers: '10 of 10 answers', groupId: 'g1', cancelling: false, onCancel: () => undefined });
   expect(ended).not.toContain('Closing this tab');
   expect(ended).toContain('Replay again');
 });
 
+it('counts the answers, the failures and, while the run goes, the requests sent beside Cancel (0.3.0)', async () => {
+  const { RunActions } = await runPage();
+  const going = draw(RunActions, { running: true, answers: '3 of 10 answers, 1 failed · 5 sent', groupId: 'g1', cancelling: false, onCancel: () => undefined });
+  expect(going).toContain('<span class="t3 num">3 of 10 answers, 1 failed · 5 sent</span>');
+});
+
+it('shows a running run’s requests sent and failures in the list of runs, as they move (0.3.0)', async () => {
+  const { RunsTable } = await runsPage();
+  const going: RunFile = { ...runFile, status: 'running', counts: { total: 10, ok: 2, error: 1, cannotReplay: 0, cancelled: 0, sent: 5 } };
+  const html = draw(RunsTable, { runs: [going], now, withPrompt: true });
+  expect(html).toContain('3 of 10<span class="t3">, 1 failed</span><span class="t3"> · 5 sent</span></td>');
+  // finished: no count of requests
+  expect(draw(RunsTable, { runs: [{ ...going, status: 'done' }], now, withPrompt: true })).not.toContain('sent');
+});
+
+it('draws a model’s first error in the run grid’s summary, whole in its title (0.3.0)', async () => {
+  const { RunGrid } = await runPage();
+  const view = runView();
+  view.targets = view.targets.map((t) => ({ ...t, firstError: { reason: 'Incorrect API key provided', httpStatus: 401, stopped: true } }));
+  const html = draw(RunGrid, { view, status: 'done' });
+  expect(html).toContain('<td title="First error: 401 Incorrect API key provided. Nothing more was sent to this model after it.">401 Incorrect API key provided</td>');
+  expect(html).toContain('<td class="t3" title="Nothing more was sent to this model after it.">nothing more was sent</td>');
+});
+
 it('offers no prompt to open or replay for a run whose prompt was deleted, and says so', async () => {
   const { RunActions } = await runPage();
-  const html = draw(RunActions, { running: false, done: 3, total: 3, groupId: '', cancelling: false, onCancel: () => undefined });
+  const html = draw(RunActions, { running: false, answers: '3 of 3 answers', groupId: '', cancelling: false, onCancel: () => undefined });
   expect(html).toContain('<span class="t3">Its prompt was deleted.</span>');
   expect(html).not.toContain('Open prompt');
   expect(html).not.toContain('Replay again');
