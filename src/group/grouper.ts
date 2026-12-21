@@ -549,10 +549,13 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       .find((group) => group.exemplar !== undefined && partsMatch(group.exemplar, parts));
   };
 
-  /** The catch-all of calls with the same endpoint, tools and short system prompt, made when it is first needed. */
-  const catchAllOf = (parts: GroupParts, name = catchAllName(parts)): Group => {
+  /**
+   * The catch-all of calls with the same endpoint, tools and short system prompt, made when it is
+   * first needed. Its name is worked out only then: most calls find it made.
+   */
+  const catchAllOf = (parts: GroupParts, name?: string): Group => {
     const key = catchAllKeyOf(parts);
-    return catchAllByKey.get(key) ?? createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, name);
+    return catchAllByKey.get(key) ?? createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, name ?? catchAllName(parts));
   };
 
   /** Chooses the group for a call. Synchronous, so two calls arriving together cannot both create it. */
