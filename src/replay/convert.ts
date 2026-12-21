@@ -738,7 +738,7 @@ function jsonKeepingText(schema: NeutralJsonSchema | undefined): OutputInterface
   };
 }
 
-/** What a converted request to this target carries for the estimate to count, and how. */
+/** The note on an answer whose JSON schema Anthropic's library sent as a tool rather than as an output format. */
 export const JSON_TOOL_NOTE =
   'JSON schema: sent to this model as a tool the answer must call, which the target’s library does for a model it does not know to take a schema directly';
 
