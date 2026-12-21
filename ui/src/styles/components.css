@@ -5,12 +5,12 @@
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--edge); background: var(--bg); font-weight: 500; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--btn); border-color: var(--btn); color: var(--btn-text); } .btn.primary:hover { opacity: .88; }
-.btn.quiet { border-color: transparent; color: var(--text-2); } .btn.quiet:hover { color: var(--text); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--text-2); } .btn.quiet:hover { color: var(--text); background: var(--hover); }
 .btn.icon { width: 28px; padding: 0; justify-content: center; }
 /* unavailable (disabled), or only waiting on a request (aria-disabled, which keeps the focus) */
 .btn:disabled, .btn[aria-disabled="true"] { cursor: not-allowed; opacity: .5; }
 .btn:disabled:hover, .btn[aria-disabled="true"]:hover { background: var(--bg); }
-.btn.quiet:disabled:hover, .btn.quiet[aria-disabled="true"]:hover { color: var(--text-2); }
+.btn.quiet:disabled:hover, .btn.quiet[aria-disabled="true"]:hover { color: var(--text-2); background: transparent; }
 .btn.primary:disabled:hover, .btn.primary[aria-disabled="true"]:hover { background: var(--btn); opacity: .5; }
 
 /* A row of controls in one frame: a provider and a model id, say. */
@@ -51,7 +51,7 @@ td.cur { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-w
 .grid td.cell { padding-top: 0; padding-bottom: 0; }
 .grid th.m { font-family: var(--mono); font-weight: 500; color: var(--text-2); } .grid th.m.st { color: var(--text); }
 /* a model's provider, after its id where another model shares that id: a quiet word, not code */
-.prov { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; } .diff-head .prov { margin-left: 0; }
+.prov { margin-left: 6px; font-family: var(--sans); font-size: 12px; font-weight: 400; } .diff-head .prov, .diff-head .again { margin-left: 0; }
 /* The run grid: fixed columns, each model's 188 px wide, the call taking the rest and at least
    240 px of it (the table's least width, by how many columns it has); past the pane's width it
    scrolls sideways inside the pane. A long header or call ends in an ellipsis, whole in its title. */
@@ -74,9 +74,9 @@ tr.ref td .mono { color: var(--text-2); }
 tr.next td { color: var(--text-2); } tr.next .mono { color: var(--text-2); } tr.next .btn { height: 26px; }
 /* A table wider than its pane: the pane scrolls sideways, and the edge where it is cut fades
    (Table.tsx marks it), so it is plain that there is more. */
-.pane.cut-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
-.pane.cut-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px); mask-image: linear-gradient(to right, transparent, #000 32px); }
-.pane.cut-l.cut-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.pane.cut-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+.pane.cut-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px); mask-image: linear-gradient(to right, transparent, #000 48px); }
+.pane.cut-l.cut-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 /* what a table says when it has no rows, or none that match */
 td.none { color: var(--text-3); }
 /* one quiet line under a table: what a ~ on it means */

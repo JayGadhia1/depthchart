@@ -34,11 +34,13 @@ function useCutEdges(table: RefObject<HTMLTableElement | null>) {
     };
     update();
     pane.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     observer?.observe(pane);
     if (table.current) observer?.observe(table.current);
     return () => {
       pane.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
       observer?.disconnect();
       pane.classList.remove('cut-r', 'cut-l');
     };
