@@ -58,8 +58,8 @@ function view(over: Partial<RunView> = {}): RunView {
     run: runFile(),
     baseline: { model: 'fake-model', calls: 2, ok: 2, costUsd: 0.001, costPer1000: 0.5, medianMs: 1200, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
     targets: [
-      { target: TERSE, ok: 2, same: 1, differs: 0, flagged: 1, notMeasured: 0, failed: 0, cannotReplay: 0, costUsd: 0.0002, costPer1000: 0.1, medianMs: 800, p95Ms: 900, estimated: false, price: { source: 'override', asOf: '2026-12-01' } },
-      { target: WORDY, ok: 1, same: 0, differs: 1, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: null, medianMs: 2400, p95Ms: 6000, estimated: false, price: null },
+      { target: TERSE, ok: 2, same: 1, differs: 0, flagged: 1, notMeasured: 0, failed: 0, cannotReplay: 0, costUsd: 0.0002, costPer1000: 0.1, medianMs: 800, p95Ms: 900, estimated: false, price: { source: 'override', asOf: '2026-12-01' }, firstError: null },
+      { target: WORDY, ok: 1, same: 0, differs: 1, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: null, medianMs: 2400, p95Ms: 6000, estimated: false, price: null, firstError: null },
     ],
     rows: [
       {

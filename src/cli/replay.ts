@@ -334,11 +334,30 @@ export async function replayCommand(argv: string[], io: CliIo, cwd: string, sett
   const { counts } = file;
   if (file.status === 'cancelled') say(`The run was cancelled: ${counts.total - counts.cancelled} of ${plural(counts.total, 'answer')} were finished.`);
   if (file.status === 'failed') io.err('The run failed: its answers could not all be written.');
-  if (opts.json) io.out(safeJson(view));
-  else {
+  if (opts.json) {
+    io.out(safeJson(view));
+    printFailures(say, view, counts);
+  } else {
     say('');
     printChart(say, view, calls.find((rec) => rec.model === view.baseline.model)?.provider ?? null);
+    printFailures(say, view, counts);
     say(`Saved in ${shown(runPath(opts.dir, run.id))}`);
   }
-  return file.status === 'done' ? 0 : 1;
+  // a run in which nothing came back did not do what it was asked: a script must be able to tell
+  const allFailed = counts.ok === 0 && counts.error > 0;
+  return file.status === 'done' && !allFailed ? 0 : 1;
+}
+
+/** Under the chart: why answers failed on each model, the first reason each gave, and how many failed in all. */
+function printFailures(say: Say, view: RunView, counts: RunFile['counts']): void {
+  for (const t of view.targets) {
+    if (!t.firstError) continue;
+    const { reason, httpStatus, stopped } = t.firstError;
+    const why = `${httpStatus === null ? '' : `${httpStatus} `}${shown(reason).replace(/[\s.]+$/, '')}`;
+    say(`${nameOf(t.target)}: ${plural(t.failed, 'answer')} failed. First error: ${why}.${stopped ? ' Nothing more was sent to this model after it.' : ''}`);
+  }
+  if (counts.error === 0) return;
+  const answered = counts.ok + counts.error;
+  if (counts.ok > 0) say(`${counts.error} of ${plural(answered, 'answer')} failed.`);
+  else say(answered === 1 ? 'The answer failed.' : `All ${answered} answers failed.`);
 }

@@ -949,6 +949,44 @@ it('replay stops on SIGINT, SIGTERM or SIGHUP: the requests are cancelled, the r
   }
 });
 
+it('replay where every answer failed says why under the chart and exits 1; nothing more went to a model that refused the key (0.3, test D)', async () => {
+  const s = await stack();
+  await record(s, 6);
+  const t = terminal({ env: { OPENAI_API_KEY: KEY } });
+  // `leak-key`: a provider that answers 401, quoting the key back
+  const code = await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-leak-key', '--yes', ...upstreamsOf(s)], t.io);
+  expect(code).toBe(1);
+  expect(sentWith(s, KEY).length).toBeLessThanOrEqual(4);
+  const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS/.test(line));
+  expect(chart).toBeGreaterThan(-1);
+  const under = t.out.slice(chart + 1);
+  expect(under).toContain('openai:fake-leak-key: 6 answers failed. First error: 401 Incorrect API key provided: Bearer [key]. Nothing more was sent to this model after it.');
+  expect(under).toContain('All 6 answers failed.');
+  expect(t.log.join('\n')).not.toContain(KEY);
+
+  // --json: the same exit code, and the reasons on stderr
+  const json = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-leak-key', '--yes', '--json', ...upstreamsOf(s)], json.io)).toBe(1);
+  expect(JSON.parse(json.text()).targets[0].firstError).toEqual({ reason: 'Incorrect API key provided: Bearer [key]', httpStatus: 401, stopped: true });
+  expect(json.err).toContain('All 6 answers failed.');
+});
+
+it('replay where some answers failed says how many and the first reason for each model, and exits 0 (0.3, test D)', async () => {
+  const s = await stack();
+  await record(s, 3);
+  const t = terminal({ env: { OPENAI_API_KEY: KEY } });
+  // a cap with no room for retries, so the failing model is tried once per call
+  const code = await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--on', 'openai:fake-fail-500', '--cap', '6', '--yes', ...upstreamsOf(s)], t.io);
+  expect(code).toBe(0);
+  const chart = t.out.findIndex((line) => /^MODEL +COST \/ 1K CALLS/.test(line));
+  const under = t.out.slice(chart + 1);
+  expect(under).toContain(
+    "openai:fake-fail-500: 3 answers failed. First error: 500 fake failure; not tried again: a retry would pass the run's cap of 6 requests.",
+  );
+  expect(under.some((line) => line.startsWith('openai:fake-other:'))).toBe(false);
+  expect(under).toContain('3 of 6 answers failed.');
+});
+
 it('replay of an unknown group lists the names there are and sends nothing', async () => {
   const s = await stack();
   await record(s, 1);

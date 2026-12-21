@@ -509,6 +509,9 @@ export async function startFakeProvider(opts: FakeProviderOptions = {}): Promise
         const status = Number(flaky[1]);
         return json(res, status, errorBody(kind, status, 'fake flaky failure', 'server_error'), status === 429 ? { 'retry-after': '1' } : {});
       }
+      if (model.includes('forbidden')) {
+        return json(res, 403, errorBody(kind, 403, 'fake permission error', 'permission_error'));
+      }
       if (model.includes('fail-500')) {
         return json(res, 500, errorBody(kind, 500, 'fake failure', 'server_error'));
       }

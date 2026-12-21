@@ -1640,6 +1640,52 @@ describe('retryDelay', () => {
   });
 });
 
+describe('a target that refuses the key (0.3, test D)', () => {
+  it('stops sending to a model that answered 401, records why once, and lets the other models go on', async () => {
+    const recs = chats(10);
+    const w = await world(recs);
+    const refused = target('openai', 'fake-leak-key-stop');
+    const working = target('anthropic');
+    const { final, file, results } = await replay(w, [refused, working]);
+    expect(final.status).toBe('done');
+    // only the requests already in flight when the first 401 came back: at most four at once
+    const sent = sentFor(fake, refused.model).length;
+    expect(sent).toBeGreaterThanOrEqual(1);
+    expect(sent).toBeLessThanOrEqual(4);
+    expect(file.counts).toMatchObject({ total: 20, ok: 10, error: 10, sent: sent + 10 });
+    expect(file.stopped).toEqual([{ targetId: refused.id, httpStatus: 401, reason: 'Incorrect API key provided: Bearer [key]' }]);
+    const mine = results.filter((r) => r.target.id === refused.id);
+    expect(mine).toHaveLength(10);
+    const notSent = mine.filter((r) => r.attempts === 0);
+    expect(notSent).toHaveLength(10 - sent);
+    for (const result of notSent) {
+      expect(result).toMatchObject({ status: 'error', answer: null });
+      expect(result.httpStatus).toBeUndefined();
+      expect(result.reason).toBe('not sent: this model answered 401 to an earlier request in this run, so nothing more was sent to it');
+    }
+    for (const result of results.filter((r) => r.target.id === working.id)) expect(result.status).toBe('ok');
+  });
+
+  it('stops on a 403 too, on the converted path, and only for that model', async () => {
+    const recs = chats(8);
+    const w = await world(recs);
+    const forbidden = target('anthropic', 'fake-forbidden-403');
+    const other = target('anthropic', 'fake-small');
+    const { file, results } = await replay(w, [forbidden, other]);
+    expect(file.stopped?.map((s) => [s.targetId, s.httpStatus])).toEqual([[forbidden.id, 403]]);
+    expect(sentFor(fake, forbidden.model).length).toBeLessThanOrEqual(4);
+    expect(results.filter((r) => r.target.id === other.id).every((r) => r.status === 'ok')).toBe(true);
+  });
+
+  it('does not stop for other failures: each call is still sent', async () => {
+    const w = await world(chats(6));
+    const before = sentFor(fake, 'fail-500').length;
+    const { file } = await replay(w, [target('openai', 'fail-500')]);
+    expect(file.stopped).toBeUndefined();
+    expect(sentFor(fake, 'fail-500').length - before).toBe(18);
+  });
+});
+
 describe('a call that cannot be replayed', () => {
   it('becomes a cannot-replay result for each target, and is never sent', async () => {
     const good = recording('openai.chat', 'Fine call');

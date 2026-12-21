@@ -409,7 +409,12 @@ interface ActiveRun {
   inFlight: number;
   /** `inFlight` at the moment the run was stopped. */
   inFlightAtStop?: number;
+  /** Models that answered 401 or 403, by target id, with the first such answer: nothing more is sent to them. */
+  stopped: Map<string, { httpStatus: number; reason: string }>;
 }
+
+/** The answers that say the key is not good for this model: every request after one would be refused the same way. */
+const REFUSED_KEY = new Set([401, 403]);
 
 /**
  * Called as each request leaves; the function it returns, once that request's answer is in or
@@ -433,6 +438,10 @@ type Sent =
   | { status: 'ok'; answer: Answer; usage: Usage | null; raw?: unknown; httpStatus?: number; notCarriedOver: string[]; libraryWarnings: string[]; totalMs: number }
   | { status: 'error'; reason: string; httpStatus?: number; notCarriedOver: string[]; totalMs: number }
   | { status: 'cannot-replay'; reason: string };
+
+/** The models a run stopped sending to, as run.json lists them. */
+const stoppedOf = (run: ActiveRun): NonNullable<RunFile['stopped']> =>
+  [...run.stopped].map(([targetId, { httpStatus, reason }]) => ({ targetId, httpStatus, reason }));
 
 export function createEngine(deps: EngineDeps): Engine {
   const now = deps.now ?? (() => new Date());
@@ -706,8 +715,34 @@ export function createEngine(deps: EngineDeps): Engine {
     const gate = replayable(rec, { kept });
     if (!gate.ok) return notSent(gate.reason);
 
+    // A model that refused this run's key once would refuse it again: nothing more goes to it.
+    // The provider's words are in run.json once, not in every answer.
+    const refused = (): ReplayResult | null => {
+      const stop = run.stopped.get(target.id);
+      if (!stop) return null;
+      return {
+        ...head,
+        status: 'error',
+        reason: `not sent: this model answered ${stop.httpStatus} to an earlier request in this run, so nothing more was sent to it`,
+        attempts: 0,
+        answer: null,
+        notCarriedOver: [],
+        timing: { totalMs: 0 },
+        usage: null,
+        costUsd: null,
+        change: score(rec, null).change,
+      };
+    };
+    const before = refused();
+    if (before) return before;
     const release = await limiters[target.provider].acquire(signal);
     if (!release) return null;
+    // the answer that stopped this model may have come while this call waited for its turn
+    const waited = refused();
+    if (waited) {
+      release();
+      return waited;
+    }
     let attempts = 0;
     const track: Track = () => {
       // the last word on the cap, whatever decided to send: a request past it is not sent
@@ -729,6 +764,9 @@ export function createEngine(deps: EngineDeps): Engine {
     }
 
     if (sent.status === 'cannot-replay') return notSent(sent.reason);
+    if (sent.status === 'error' && sent.httpStatus !== undefined && REFUSED_KEY.has(sent.httpStatus) && !run.stopped.has(target.id)) {
+      run.stopped.set(target.id, { httpStatus: sent.httpStatus, reason: sent.reason });
+    }
     const { change, note } = score(rec, sent.status === 'ok' ? sent.answer : null);
     if (sent.status === 'error') {
       return {
@@ -800,6 +838,7 @@ export function createEngine(deps: EngineDeps): Engine {
 
     file.counts.cancelled = file.counts.total - done;
     file.counts.sent = run.sent;
+    if (run.stopped.size > 0) file.stopped = stoppedOf(run);
     if (signal.aborted) file.counts.inFlight = run.inFlightAtStop ?? 0;
     file.status = failed ? 'failed' : signal.aborted ? 'cancelled' : 'done';
     file.finishedAt = now().toISOString();
@@ -1057,6 +1096,7 @@ export function createEngine(deps: EngineDeps): Engine {
         inFlight: 0,
         cap: entry.cap,
         spare: entry.cap - entry.requests,
+        stopped: new Map(),
       };
       // taken as the run stops, before the requests it abandons settle and leave the count
       run.controller.signal.addEventListener('abort', () => void (run.inFlightAtStop = run.inFlight), { once: true });

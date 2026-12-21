@@ -219,7 +219,7 @@ const runView = (over: Partial<RunView> = {}): RunView => ({
   run: runFile,
   baseline: { model: 'fake-model', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
   targets: [
-    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null },
+    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null, firstError: null },
   ],
   rows: [
     {

@@ -35,6 +35,10 @@ export function resultPath(projectDir: string, runId: string, callId: string, ta
 const isTarget = (x: unknown) =>
   isObject(x) && typeof x.id === 'string' && TARGET_ID.test(x.id) && PROVIDERS.has(x.provider) && typeof x.model === 'string';
 
+/** A model a run stopped sending to, as run.json lists it. */
+const isStop = (x: unknown) =>
+  isObject(x) && typeof x.targetId === 'string' && TARGET_ID.test(x.targetId) && Number.isSafeInteger(x.httpStatus) && typeof x.reason === 'string';
+
 const isAnswer = (x: unknown) => isObject(x) && typeof x.text === 'string' && Array.isArray(x.toolCalls) && typeof x.finish === 'string';
 
 /** A cost is worked out from these: a usage of the wrong shape would cost $0 instead of "unknown". */
@@ -60,7 +64,8 @@ function isRunFile(x: unknown): x is RunFile {
     (x.pid === undefined || (Number.isSafeInteger(x.pid) && x.pid > 0)) &&
     isObject(x.counts) &&
     COUNTS.every((name) => typeof x.counts[name] === 'number') &&
-    OPTIONAL_COUNTS.every((name) => x.counts[name] === undefined || typeof x.counts[name] === 'number')
+    OPTIONAL_COUNTS.every((name) => x.counts[name] === undefined || typeof x.counts[name] === 'number') &&
+    (x.stopped === undefined || (Array.isArray(x.stopped) && x.stopped.every(isStop)))
   );
 }
 
