@@ -2,6 +2,25 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## 0.3.1 - 2026-12-21
+
+Try the whole flow in one command, with no key and no app: `depthchart demo`.
+
+### Added
+
+- **`depthchart demo`** starts a fake model provider on this machine, sends a sample app's 19 calls through Depth Chart, and opens the app on its six prompts, to replay them on the fake models at made-up prices. The recordings go in a new folder under the temporary folder, which it names, or in the one `--dir` names; a folder holding recordings the demo did not make is refused, and one the demo made opens again without its calls being sent twice. It says in three lines what to try. Ctrl+C stops it as it stops `depthchart`, and says where the recordings are and how to open them again. `--no-open` works as for `start`, and `--port` too, though without it the demo takes any free port.
+- **The demo reaches nothing real.** It answers every provider, Google's replays included, from its own fake on `127.0.0.1`, which keeps nothing it is sent. It takes every variable a provider's key or address is read from out of its environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `AI_GATEWAY_API_KEY`, `VERCEL_OIDC_TOKEN`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_URL`), gives its server none of the environment, uses a made-up key, and takes no upstream flag.
+- **The app says it is the demo.** In the demo a row across the top of every page says "Demo: fake models, made-up prices", so no screenshot passes for real results. The model picker offers the fake models alone, a replay on any other model is refused, and the prices are the demo's own: "made up for the demo" in the picker and beside a run's cost, and "Prices made up for the demo: not what any real model costs." in sight under the estimate, whatever `depthchart/prices.json` the folder holds. The replay dialog says its models are fake and nothing is billed. `pnpm demo:fake` runs the app this way too.
+
+### Changed
+
+- The README's quick start starts with the demo, and its demo section and the guide's lead with `depthchart demo`; the `pnpm demo:fake`, `demo:calls` and `demo:replay` route stays, for contributors. The landing page names the command under the install command.
+- The fake provider the tests and the demo answer from moved from `test/fakes/provider.ts` to `src/demo/fake.ts`, and the sample app's prompts to `src/demo/prompts.ts`, so the package carries them.
+
+### Fixed
+
+- Stopping Depth Chart while a call was still being recorded, with the app open, could end it with a stack trace instead of the usual stopping line: the call's event was written to the app's stream after it had ended.
+
 ## 0.3.0 - 2026-12-20
 
 Safer with folders you did not record yourself, harder limits on what a replay can send, `depthchart run -- npm start` on Windows, fewer and better-named prompts, and a clearer app.

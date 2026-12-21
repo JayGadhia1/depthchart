@@ -49,11 +49,11 @@ describe('the README', () => {
   it('never tells people to run npx inside a project, where a cloned repository’s node_modules would answer', () => {
     const install = section('Install');
     expect(install).not.toMatch(/write `npx depthchart-cli` where/);
-    expect(install).toContain('cd ~ && npx depthchart-cli@0.3.0 --dir /path/to/your/project');
+    expect(install).toContain('cd ~ && npx depthchart-cli@0.3.1 --dir /path/to/your/project');
     expect(install).toContain('Never run `npx depthchart-cli` inside a repository you do not trust.');
     // nowhere else either
     for (const doc of ['README.md', 'docs/guide.md', 'docs/cli.md', 'docs/windows.md', 'docs/limits.md']) {
-      expect(read(doc).match(/npx depthchart-cli(?!@0\.3\.0 --dir)(?!` inside a repository)/g), doc).toBeNull();
+      expect(read(doc).match(/npx depthchart-cli(?!@0\.3\.1 --dir)(?!` inside a repository)/g), doc).toBeNull();
     }
   });
 

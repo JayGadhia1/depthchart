@@ -60,7 +60,7 @@ The package is `depthchart-cli`; the command it installs is `depthchart`. `npm i
 To try it without installing, run `npx` from your home folder and name the project with `--dir`, never from inside a project: inside a folder, `npx` prefers a `depthchart-cli` that the folder's own `node_modules` holds, so a repository you cloned could run its own code in its place.
 
 ```sh
-cd ~ && npx depthchart-cli@0.3.0 --dir /path/to/your/project
+cd ~ && npx depthchart-cli@0.3.1 --dir /path/to/your/project
 ```
 
 Never run `npx depthchart-cli` inside a repository you do not trust.
