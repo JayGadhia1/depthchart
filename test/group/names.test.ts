@@ -141,10 +141,26 @@ it('names an emoji-only prompt after its emoji, as 0.2.4 did', () => {
   expect([...promptName('😀'.repeat(80))].length).toBeLessThanOrEqual(NAME_CHARS);
 });
 
-it('leaves out a tag on the same line as the text', () => {
+it('leaves out a tag that wraps a line, or opens one and is closed later', () => {
   expect(promptName('<role>You are a support bot for Acme Outdoor Gear and you answer politely.</role>')).toBe('You are a support bot for Acme Outdoor Gear…');
   expect(promptName('<system><role>You answer questions about tents for the Acme store.</role></system>')).toBe(
     'You answer questions about tents for the Acme store.',
+  );
+  expect(promptName('<role>You answer questions about tents for the Acme store.\nBe brief.\n</role>')).toBe(
+    'You answer questions about tents for the Acme store.',
+  );
+  // a tag alone on its line, closed or not
+  expect(promptName('<context>\nYou answer questions about tents for the Acme store.')).toBe('You answer questions about tents for the Acme store.');
+});
+
+it('keeps placeholders and generics that are part of the text (the review\'s names2.ts)', () => {
+  expect(promptName('You are <bot_name>, the assistant for <company>. Answer briefly.')).toBe('You are <bot_name>, the assistant for <company>.');
+  expect(promptName('Reply to the customer in <language>, kindly and briefly, always.')).toBe('Reply to the customer in <language>, kindly and briefly…');
+  expect(promptName('Use List<String> for the output. Be brief.')).toBe('Use List<String> for the output.');
+  expect(promptName('<bot_name> answers questions for <company>, briefly.')).toBe('<bot_name> answers questions for <company>, briefly.');
+  // a cut keeps the bracket that closes the word it ends on
+  expect(promptName('You are the assistant for <company_name> and its many partners in Europe, always kind.')).toBe(
+    'You are the assistant for <company_name>…',
   );
 });
 

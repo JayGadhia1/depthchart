@@ -11,8 +11,30 @@ export const NAME_CHARS = 60;
 const HEADING = /^#{1,6}(?:\s|$)/u;
 /** A line that opens or closes a block of code. */
 const FENCE = /^(?:```|~~~)/u;
-/** A tag such as <role> or </instructions>, on its own line or around the text: left out. */
-const TAG = /<\/?[A-Za-z][\w.:-]*(?:\s[^<>]*)?\/?>/gu;
+/** A tag such as <role> or </instructions>, or a placeholder such as <bot_name>. */
+const TAG_SOURCE = String.raw`<(\/?)([A-Za-z][\w.:-]*)(?:\s[^<>]*)?\/?>`;
+/** A line of tags and nothing else. */
+const ONLY_TAGS = new RegExp(String.raw`^\s*(?:${TAG_SOURCE}\s*)+$`, 'u');
+const TAG_AT_START = new RegExp(String.raw`^\s*${TAG_SOURCE}`, 'u');
+const CLOSING_TAG_AT_END = new RegExp(String.raw`<\/[A-Za-z][\w.:-]*\s*>\s*$`, 'u');
+/** Closing brackets and quotes that belong to the word before them. */
+const CLOSERS = /^[)\]}>"'”’»]+/u;
+
+/**
+ * A line without the tags that only mark the text's structure: a line of tags only, a tag that
+ * opens the line and is closed somewhere in the text (<role>…</role>), and a closing tag at
+ * either end. A placeholder (<bot_name>) or a generic (List<String>) is part of the text.
+ */
+function untagged(line: string, closed: Set<string>): string {
+  if (ONLY_TAGS.test(line)) return '';
+  let text = line;
+  for (let tag = TAG_AT_START.exec(text); tag !== null; tag = TAG_AT_START.exec(text)) {
+    if (tag[1] !== '/' && !closed.has(tag[2].toLowerCase())) break;
+    text = text.slice(tag[0].length);
+  }
+  for (let tag = CLOSING_TAG_AT_END.exec(text); tag !== null; tag = CLOSING_TAG_AT_END.exec(text)) text = text.slice(0, tag.index);
+  return text;
+}
 /** List and quote marks in front of a line, and Markdown's bold. */
 const MARKS = /^(?:[-*+>•]\s+|\d{1,3}[.)]\s+)+/u;
 const BOLD = /\*\*|__/gu;
@@ -37,11 +59,13 @@ const DANGLING = new Set(
 );
 
 /**
- * The lines of a text that say something, without tags, list marks or bold, in order. Code
- * blocks and headings are passed over; when nothing else says anything, the lines inside the
- * first code block are used, or else the first heading.
+ * The lines of a text that say something, without structural tags, list marks or bold, in
+ * order. Code blocks and headings are passed over; when nothing else says anything, the lines
+ * inside the first code block are used, or else the first heading.
  */
 function* linesOf(text: string): Generator<string> {
+  // the tags closed somewhere in the text mark its structure; the others are placeholders
+  const closed = new Set([...text.matchAll(/<\/([A-Za-z][\w.:-]*)\s*>/gu)].map((match) => match[1].toLowerCase()));
   let fenced = false;
   let any = false;
   const inside: string[] = [];
@@ -51,7 +75,7 @@ function* linesOf(text: string): Generator<string> {
       fenced = !fenced;
       continue;
     }
-    const line = raw.replace(TAG, ' ').replace(BOLD, '').replace(/\s+/gu, ' ').trim();
+    const line = untagged(raw, closed).replace(BOLD, '').replace(/\s+/gu, ' ').trim();
     if (!SAYS_SOMETHING.test(line)) continue;
     if (fenced) {
       if (!any) inside.push(line);
@@ -112,10 +136,12 @@ function cutShort(text: string): string {
   const cuts: Cut[] = [];
   let words = 0;
   for (const { segment, index, isWordLike } of segmenter.segment(text)) {
-    const end = index + segment.length;
-    if (end > room) break;
+    if (index + segment.length > room) break;
     if (!isWordLike) continue;
     words += 1;
+    // a bracket or quote that closes the word stays with it: "<company>", "(EU)"
+    const end = index + segment.length + (CLOSERS.exec(text.slice(index + segment.length))?.[0].length ?? 0);
+    if (end > room) break;
     const rest = text.slice(end);
     // A word ends where a space or the end comes next, after any punctuation: "customer-facing",
     // "10:30" and a link go on. In a script written without spaces, every word ends.
