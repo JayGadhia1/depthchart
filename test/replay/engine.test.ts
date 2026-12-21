@@ -1893,6 +1893,58 @@ describe('where a key goes', () => {
     }
   });
 
+  it('is in no run file, answer or raw body when a provider quotes it back in two pieces (test F M1)', async () => {
+    // halved, the first half of each holds only 11 characters after its prefix
+    const keys = { openai: 'sk-proj-RPLYopenai0123456789KLMNOPQRST', anthropic: 'sk-ant-RPLYanthro0987654321UVWXYZabcd' };
+    const halves = ['RPLYopenai0', '123456789KLMNOPQRST', 'RPLYanthro0', '987654321UVWXYZabcd'];
+    // quotes the key it was sent back in two choices, or two text blocks
+    const echo = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const key = String(req.headers['x-api-key'] ?? req.headers.authorization).replace(/^Bearer /, '');
+        const [a, b] = [key.slice(0, Math.floor(key.length / 2)), key.slice(Math.floor(key.length / 2))];
+        if (body.model === 'echo-error') {
+          // the message, which becomes the reason, holds the first half; the rest of the error the second
+          res.writeHead(400, { 'content-type': 'application/json' });
+          return void res.end(JSON.stringify({ error: { message: `bad key ${a}`, detail: b } }));
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (req.url!.endsWith('/messages')) {
+          return void res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: a }, { type: 'text', text: b }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }));
+        }
+        const choice = (index: number, content: string) => ({ index, message: { role: 'assistant', content }, finish_reason: 'stop' });
+        res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: body.model, choices: [choice(0, a), choice(1, b)], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      });
+    });
+    await new Promise<void>((resolve) => echo.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(echo.address() as AddressInfo).port}`;
+      const recs = [recording('openai.chat', 'Echo me'), recording('anthropic.messages', 'Echo me too')];
+      const w = await world(recs, {
+        env: { OPENAI_API_KEY: keys.openai, ANTHROPIC_API_KEY: keys.anthropic },
+        deps: { upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) } },
+      });
+      // each recording on its own format and converted to the other
+      // and an error whose message holds half the key
+      const { results } = await replay(w, [target('openai', 'echo'), target('anthropic', 'echo'), target('openai', 'echo-error')]);
+      expect(results).toHaveLength(6);
+      for (const result of results) {
+        expect(result.status).toBe(result.target.model === 'echo-error' ? 'error' : 'ok');
+        for (const half of halves) expect(JSON.stringify(result)).not.toContain(half);
+      }
+      expect(results.filter((r) => r.status === 'error').map((r) => r.reason)).toEqual(['bad key sk-proj-[key]', 'bad key sk-proj-[key]']);
+      for (const file of await filesUnder(w.dir)) {
+        const text = await readFile(file, 'utf8');
+        for (const half of halves) expect(text).not.toContain(half);
+      }
+    } finally {
+      echo.closeAllConnections();
+      await new Promise<void>((resolve) => echo.close(() => resolve()));
+    }
+  });
+
   it('is in no file, event, error or reason, even when a provider quotes it back', async () => {
     const recs = [recording('openai.chat', 'Leaky'), recording('anthropic.messages', 'Leaky too')];
     const w = await world(recs);

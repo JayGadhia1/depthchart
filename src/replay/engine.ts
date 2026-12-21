@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { APICallError } from 'ai';
 import type { Grouper } from '../group/grouper.js';
+import { scrubSecrets } from '../record/redact.js';
 import { estimateUsage, extractUsage } from '../record/usage.js';
 import type { EventHub } from '../server/events.js';
 import type { Recording, Usage } from '../shared/types.js';
@@ -187,13 +188,20 @@ export function retryDelay(failedAttempts: number, retryAfter: string | null | u
   return Math.round(base + (random() * base) / 2);
 }
 
-/** Every occurrence of each key, also as it appears inside a JSON string, becomes [key]. Longest first, in case one key contains another. */
-function redactKeys(text: string, keys: string[]): string {
+/** What a key becomes in a reason, an answer or a run file. */
+const KEY_REDACTED = '[key]';
+
+/**
+ * Every occurrence of each key, also as it appears inside a JSON string, becomes [key]. Longest
+ * first, in case one key contains another. Whole keys only: safe on serialised JSON, where it is
+ * the last pass over each run file (pieces of a key are scrubbed from the value before).
+ */
+function redactWholeKeys(text: string, keys: string[]): string {
   let out = text;
   for (const key of [...keys].sort((a, b) => b.length - a.length)) {
-    out = out.replaceAll(key, '[key]');
+    out = out.replaceAll(key, KEY_REDACTED);
     const escaped = JSON.stringify(key).slice(1, -1);
-    if (escaped !== key) out = out.replaceAll(escaped, '[key]');
+    if (escaped !== key) out = out.replaceAll(escaped, KEY_REDACTED);
   }
   return out;
 }
@@ -460,10 +468,14 @@ export function createEngine(deps: EngineDeps): Engine {
     for (const run of active.values()) for (const key of run.keys.values()) all.add(key);
     return [...all];
   };
-  const redact = (text: string) => redactKeys(text, keysInUse());
-  /** Redacted before it is cut short, so no part of a key survives the cut. */
-  const reasonOf = (text: string) => redact(text).replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
-  const runs = createRunStore(deps.dir, redact);
+  /** `value` with every key in use, and every piece of one (see PIECE_CHARS), as [key]. */
+  const scrub = <T>(value: T): T => scrubSecrets(value, keysInUse(), { replacement: KEY_REDACTED }).value;
+  /**
+   * Redacted before it is cut short, so no part of a key survives the cut. `context`: the whole
+   * answer the text was taken from, where the rest of a key cut in two may be.
+   */
+  const reasonOf = (text: string, context = '') => scrub([text, context])[0].replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
+  const runs = createRunStore(deps.dir, { value: scrub, text: (text) => redactWholeKeys(text, keysInUse()) });
 
   const emit = (run: RunFile, done: number) =>
     deps.events.emit({ type: 'run', runId: run.id, done, total: run.counts.total, status: run.status });
@@ -557,7 +569,7 @@ export function createEngine(deps: EngineDeps): Engine {
         return {
           kind: 'failure',
           retry: RETRIED_STATUSES.has(res.status),
-          reason: reasonOf(providerMessage(text)) || `the provider answered ${res.status}`,
+          reason: reasonOf(providerMessage(text), text) || `the provider answered ${res.status}`,
           httpStatus: res.status,
           retryAfter: res.headers.get('retry-after'),
         };
@@ -603,7 +615,7 @@ export function createEngine(deps: EngineDeps): Engine {
     if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, ...(APICallError.isInstance(err) && err.statusCode !== undefined && { httpStatus: err.statusCode }) };
     if (!APICallError.isInstance(err)) return { kind: 'failure', retry: false, reason: reasonOf(messageOf(err)) };
     const status = err.statusCode;
-    const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message) || reasonOf(err.message);
+    const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message, err.responseBody ?? '') || reasonOf(err.message);
     if (status !== undefined && (status < 200 || status >= 300)) {
       return { kind: 'failure', retry: RETRIED_STATUSES.has(status), reason: said, httpStatus: status, retryAfter: err.responseHeaders?.['retry-after'] };
     }
@@ -645,7 +657,10 @@ export function createEngine(deps: EngineDeps): Engine {
     if (outcome.kind === 'failure') {
       return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
     }
-    const { answer, usage, warnings } = outcome.result;
+    const { usage, warnings, raw } = outcome.result;
+    // The provider's body is not kept, but the rest of a key cut in two may be in it: the answer
+    // taken from it is scrubbed with it.
+    const { answer } = scrub({ answer: outcome.result.answer, raw });
     // kept apart: what Depth Chart could not carry, and what the target's library then changed
     return { status: 'ok', answer, usage, notCarriedOver, libraryWarnings: warnings, totalMs };
   }
