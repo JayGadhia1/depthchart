@@ -182,7 +182,7 @@ it('a run whose prompt a start dropped is filed under the prompt that holds its 
   expect(s.events.filter((e) => e.type === 'notice' && e.message.includes(run.id))).toEqual([]);
 });
 
-it('a run whose calls a start put in several prompts is left as it was, and a notice names it', async () => {
+it('a run whose calls a start put in several prompts is left as it was, and a notice names it once', async () => {
   s = await startStack();
   await api('POST', '/api/keys', { provider: 'openai', key: KEY });
   const parcels = await record(PARCELS, ['Where is order 7?']);
@@ -200,5 +200,13 @@ it('a run whose calls a start put in several prompts is left as it was, and a no
   expect(notices()).toHaveLength(1);
   expect(notices()[0].message).toContain('"Customer questions"');
   expect(notices()[0].message).toContain('2 prompts');
+  expect(await createRunStore(dir).readRun(run.id)).toMatchObject({ groupId: OLD_ID, groupName: 'Customer questions' });
+
+  // the next start says nothing more about it
+  await s.close();
+  s = await startStack({ dir });
+  await readJson(await s.api('/api/state'));
+  expect((await readJson(await s.api('/api/status'))).notices.filter((x: { message: string }) => x.message.includes(run.id))).toEqual([]);
+  expect(notices()).toEqual([]);
   expect(await createRunStore(dir).readRun(run.id)).toMatchObject({ groupId: OLD_ID, groupName: 'Customer questions' });
 });

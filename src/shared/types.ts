@@ -148,6 +148,8 @@ export interface RunFile {
   targets: Target[];
   status: 'running' | 'done' | 'cancelled' | 'failed';
   pid?: number;
+  /** A start said that this run's prompt is gone and its calls are in several prompts now: said once. */
+  spreadNoticed?: true;
   /**
    * `sent`: every request sent, retries included. `inFlight` (a stopped run only): of the
    * `cancelled` answers, how many had been sent and were waiting when the run stopped; the

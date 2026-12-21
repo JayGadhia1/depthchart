@@ -175,8 +175,8 @@ const NAMED_RUNS = 5;
  * can drop a prompt, and a run filed under it would show with no prompt and on no board.
  * Files each such finished run under the one prompt that holds its calls now, as deleting
  * calls does. A run whose calls are now in more than one prompt is left as it was, and the
- * notice returned names it; null when there is none. A run still going, or one filed as a
- * deleted prompt's, is left alone.
+ * notice returned names it, once: the run records that it was said. Null when there is
+ * nothing to say. A run still going, or one filed as a deleted prompt's, is left alone.
  */
 export async function refileRuns(store: RunStore, prompts: PromptsNow): Promise<string | null> {
   const names = new Map(prompts.groups().map((group) => [group.id, group.name]));
@@ -184,15 +184,18 @@ export async function refileRuns(store: RunStore, prompts: PromptsNow): Promise<
   for (const run of await store.listRuns()) {
     if (run.status === 'running' || run.groupId === '' || prompts.heldBy(run.groupId) !== undefined) continue;
     const holders = new Set(run.callIds.flatMap((id) => prompts.call(id)?.groupId ?? []));
-    if (holders.size > 1) {
-      scattered.push({ run, prompts: holders.size });
-      continue;
-    }
-    const [holder] = holders;
-    const name = holder === undefined ? undefined : names.get(holder);
-    if (name === undefined) continue;
+    const { spreadNoticed, ...rest } = run;
     try {
-      await store.writeRun({ ...run, groupId: holder!, groupName: name });
+      if (holders.size > 1) {
+        if (spreadNoticed) continue;
+        await store.writeRun({ ...run, spreadNoticed: true });
+        scattered.push({ run, prompts: holders.size });
+        continue;
+      }
+      const [holder] = holders;
+      const name = holder === undefined ? undefined : names.get(holder);
+      if (name === undefined) continue;
+      await store.writeRun({ ...rest, groupId: holder!, groupName: name });
     } catch {
       // one run folder that cannot be written must not stop Depth Chart from starting
     }
