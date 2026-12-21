@@ -2,6 +2,7 @@ import { createRunStore } from '../replay/runs.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { fromRepositoryNotice } from '../store/seal.js';
 import { pricesFileNotice } from '../store/store.js';
+import { recordingsTrackedByGit } from '../store/tracked.js';
 import type { StatusInfo } from '../shared/types.js';
 import { VERSION } from '../version.js';
 import { parseFolderArgs, requireFolder } from './args.js';
@@ -76,7 +77,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
   io.out(`Depth Chart ${VERSION}`);
   for (const line of table(rows, ['left', 'left'])) io.out(`  ${line}`);
   if (!folder) io.out(nothingRecorded(opts.dir));
-  const planted = fromRepositoryNotice(fromRepository);
+  const planted = fromRepositoryNotice(fromRepository, fromRepository > 0 && (await recordingsTrackedByGit(opts.dir)));
   if (planted) io.out(planted);
   const upgrade = await upgradeNotice(opts.dir);
   if (upgrade) io.out(shown(upgrade));

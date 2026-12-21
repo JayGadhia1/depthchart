@@ -15,6 +15,7 @@ import type { AppState, ServerEvent } from '../shared/types.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { fromRepositoryNotice, machineSealer } from '../store/seal.js';
 import { createStore, pricesFileNotice } from '../store/store.js';
+import { recordingsTrackedByGit } from '../store/tracked.js';
 import { VERSION } from '../version.js';
 import { handleApi, sendJson, type ApiContext } from './api.js';
 import { createBoard } from './board.js';
@@ -284,7 +285,8 @@ async function serveFolder(
   if (lock.replaced) pending.push({ type: 'notice', level: 'info', message: STALE_LOCK_NOTICE });
   // said at once: without them the folder's planted calls would pass for this machine's
   const notes: string[] = [];
-  const fromRepository = fromRepositoryNotice(grouper.fromRepository().length);
+  const unsealed = grouper.fromRepository().length;
+  const fromRepository = fromRepositoryNotice(unsealed, unsealed > 0 && (await recordingsTrackedByGit(opts.dir)));
   if (fromRepository) {
     pending.unshift({ type: 'notice', level: 'info', message: fromRepository });
     notes.push(fromRepository);
