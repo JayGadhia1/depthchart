@@ -9,6 +9,7 @@ import { replayCommand } from './cli/replay.js';
 import { runCommand } from './cli/run.js';
 import { startCommand } from './cli/start.js';
 import { statusCommand } from './cli/status.js';
+import { trustCommand } from './cli/trust.js';
 import { VERSION } from './version.js';
 
 export {
@@ -63,6 +64,8 @@ export async function main(argv: string[], io: CliIo = processIo): Promise<numbe
         return await callsCommand(rest, io, cwd);
       case 'replay':
         return await replayCommand(rest, io, cwd);
+      case 'trust':
+        return await trustCommand(rest, io, cwd);
       case 'feedback':
         return await feedbackCommand(rest, io);
     }

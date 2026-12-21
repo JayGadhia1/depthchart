@@ -3,7 +3,10 @@
 // token counts could say anything, so the estimate must not believe it as it believes its own.
 // Every recording Depth Chart writes carries a seal: an HMAC of the recording made with a key that
 // lives outside every project, in the user's own config folder. A recording whose seal does not
-// check out was not recorded on this machine; Depth Chart calls it "from the repository".
+// check out was not recorded on this machine; Depth Chart calls it "from the repository". Nothing
+// it can see on disk tells an earlier version's recording made here from one a clone or an archive
+// just wrote, so a recording without a seal stays "from the repository" until the user says
+// otherwise: `depthchart trust`, or the page, seals the folder's recordings as this machine's.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, closeSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -22,11 +25,6 @@ export interface Sealer {
   seal(recording: object): string;
   /** Whether `seal` is this machine's seal of the recording (its `seal` field left out). */
   verify(recording: object, seal: unknown): boolean;
-  /**
-   * When the key was made, in ms. Null when it is held for this session only (see `problem`):
-   * then no recording without a seal is taken for this machine's (see `adoptable`).
-   */
-  keyMadeAt(): number | null;
   /** Why the key could not be kept in the config folder, in a sentence; null when it is. */
   problem(): string | null;
 }
@@ -45,7 +43,6 @@ export function configDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS
 
 interface Key {
   key: Buffer;
-  madeAt: number | null;
   problem: string | null;
 }
 
@@ -58,7 +55,7 @@ class KeyFileError extends Error {}
  * The key in `file`, or null when there is no file. The folder is the user's own, but the file is
  * still read with care: only a plain file of this user's, not a link, small, and of the right shape.
  */
-function readKeyFile(file: string): { key: Buffer; madeAt: number } | null {
+function readKeyFile(file: string): { key: Buffer } | null {
   let info;
   try {
     info = lstatSync(file);
@@ -93,7 +90,7 @@ function readKeyFile(file: string): { key: Buffer; madeAt: number } | null {
   if (!isObject(parsed) || parsed.version !== 1 || typeof parsed.key !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.key) || !Number.isFinite(madeAt)) {
     throw new KeyFileError('is damaged');
   }
-  return { key: Buffer.from(parsed.key, 'hex'), madeAt };
+  return { key: Buffer.from(parsed.key, 'hex') };
 }
 
 /** A file system with no hard links: the file is then created in place, still exclusively. */
@@ -130,10 +127,9 @@ function loadKey(dir: string): Key {
     const found = readKeyFile(file);
     if (found) return { ...found, problem: null };
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const madeAt = Date.now();
     const key = randomBytes(32);
-    if (createExclusive(file, JSON.stringify({ version: 1, key: key.toString('hex'), createdAt: new Date(madeAt).toISOString() }))) {
-      return { key, madeAt, problem: null };
+    if (createExclusive(file, JSON.stringify({ version: 1, key: key.toString('hex'), createdAt: new Date().toISOString() }))) {
+      return { key, problem: null };
     }
     // another Depth Chart made it meanwhile
     const theirs = readKeyFile(file);
@@ -143,7 +139,6 @@ function loadKey(dir: string): Key {
     const why = err instanceof KeyFileError ? `${KEY_FILE} ${err.message}` : ((err as NodeJS.ErrnoException).code ?? 'it could not be written');
     return {
       key: randomBytes(32),
-      madeAt: null,
       problem:
         `Depth Chart could not keep its recording key in ${dir} (${why}), so the calls it records now will count as ` +
         'not recorded on this machine once it restarts. Fix or remove the file, or make the folder writable, then restart.',
@@ -164,7 +159,6 @@ export function createSealer(dir: string): Sealer {
       const wanted = mac(recording);
       return given.length === wanted.length && timingSafeEqual(given, wanted);
     },
-    keyMadeAt: () => key().madeAt,
     problem: () => key().problem,
   };
 }
@@ -185,34 +179,7 @@ export function fromRepositoryNotice(count: number): string | null {
   const [calls, were, they] = count === 1 ? ['1 call', 'was', 'It is'] : [`${count} calls`, 'were', 'They are'];
   return (
     `${calls} in .depthchart/recordings ${were} not recorded on this machine: the folder came with ${count === 1 ? 'it' : 'them'}, as from a repository. ` +
-    `${they} kept in prompts of ${count === 1 ? 'its' : 'their'} own, costed as kept cases are, and left out of replays unless you include them.`
+    `${they} kept in prompts of ${count === 1 ? 'its' : 'their'} own, costed as kept cases are, and left out of replays unless you include them. ` +
+    `If an earlier version of Depth Chart recorded ${count === 1 ? 'it' : 'them'} on this machine, stop Depth Chart and run \`depthchart trust\` in this folder to seal ${count === 1 ? 'it' : 'them'} as this machine's own.`
   );
-}
-
-/**
- * How far before a recording's own time its file may have been written (a clock set back a
- * little), and how long after: an earlier version wrote each recording as soon as the call ended.
- */
-const WRITTEN_BEFORE_MS = 5_000;
-const WRITTEN_WITHIN_MS = 2 * 60_000;
-
-/** The time a recording id starts with ('<YYYYMMDD>T<HHMMSSmmm>Z-…'), in ms; NaN when it has none. */
-export function idTime(id: string): number {
-  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z-/.exec(id);
-  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) : NaN;
-}
-
-/**
- * Whether a recording without a seal was written by an earlier version of Depth Chart on this
- * machine, and so is taken (and sealed) as this machine's own. `changedAt` is its file's status
- * change time (ctime), which the system sets on every write, rename or change of a file's details,
- * and which no unprivileged program can set back: a file a clone or an archive wrote has the time
- * it was written there. Adopted only when that time is (a) before this machine's key was made,
- * which 0.3.0 does the first time it runs, so nothing written since then is ever adopted, and
- * (b) within moments of the time the recording says it was made, as when Depth Chart wrote it.
- */
-export function adoptable(recordingId: string, changedAt: number, keyMadeAt: number | null): boolean {
-  const at = idTime(recordingId);
-  if (keyMadeAt === null || !Number.isFinite(at) || !Number.isFinite(changedAt) || changedAt <= 0) return false;
-  return changedAt < keyMadeAt && changedAt >= at - WRITTEN_BEFORE_MS && changedAt <= at + WRITTEN_WITHIN_MS;
 }

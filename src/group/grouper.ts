@@ -61,8 +61,8 @@ export interface Grouper {
   merge(fromId: string, intoId: string): Promise<void>;
   /** Throws, moving nothing, when a call and the prompt are on either side of that line. */
   move(ids: string[], toGroupId: string): Promise<void>;
-  /** How many calls came with the folder (see StoredCall.fromRepository). */
-  fromRepository(): number;
+  /** The ids of the calls that came with the folder (see StoredCall.fromRepository). */
+  fromRepository(): string[];
   markKept(id: string): void;
   /** Forgets deleted calls. A group left with no calls is dropped, with every copy of its text. */
   remove(ids: string[]): Promise<void>;
@@ -853,9 +853,9 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     },
 
     fromRepository() {
-      let count = 0;
-      for (const entry of entries.values()) if (entry.summary.fromRepository) count += 1;
-      return count;
+      const ids: string[] = [];
+      for (const entry of entries.values()) if (entry.summary.fromRepository) ids.push(entry.summary.id);
+      return ids;
     },
 
     markKept(id) {

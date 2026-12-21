@@ -1,5 +1,6 @@
 // A project folder can arrive with a .depthchart/recordings that this machine never wrote: a
 // repository committed it (`git add -f`), or an archive carried it. Test F, H1.
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -185,6 +186,24 @@ it('will not merge or move calls the folder came with into this machine’s prom
   expect((await get(`/api/calls/${OWN}`)).groupId).toBe(own);
 });
 
+it('trusts the folder’s recordings only when asked with the count the user saw, then groups them as this machine’s', async () => {
+  await cloned();
+  expect(await get('/api/trust')).toEqual({ recordings: 2, refused: null });
+  const wrong = await s!.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 1 }) });
+  expect(wrong.status).toBe(409);
+  expect((await get('/api/state')).fromRepository).toBe(2);
+  const res = await s!.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 2 }) });
+  expect(res.status).toBe(200);
+  expect(await readJson(res)).toEqual({ sealed: 2 });
+  expect((await get('/api/state')).fromRepository).toBe(0);
+  const groups = await get('/api/groups');
+  expect(groups.some((g: any) => g.fromRepository)).toBe(false);
+  // now this machine's: with the kept case of the same prompt, and kept like any call recorded here
+  expect((await get(`/api/calls/${OWN}`)).groupId).toBe((await get(`/api/calls/${KEPT}`)).groupId);
+  expect((await s!.api(`/api/calls/${OWN}/keep`, { method: 'POST' })).status).toBe(200);
+  expect(await get('/api/trust')).toEqual({ recordings: 0, refused: null });
+});
+
 it('sends a call the folder came with only when the run was estimated with it included', async () => {
   const dir = await tmpDir();
   await plantRepository(dir);
@@ -206,4 +225,32 @@ it('sends a call the folder came with only when the run was estimated with it in
   const sent = await run(true);
   expect(sent.rows[0].results[0].status).toBe('ok');
   expect(s.fake.seen).toHaveLength(1);
+});
+
+const hasGit = await new Promise<boolean>((resolve) => {
+  const child = spawn('git', ['--version'], { stdio: 'ignore' });
+  child.once('error', () => resolve(false));
+  child.once('exit', (code) => resolve(code === 0));
+});
+
+/** Runs git in `dir`, as a repository that committed its .depthchart would have. */
+const gitIn = (dir: string, ...args: string[]) =>
+  new Promise<void>((resolve, reject) => {
+    const child = spawn('git', args, { cwd: dir, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`git ${args[0]} exited ${code}`))));
+  });
+
+it.skipIf(!hasGit)('will not offer to trust recordings git tracks, and refuses to', async () => {
+  const dir = await tmpDir();
+  await plantRepository(dir);
+  await gitIn(dir, 'init', '-q');
+  await gitIn(dir, 'add', '-f', join('.depthchart', 'recordings'));
+  s = await startStack({ dir });
+  const offer = await get('/api/trust');
+  expect(offer.recordings).toBe(2);
+  expect(offer.refused).toContain('git tracks recordings in .depthchart/recordings');
+  const res = await s.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 2 }) });
+  expect(res.status).toBe(409);
+  expect((await get('/api/state')).fromRepository).toBe(2);
 });

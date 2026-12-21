@@ -47,7 +47,7 @@ export async function statusCommand(argv: string[], io: CliIo, cwd: string): Pro
     report.storage = {
       recordings: groups.reduce((total, group) => total + group.calls, 0),
       kept: groups.reduce((total, group) => total + group.kept, 0),
-      fromRepository: folder.grouper.fromRepository(),
+      fromRepository: folder.grouper.fromRepository().length,
       groups: groups.length,
       runs: (await runs.listRuns()).length,
       bytes: (await folder.store.sizeBytes()) + (await runs.sizeBytes()),

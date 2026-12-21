@@ -771,7 +771,8 @@ it('status, groups and replay keep the calls a folder came with apart from this 
   expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
   expect(status.text()).toMatch(/Not recorded here: +1 call the folder came with/);
   expect(status.text()).toContain(
-    '1 call in .depthchart/recordings was not recorded on this machine: the folder came with it, as from a repository. It is kept in prompts of its own, costed as kept cases are, and left out of replays unless you include them.',
+    '1 call in .depthchart/recordings was not recorded on this machine: the folder came with it, as from a repository. It is kept in prompts of its own, costed as kept cases are, and left out of replays unless you include them. ' +
+      "If an earlier version of Depth Chart recorded it on this machine, stop Depth Chart and run `depthchart trust` in this folder to seal it as this machine's own.",
   );
   const json = terminal();
   expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);
@@ -802,6 +803,72 @@ it('status, groups and replay keep the calls a folder came with apart from this 
   expect(sentWith({ fake } as Stack, KEY)).toHaveLength(3);
   expect(JSON.parse(String(fake.seen.at(-1)!.body))).toMatchObject({ model: 'fake-other' });
   expect(planted).toMatch(/^20261201T09/);
+});
+
+/** Whether a `git` can be run here; the git tests need one. */
+const hasGit = await new Promise<boolean>((resolve) => {
+  const child = spawn('git', ['--version'], { stdio: 'ignore' });
+  child.once('error', () => resolve(false));
+  child.once('exit', (code) => resolve(code === 0));
+});
+
+it('trust says how many recordings it will seal and asks; only a yes seals them, and they join this machine’s prompts', async () => {
+  const s = await stack();
+  await record(s, 2);
+  await plantCopyOf(s.dir, s);
+  // while a server holds the folder, it would not see the change
+  const busy = terminal({ answers: ['y'] });
+  expect(await main(['trust', '--dir', s.dir], busy.io)).toBe(1);
+  expect(busy.err.join('\n')).toContain(`Depth Chart is running for this folder at ${s.app.url}`);
+  expect(busy.asked).toEqual([]);
+  await s.close();
+
+  const no = terminal({ answers: ['n'] });
+  expect(await main(['trust', '--dir', s.dir], no.io)).toBe(0);
+  expect(no.text()).toContain('1 recording in .depthchart/recordings is not sealed as this machine’s own.');
+  expect(no.text()).toContain('Do this only if this machine recorded it');
+  expect(no.asked).toEqual(['Seal it as recorded on this machine? [y/N] ']);
+  expect(no.text()).toContain('Nothing was sealed.');
+  const still = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], still.io)).toBe(0);
+  expect(JSON.parse(still.text()).storage.fromRepository).toBe(1);
+
+  const yes = terminal({ answers: ['y'] });
+  expect(await main(['trust', '--dir', s.dir], yes.io)).toBe(0);
+  expect(yes.text()).toContain('Sealed 1 recording as recorded on this machine.');
+  const after = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], after.io)).toBe(0);
+  expect(JSON.parse(after.text()).storage).toMatchObject({ recordings: 3, fromRepository: 0 });
+  const groups = terminal();
+  expect(await main(['groups', '--json', '--dir', s.dir], groups.io)).toBe(0);
+  const listed = JSON.parse(groups.text());
+  expect(listed.reduce((total: number, group: any) => total + group.calls, 0)).toBe(3);
+  expect(listed.some((group: any) => group.fromRepository || group.name.includes('not recorded here'))).toBe(false);
+
+  const nothing = terminal();
+  expect(await main(['trust', '--dir', s.dir, '--yes'], nothing.io)).toBe(0);
+  expect(nothing.text()).toContain('nothing to trust');
+  expect(nothing.asked).toEqual([]);
+});
+
+it.skipIf(!hasGit)('trust will not seal recordings git tracks: they came with the repository', async () => {
+  const s = await stack();
+  await record(s, 1);
+  const planted = await plantCopyOf(s.dir, s);
+  await s.close();
+  const git = (...args: string[]) =>
+    new Promise<void>((resolve, reject) => {
+      const child = spawn('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: s.dir, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`git ${args[0]} exited ${code}`))));
+    });
+  await git('init', '-q');
+  await git('add', '-f', join('.depthchart', 'recordings'));
+  const t = terminal({ answers: ['y'] });
+  expect(await main(['trust', '--dir', s.dir, '--yes'], t.io)).toBe(1);
+  expect(t.err.join('\n')).toContain('git tracks recordings in .depthchart/recordings in this folder');
+  const file = join(s.dir, '.depthchart', 'recordings', '2026-12-01', `${planted}.json`);
+  expect(JSON.parse(await readFile(file, 'utf8')).seal).toBeUndefined();
 });
 
 it('replay counts each answer sent in exactly one column, with NOT MEASURED shown only when an answer could not be measured', async () => {

@@ -51,6 +51,16 @@ const SECTIONS: Record<Command, string> = {
   Keys are read from the environment only: OPENAI_API_KEY, ANTHROPIC_API_KEY and
   GOOGLE_GENERATIVE_AI_API_KEY. Requests are billed to them.`,
 
+  trust: `depthchart trust [--dir <path>] [--yes]
+  Seals the folder's recordings that this machine did not seal as recorded on this machine, so that
+  the estimate believes their token counts and replays include them. Depth Chart seals every call
+  it records; an earlier version (0.2 and before) did not. Use it only for recordings this machine
+  made, never for ones that came with a repository or an archive. It says how many it will seal and
+  asks first, and refuses when git tracks them. Stop Depth Chart in the folder before running it.
+
+  --yes                       Do not ask before sealing
+  --dir <path>                As for start`,
+
   feedback: `depthchart feedback [--bug | --idea | --model] [--no-open]
   Prints the address of a new GitHub issue for Depth Chart and opens it in your browser. The form
   is filled in with the Depth Chart version and, for a bug, your OS's name and release and your
@@ -77,6 +87,7 @@ Usage:
   depthchart calls <prompt> [options]          The calls of one prompt
   depthchart replay <prompt> --on <provider:model> [options]
                                                Replay a prompt on other models and compare
+  depthchart trust [--dir <path>] [--yes]      Seal an earlier version's recordings as this machine's
   depthchart feedback [--bug | --idea | --model]
                                                Report a bug, or ask for a feature or a model
   depthchart --version                         Print the version

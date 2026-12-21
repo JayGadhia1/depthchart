@@ -7,7 +7,7 @@ import { PRICES_FILE } from '../replay/prices.js';
 import type { EndpointKind, Recording } from '../shared/types.js';
 import { CASES_DIR, casePath, DEPTHCHART_DIR, isValidId, newRecordingId, RECORDINGS_DIR, recordingPath } from './paths.js';
 import { DATA_FILE_BYTES, RefusedFileError, safeRead, SMALL_FILE_BYTES } from './safeRead.js';
-import { adoptable, machineSealer, type Sealer } from './seal.js';
+import { machineSealer, type Sealer } from './seal.js';
 
 /** What identifies the prompt a call came from. */
 export interface GroupParts {
@@ -65,6 +65,12 @@ export interface Store {
   stream(skipped: Array<{ file: string; reason: string }>): AsyncIterable<StoredCall>;
   /** Rejects with FromRepositoryError for a recording the folder came with. */
   keep(id: string, groupName: string): Promise<void>;
+  /**
+   * Seals these recordings as this machine's own, because the user says this machine recorded
+   * them (with an earlier version, which wrote no seal). Only recordings in .depthchart/recordings
+   * that are not sealed as this machine's are written. Resolves with how many were sealed.
+   */
+  trust(ids: string[]): Promise<number>;
   setCaseGroup(id: string, groupName: string): Promise<void>;
   deleteRecordings(ids: string[]): Promise<number>;
   readGroupsFile(): Promise<GroupsFile>;
@@ -287,11 +293,6 @@ export interface StoreOptions {
   secrets?: () => string[];
   /** Seals each recording as it is written, and checks it as it is read. The user's own unless replaced (tests). */
   sealer?: Sealer;
-  /**
-   * A recording an earlier version wrote on this machine has no seal (see `adoptable`). True: it is
-   * sealed as it is read, as the server does, which holds the folder. Otherwise it is only judged.
-   */
-  adopt?: boolean;
 }
 
 export function createStore(projectDir: string, opts: StoreOptions = {}): Store {
@@ -408,32 +409,9 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
     if (typeof result === 'string') return result;
     const { seal, ...recording } = result as Recording & { seal?: unknown };
     if (kept) return { recording, kept: true };
-    if (sealer.verify(recording, seal) || (await adopted(file, recording, seal))) return { recording, kept: false };
+    // no seal, another machine's, or changed since: whatever its file's dates, nothing here vouches for it
+    if (sealer.verify(recording, seal)) return { recording, kept: false };
     return { recording, kept: false, fromRepository: true };
-  }
-
-  /**
-   * Whether a recording with no seal is one an earlier version wrote on this machine (see
-   * `adoptable`). When the store may write, it is sealed now: from then on its seal says so.
-   */
-  async function adopted(file: string, recording: Recording, seal: unknown): Promise<boolean> {
-    // one with a seal that fails was sealed somewhere else, or changed since: never adopted
-    if (seal !== undefined) return false;
-    let changedAt: number;
-    try {
-      changedAt = (await fs.lstat(file)).ctimeMs;
-    } catch {
-      return false;
-    }
-    if (!adoptable(recording.id, changedAt, sealer.keyMadeAt())) return false;
-    if (opts.adopt) {
-      try {
-        await write(file, sealedText(recording));
-      } catch {
-        // judged again, the same way, when next read
-      }
-    }
-    return true;
   }
 
   /** A recording as it is written: with this machine's seal. */
@@ -537,6 +515,18 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
       const size = await sizeOf(source);
       await fs.rm(source, { force: true });
       counted(-size);
+    },
+
+    async trust(ids) {
+      let sealed = 0;
+      for (const id of new Set(ids)) {
+        const file = await ownRecordingPath(id);
+        const stored = file ? await readIfPresent(file, false) : null;
+        if (!file || !stored?.fromRepository) continue;
+        await write(file, sealedText(stored.recording));
+        sealed += 1;
+      }
+      return sealed;
     },
 
     async setCaseGroup(id, groupName) {

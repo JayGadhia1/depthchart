@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Recording } from '../../src/shared/types.js';
 import { newRecordingId, recordingPath } from '../../src/store/paths.js';
-import { adoptable, configDir, createSealer, idTime, KEY_FILE } from '../../src/store/seal.js';
+import { configDir, createSealer, KEY_FILE } from '../../src/store/seal.js';
 import { createStore } from '../../src/store/store.js';
 import { tmpDir } from '../helpers.js';
 
@@ -57,14 +57,13 @@ it('makes the key on first use, readable by the user only, and finds it again', 
   const file = join(dir, KEY_FILE);
   const kept = JSON.parse(await readFile(file, 'utf8'));
   expect(kept).toEqual({ version: 1, key: expect.stringMatching(/^[0-9a-f]{64}$/), createdAt: expect.any(String) });
-  expect(Date.parse(kept.createdAt)).toBe(sealer.keyMadeAt());
+  expect(Number.isFinite(Date.parse(kept.createdAt))).toBe(true);
   if (POSIX) {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
   }
   // another process, the same user: the same key, the same seals
   const again = createSealer(dir);
-  expect(again.keyMadeAt()).toBe(sealer.keyMadeAt());
   const r = rec();
   expect(again.verify(r, sealer.seal(r))).toBe(true);
 });
@@ -87,8 +86,6 @@ it('holds a key for this session only, and says why, when the file is a link or 
   const fromLink = createSealer(linked);
   expect(fromLink.problem()).toContain(`${KEY_FILE} is a symbolic link`);
   expect(fromLink.problem()).toContain('not recorded on this machine once it restarts');
-  // no recording without a seal is adopted with a key that will not last
-  expect(fromLink.keyMadeAt()).toBeNull();
   // the planted key is not the one used
   const r = rec();
   expect(createSealer(join(base, 'other')).verify(r, fromLink.seal(r))).toBe(false);
@@ -115,31 +112,6 @@ it('seals the recording’s every byte: a change anywhere, or another machine’
   expect(sealer.verify(r, undefined)).toBe(false);
   expect(sealer.verify(r, 42)).toBe(false);
   expect(createSealer(join(await tmpDir(), 'depthchart')).verify(r, seal)).toBe(false);
-});
-
-// ---- adoption -------------------------------------------------------------------
-
-it('reads the time a recording id starts with', () => {
-  expect(idTime('20261201T120304567Z-0a1b2c3d')).toBe(Date.UTC(2026, 11, 1, 12, 3, 4, 567));
-  expect(idTime('not an id')).toBeNaN();
-});
-
-it('adopts a recording without a seal only when its file was written when it says, and before the key was made', () => {
-  const id = '20261201T120000000Z-0a1b2c3d';
-  const at = idTime(id);
-  const madeAt = at + 86_400_000;
-  expect(adoptable(id, at + 50, madeAt)).toBe(true);
-  expect(adoptable(id, at + 119_000, madeAt)).toBe(true);
-  // a clone or an archive writes its files when it is unpacked, not when the recording says
-  expect(adoptable(id, at + 3_600_000, madeAt)).toBe(false);
-  expect(adoptable(id, at - 60_000, madeAt)).toBe(false);
-  // written since this version first ran: an earlier version did not write it
-  expect(adoptable(id, madeAt + 1, madeAt)).toBe(false);
-  expect(adoptable(id, at + 50, at + 10)).toBe(false);
-  // a key for this session only adopts nothing; nor is a missing time any time
-  expect(adoptable(id, at + 50, null)).toBe(false);
-  expect(adoptable(id, 0, madeAt)).toBe(false);
-  expect(adoptable('not an id', at + 50, madeAt)).toBe(false);
 });
 
 // ---- the store ------------------------------------------------------------------
@@ -182,39 +154,35 @@ it('takes a recording with no seal, another machine’s seal, or an edit since, 
   expect(JSON.parse(await readFile(recordingPath(dir, unsealed.id), 'utf8')).seal).toBeUndefined();
 });
 
-it('adopts and seals what an earlier version recorded here, before this version made its key (the server); the commands only judge', async () => {
+it('never takes a recording with no seal for this machine’s on its own, however early its file was written; only `trust` seals it', async () => {
   const dir = await tmpDir();
-  // 0.2.x wrote these, each as its call ended
+  // as 0.2.x wrote one, as its call ended, before this version first ran and made its key
   const earlier = rec();
   await plant(dir, earlier);
-  // and a planted one: written now too, but saying it was recorded long ago
-  const planted = rec(new Date('2026-12-01T12:00:00.000Z'));
-  await plant(dir, planted);
   await pause(20);
-  // the first run of this version makes the key
   const sealer = createSealer(join(await tmpDir(), 'depthchart'));
   sealer.seal(rec());
-
   const before = await readFile(recordingPath(dir, earlier.id), 'utf8');
-  const reader = createStore(dir, { sealer });
-  const judged = await reader.loadAll();
-  expect(judged.calls.map((call) => [call.recording.id, call.fromRepository])).toEqual([
-    [planted.id, true],
-    [earlier.id, undefined],
-  ]);
-  // a command that only reads leaves the file as it was
+  const store = createStore(dir, { sealer });
+  expect((await store.loadAll()).calls).toEqual([{ recording: earlier, kept: false, fromRepository: true }]);
+  expect(await store.readCall(earlier.id)).toMatchObject({ fromRepository: true });
+  // reading it changes nothing
   expect(await readFile(recordingPath(dir, earlier.id), 'utf8')).toBe(before);
 
-  const server = createStore(dir, { sealer, adopt: true });
-  await server.loadAll();
-  const sealed = JSON.parse(await readFile(recordingPath(dir, earlier.id), 'utf8'));
-  expect(sealed.seal).toMatch(/^hmac-sha256:/);
-  const { seal: _seal, ...rest } = sealed;
+  // trusted by hand: sealed, and otherwise the same recording
+  const planted = rec(new Date('2026-12-01T12:00:00.000Z'));
+  await plant(dir, planted);
+  expect(await store.trust([earlier.id])).toBe(1);
+  const { seal, ...rest } = JSON.parse(await readFile(recordingPath(dir, earlier.id), 'utf8'));
+  expect(seal).toMatch(/^hmac-sha256:/);
   expect(rest).toEqual(earlier);
-  expect(JSON.parse(await readFile(recordingPath(dir, planted.id), 'utf8')).seal).toBeUndefined();
-  // from now on its seal says so, whenever its file is touched
-  expect(await createStore(dir, { sealer }).readCall(earlier.id)).toEqual({ recording: earlier, kept: false });
+  expect(await store.readCall(earlier.id)).toEqual({ recording: earlier, kept: false });
+  // only the calls named
+  expect(await store.readCall(planted.id)).toMatchObject({ fromRepository: true });
+  // one already sealed, or no such call: nothing to seal
+  expect(await store.trust([earlier.id, '20261201T120000000Z-ffffffff'])).toBe(0);
 });
+
 
 it('will not keep a recording the folder came with, and keeps none with a seal in it', async () => {
   const dir = await tmpDir();

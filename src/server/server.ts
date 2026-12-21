@@ -231,9 +231,8 @@ async function serveFolder(
   const keys = createKeys(opts.env ?? process.env);
   // what no recording may hold when it is written, served or kept: the replay keys, and the credentials apps send
   const secrets = createSecrets(() => keys.values());
-  // this server holds the folder: a recording an earlier version made here is sealed as it is read
   const sealer = machineSealer();
-  const store = createStore(opts.dir, { secrets: () => secrets.values(), sealer, adopt: true });
+  const store = createStore(opts.dir, { secrets: () => secrets.values(), sealer });
   await store.init();
   const repaired = await store.repairGroupsFile();
   const upgrade = await upgradeNotice(opts.dir);
@@ -271,7 +270,7 @@ async function serveFolder(
   if (lock.replaced) pending.push({ type: 'notice', level: 'info', message: STALE_LOCK_NOTICE });
   // said at once: without them the folder's planted calls would pass for this machine's
   const notes: string[] = [];
-  const fromRepository = fromRepositoryNotice(grouper.fromRepository());
+  const fromRepository = fromRepositoryNotice(grouper.fromRepository().length);
   if (fromRepository) {
     pending.unshift({ type: 'notice', level: 'info', message: fromRepository });
     notes.push(fromRepository);
@@ -301,7 +300,7 @@ async function serveFolder(
     return {
       calls: groups.reduce((total, group) => total + group.calls, 0),
       kept: groups.reduce((total, group) => total + group.kept, 0),
-      fromRepository: grouper.fromRepository(),
+      fromRepository: grouper.fromRepository().length,
       groups: groups.length,
     };
   };

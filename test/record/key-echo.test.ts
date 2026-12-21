@@ -216,13 +216,13 @@ it('a recording an older build wrote with a key in it is served and kept without
   await stacks.pop()!.close();
   const withReplayKey = await oldRecording(dir, SHARED_KEY);
   const withAppKey = await oldRecording(dir, APP_KEY);
-  // an older build wrote them before this version first ran and made its key: adopted as this machine's own
-  process.env.XDG_CONFIG_HOME = await tmpDir();
 
   const s = await stack({ OPENAI_API_KEY: SHARED_KEY }, dir);
   // the app sends its key through this server, so the server knows it for this session
   expect((await post(`${s.openaiUrl}/chat/completions`, { model: 'fake-small', messages: [{ role: 'user', content: 'hi' }] }, { authorization: `Bearer ${APP_KEY}` })).status).toBe(200);
   await waitFor(async () => (await callIds(s)).length === 3);
+  // an older build wrote them, with no seal: the user says this machine recorded them
+  expect((await s.api('/api/trust', { method: 'POST', body: JSON.stringify({ recordings: 2 }) })).status).toBe(200);
 
   for (const id of [withReplayKey, withAppKey]) {
     const served = await (await s.api(`/api/calls/${id}`)).text();
