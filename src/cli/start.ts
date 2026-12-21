@@ -6,7 +6,7 @@ import { PortInUseError, startServer, type RunningServer } from '../server/serve
 import { upgradeNotice } from '../store/legacy.js';
 import { parseCliArgs, requireFolder, upstreamWarnings } from './args.js';
 import { openBrowser } from './browser.js';
-import { serverAfterClose } from './folder.js';
+import { broadFolderWarning, serverAfterClose, startupProblem } from './folder.js';
 import { fullHelp, helpFor } from './help.js';
 import { shown, type CliIo, type Signal, type Signals } from './io.js';
 
@@ -97,16 +97,21 @@ export async function startCommand(argv: string[], io: CliIo, cwd: string, named
       anthropicUpstream: opts.anthropicUpstream,
       uiDir: ui.path,
       env: io.env,
+      // what goes wrong while it serves, one quiet line per kind
+      onProblem: (line) => io.err(shown(line)),
     });
   } catch (err) {
     if (err instanceof PortInUseError) io.err(`Port ${opts.port} is in use. Try: depthchart --port ${opts.port + 1}`);
     else if (err instanceof AlreadyRunningError) io.err(err.message);
-    else io.err(`Depth Chart could not start: ${shown(err instanceof Error ? err.message : String(err))}`);
+    else io.err(shown(startupProblem(err, opts.dir) ?? `Depth Chart could not start: ${err instanceof Error ? err.message : String(err)}`));
     return 1;
   }
 
   io.out(banner(server));
+  const broad = broadFolderWarning(opts.dir);
+  if (broad) io.err(shown(broad));
   for (const warning of upstreamWarnings(opts)) io.err(warning);
+  for (const note of server.notes) io.err(shown(note));
   const upgrade = await upgradeNotice(opts.dir);
   if (upgrade) io.err(shown(upgrade));
   if (opts.open) (io.open ?? openBrowser)(server.url);

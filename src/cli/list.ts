@@ -40,6 +40,9 @@ export async function groupsCommand(argv: string[], io: CliIo, cwd: string): Pro
   for (const line of table([['ID', 'NAME', 'CALLS', 'KEPT', 'LAST SEEN', 'MODELS'], ...rows], ['left', 'left', 'right', 'right', 'left', 'left'])) {
     io.out(line);
   }
+  if (groups.some((group) => group.fromRepository)) {
+    io.out('A prompt named “(not recorded here)” holds calls the folder came with, which this machine did not record: replay leaves them out unless you pass --include-repository.');
+  }
   return 0;
 }
 

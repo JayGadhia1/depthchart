@@ -1,7 +1,10 @@
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, parse, resolve } from 'node:path';
 import { createGrouper, type Grouper } from '../group/grouper.js';
 import { runningServer, serverFor, waitForClose, type InstanceFile } from '../server/instance.js';
+import { writeProblem } from '../server/problems.js';
 import type { GroupSummary } from '../shared/types.js';
 import { CASES_DIR, DEPTHCHART_DIR, RECORDINGS_DIR } from '../store/paths.js';
 import { createStore, groupsFileProblem, pricesFileNotice, refuseSymlink, type Store, type StoreOptions } from '../store/store.js';
@@ -71,6 +74,45 @@ export async function runningAt(dir: string): Promise<string | null> {
 }
 
 export const nothingRecorded = (dir: string) => `Nothing has been recorded in ${shown(dir)}.`;
+
+/**
+ * What `start` or `run` says when it could not start because the folder cannot be written: the
+ * disk is full, or the folder (or the whole file system, as `/` is) is read-only. The system's own
+ * text names a temporary file, and ENOENT for a read-only root, which reads as Depth Chart's fault.
+ * Null for any other failure, whose own message is said.
+ */
+export function startupProblem(err: unknown, dir: string): string | null {
+  const { code, syscall } = (err ?? {}) as NodeJS.ErrnoException;
+  // a mkdir in a folder that exists fails with ENOENT only where nothing can be made (macOS's /)
+  const why = writeProblem(err) ?? (code === 'ENOENT' && syscall === 'mkdir' ? 'read-only' : null);
+  if (why === 'full') return `Depth Chart could not start: the disk holding ${dir} is full (${code}). Free some space, or record in a folder on another disk with --dir <path>.`;
+  if (why === 'read-only') {
+    return `Depth Chart could not start: it cannot write in ${dir} (${code}), where it keeps its recordings in .depthchart. Record in a folder you can write to with --dir <path>.`;
+  }
+  return null;
+}
+
+const realOrAsIs = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/**
+ * One line when Depth Chart records in a folder that is not a project's, the home folder or the top
+ * of the file system: every app pointed at it lands in one .depthchart there. Null otherwise.
+ */
+export function broadFolderWarning(dir: string, home = homedir()): string | null {
+  const real = realOrAsIs(dir);
+  const what = real === realOrAsIs(home) ? 'your home folder' : parse(real).root === real ? 'the top of the file system' : null;
+  if (!what) return null;
+  return (
+    `Warning: Depth Chart is recording in ${dir}, ${what}: every app pointed at it is recorded into one ${join(dir, DEPTHCHART_DIR)}. ` +
+    'To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.'
+  );
+}
 
 /** A group's id, or else its exact name. */
 export function findGroup(groups: GroupSummary[], ref: string): GroupSummary | undefined {

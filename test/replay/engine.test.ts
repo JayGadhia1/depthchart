@@ -168,6 +168,22 @@ async function refusal(promise: Promise<unknown>): Promise<RunRefusedError> {
   return error as RunRefusedError;
 }
 
+// ---- the endpoint a replay goes to ------------------------------------------------
+
+describe('the endpoint', () => {
+  it('replays a call recorded on an Azure-style deployment path at the standard path, so the target model is the one billed (F L4)', async () => {
+    const rec = recording('openai.chat', 'Deployment path', { path: '/deployments/pricey-model/chat/completions?api-version=2026-01-01' });
+    const w = await world([rec]);
+    const before = fake.seen.length;
+    const { results } = await replay(w, [target('openai', 'gpt-cheap')]);
+    const sent = fake.seen.slice(before);
+    expect(sent.map((r) => r.url)).toEqual(['/v1/chat/completions?api-version=2026-01-01']);
+    expect(JSON.parse(sent[0].body.toString('utf8')).model).toBe('gpt-cheap');
+    expect(results[0].status).toBe('ok');
+    expect(results[0].notCarriedOver).toContain('path: sent to the standard /chat/completions, not the recorded one');
+  });
+});
+
 // ---- keys -----------------------------------------------------------------------
 
 describe('keys', () => {
@@ -1865,12 +1881,126 @@ describe('where a key goes', () => {
       const ok = results.find((r) => r.target.model === 'echo-ok')!;
       expect(ok.status).toBe('ok');
       expect(ok.answer!.text).toContain('you sent Bearer [key]');
-      expect(ok.raw).toMatchObject({ echoed: { authorization: 'Bearer [key]' } });
+      // an answer that quoted the key keeps no raw body at all (review L-1, round 2)
+      expect(ok.raw).toBeUndefined();
       const cut = results.find((r) => r.target.model === 'echo-long')!;
       expect(cut.reason).toHaveLength(300);
       // not even the start of the key survives the cut
       expect(cut.reason).not.toContain(KEYS.openai.slice(0, 8));
       for (const file of await filesUnder(w.dir)) expect(await readFile(file, 'utf8')).not.toContain(KEYS.openai.slice(0, 8));
+    } finally {
+      echo.closeAllConnections();
+      await new Promise<void>((resolve) => echo.close(() => resolve()));
+    }
+  });
+
+  it('is in no run file, answer or raw body when a provider quotes it back in two pieces (test F M1)', async () => {
+    // halved, the first half of each holds only 11 characters after its prefix
+    const keys = { openai: 'sk-proj-RPLYopenai0123456789KLMNOPQRST', anthropic: 'sk-ant-RPLYanthro0987654321UVWXYZabcd' };
+    const halves = ['RPLYopenai0', '123456789KLMNOPQRST', 'RPLYanthro0', '987654321UVWXYZabcd'];
+    // quotes the key it was sent back in two choices, or two text blocks
+    const echo = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const key = String(req.headers['x-api-key'] ?? req.headers.authorization).replace(/^Bearer /, '');
+        const [a, b] = [key.slice(0, Math.floor(key.length / 2)), key.slice(Math.floor(key.length / 2))];
+        if (body.model === 'echo-error') {
+          // the message, which becomes the reason, holds the first half; the rest of the error the second
+          res.writeHead(400, { 'content-type': 'application/json' });
+          return void res.end(JSON.stringify({ error: { message: `bad key ${a}`, detail: b } }));
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (req.url!.endsWith('/messages')) {
+          return void res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: a }, { type: 'text', text: b }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }));
+        }
+        const choice = (index: number, content: string) => ({ index, message: { role: 'assistant', content }, finish_reason: 'stop' });
+        res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: body.model, choices: [choice(0, a), choice(1, b)], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      });
+    });
+    await new Promise<void>((resolve) => echo.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(echo.address() as AddressInfo).port}`;
+      const recs = [recording('openai.chat', 'Echo me'), recording('anthropic.messages', 'Echo me too')];
+      const w = await world(recs, {
+        env: { OPENAI_API_KEY: keys.openai, ANTHROPIC_API_KEY: keys.anthropic },
+        deps: { upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) } },
+      });
+      // each recording on its own format and converted to the other
+      // and an error whose message holds half the key
+      const { results } = await replay(w, [target('openai', 'echo'), target('anthropic', 'echo'), target('openai', 'echo-error')]);
+      expect(results).toHaveLength(6);
+      for (const result of results) {
+        expect(result.status).toBe(result.target.model === 'echo-error' ? 'error' : 'ok');
+        for (const half of halves) expect(JSON.stringify(result)).not.toContain(half);
+      }
+      expect(results.filter((r) => r.status === 'error').map((r) => r.reason)).toEqual(['bad key sk-proj-[key]', 'bad key sk-proj-[key]']);
+      for (const file of await filesUnder(w.dir)) {
+        const text = await readFile(file, 'utf8');
+        for (const half of halves) expect(text).not.toContain(half);
+      }
+    } finally {
+      echo.closeAllConnections();
+      await new Promise<void>((resolve) => echo.close(() => resolve()));
+    }
+  });
+
+  it('keeps no raw body of an answer it had to scrub a key out of; the answer itself is kept, scrubbed (review L-1, round 2)', async () => {
+    const recs = [recording('openai.chat', 'Quote it'), recording('anthropic.messages', 'Quote it too')];
+    const w = await world(recs);
+    // the fake's `leak-key-ok` answers 200, quoting the key it was sent
+    const { results } = await replay(w, [target('openai', 'leak-key-ok'), target('anthropic', 'leak-key-ok')]);
+    const sameFormat = results.filter((r) => r.path === 'same-format');
+    expect(sameFormat).toHaveLength(2);
+    for (const result of sameFormat) {
+      expect(result.status).toBe('ok');
+      expect(result.raw).toBeUndefined();
+      expect(result.answer!.text).toContain('[key]');
+    }
+    // an answer with nothing to scrub keeps its raw body
+    const plain = await replay(w, [target('openai', 'fake-small')]);
+    expect(plain.results.find((r) => r.path === 'same-format')!.raw).toBeDefined();
+  });
+
+  it('drops the raw body when the provider quotes it back in 5-character blocks or choices, which join up to it (review L-1)', async () => {
+    const keys = { openai: 'sk-proj-RPLYopenai0123456789KLMNOPQRST', anthropic: 'sk-ant-RPLYanthro0987654321UVWXYZabcd' };
+    const echo = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const key = String(req.headers['x-api-key'] ?? req.headers.authorization).replace(/^Bearer /, '');
+        const parts = key.match(/.{1,5}/g)!;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (req.url!.endsWith('/messages')) {
+          return void res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: parts.map((text) => ({ type: 'text', text })), stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }));
+        }
+        const choices = parts.map((content, index) => ({ index, message: { role: 'assistant', content }, finish_reason: 'stop' }));
+        res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: body.model, choices, usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      });
+    });
+    await new Promise<void>((resolve) => echo.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(echo.address() as AddressInfo).port}`;
+      const recs = [recording('openai.chat', 'Echo me'), recording('anthropic.messages', 'Echo me too')];
+      const w = await world(recs, {
+        env: { OPENAI_API_KEY: keys.openai, ANTHROPIC_API_KEY: keys.anthropic },
+        deps: { upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) } },
+      });
+      // each recording on its own format: the raw body is what is kept
+      const { results } = await replay(w, [target('openai', 'echo'), target('anthropic', 'echo')]);
+      const sameFormat = results.filter((r) => r.path === 'same-format');
+      expect(sameFormat).toHaveLength(2);
+      for (const result of sameFormat) {
+        expect(result.status).toBe('ok');
+        expect(result.raw).toBeUndefined();
+      }
+      const joinedUp = (text: string) => text.replace(/[^A-Za-z0-9]/g, '');
+      for (const file of await filesUnder(w.dir)) {
+        const text = joinedUp(await readFile(file, 'utf8'));
+        for (const run of ['RPLYopenai0123', 'RPLYanthro0987']) expect(text).not.toContain(run);
+      }
     } finally {
       echo.closeAllConnections();
       await new Promise<void>((resolve) => echo.close(() => resolve()));
@@ -1904,6 +2034,107 @@ describe('where a key goes', () => {
     ];
     for (const text of texts) for (const key of ALL_KEYS) expect(text).not.toContain(key);
   });
+});
+
+// ---- answers too large to read ----------------------------------------------------------------
+
+/**
+ * An upstream on this machine whose every answer is a 200 JSON body of `totalMb` MB (or one that
+ * says so in its Content-Length), written 1 MB at a time as the reader takes it. Counts the bytes
+ * it managed to write before the reader hung up, and the requests it was sent.
+ */
+async function hugeUpstream(totalMb: number, opts: { declare?: boolean } = {}) {
+  const stats = { requests: 0, bytesWritten: 0 };
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', async () => {
+      stats.requests += 1;
+      const head = Buffer.from('{"id":"huge","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"');
+      const tail = Buffer.from('"}}]}');
+      const chunk = Buffer.alloc(1024 * 1024, 'a');
+      res.writeHead(200, { 'content-type': 'application/json', ...(opts.declare && { 'content-length': String(head.length + totalMb * chunk.length + tail.length) }) });
+      let closed = false;
+      res.on('close', () => void (closed = true));
+      const write = (buf: Buffer) =>
+        new Promise<void>((resolve) => {
+          if (closed) return resolve();
+          stats.bytesWritten += buf.length;
+          if (res.write(buf)) resolve();
+          else {
+            res.once('drain', resolve);
+            res.once('close', resolve);
+          }
+        });
+      await write(head);
+      for (let i = 0; i < totalMb && !closed; i += 1) await write(chunk);
+      if (!closed) res.end(tail);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    stats,
+    upstreams: { openai: new URL(`${base}/v1`), anthropic: new URL(base) },
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('an answer larger than 25 MB (F L1)', () => {
+  const MB = 1024 * 1024;
+
+  it('stops reading it, on the same-format and the converted path, fails that answer with the reason, and sends it once', async () => {
+    const huge = await hugeUpstream(64);
+    try {
+      const w = await world(chats(1), { deps: { upstreams: huge.upstreams } });
+      // the converted path reads through the provider's own package; this upstream answers it as OpenAI would, so the read is what fails
+      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge')]) {
+        const before = huge.stats.bytesWritten;
+        const requests = huge.stats.requests;
+        const { results } = await replay(w, [t]);
+        const [result] = results;
+        expect(result.status, t.id).toBe('error');
+        expect(result.reason, t.id).toBe('the answer was larger than 25 MB, so it was not read; it was not tried again, because the provider had already answered');
+        expect(result.attempts, t.id).toBe(1);
+        expect(huge.stats.requests - requests, t.id).toBe(1);
+        // the reader hung up just past the cap, not at the end of the 64 MB
+        expect(huge.stats.bytesWritten - before, t.id).toBeLessThan(40 * MB);
+        expect(huge.stats.bytesWritten - before, t.id).toBeGreaterThan(25 * MB);
+      }
+    } finally {
+      await huge.close();
+    }
+  }, 30_000);
+
+  it('does not start reading one whose Content-Length says it is over the cap', async () => {
+    const huge = await hugeUpstream(64, { declare: true });
+    try {
+      const w = await world(chats(1), { deps: { upstreams: huge.upstreams } });
+      for (const t of [target('openai', 'gpt-huge'), target('anthropic', 'claude-huge')]) {
+        const before = huge.stats.bytesWritten;
+        const { results } = await replay(w, [t]);
+        expect(results[0].status, t.id).toBe('error');
+        expect(results[0].reason, t.id).toMatch(/^the answer was larger than 25 MB/);
+        expect(huge.stats.bytesWritten - before, t.id).toBeLessThan(16 * MB);
+      }
+    } finally {
+      await huge.close();
+    }
+  }, 30_000);
+
+  it('still reads an answer just under the cap', async () => {
+    const big = await hugeUpstream(20);
+    try {
+      const w = await world(chats(1), { deps: { upstreams: big.upstreams } });
+      const { results } = await replay(w, [target('openai', 'gpt-big')]);
+      expect(results[0].status).toBe('ok');
+      expect(results[0].answer!.text).toHaveLength(20 * MB);
+    } finally {
+      await big.close();
+    }
+  }, 30_000);
 });
 
 // ---- run files ----------------------------------------------------------------------------

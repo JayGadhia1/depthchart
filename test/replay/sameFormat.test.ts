@@ -191,8 +191,45 @@ describe('the endpoint follows from the kind', () => {
   it('keeps only api-version and beta in the query', () => {
     const r = rec({ path: '/deployments/d1/chat/completions?api-version=2026-01-01&foo=bar&beta=true&x=REDACTED' });
     const req = sameFormatRequest(r, makeTarget('openai', 'b'), new URL('http://127.0.0.1:9999/v1'), 'k');
-    expect(req.url.pathname).toBe('/v1/deployments/d1/chat/completions');
+    expect(req.url.pathname).toBe('/v1/chat/completions');
     expect(req.url.search).toBe('?api-version=2026-01-01&beta=true');
+  });
+});
+
+describe('a replay goes to the standard path of its kind, never the recorded one (F L4)', () => {
+  const openaiUp = new URL('http://127.0.0.1:9999/v1');
+  const anthropicUp = new URL('http://127.0.0.1:9999');
+  const NOTE = /^path: sent to the standard \/(chat\/completions|responses|v1\/messages), not the recorded one$/;
+
+  it('does not let a recorded Azure-style deployment path pick the model that is billed', () => {
+    const r = rec({ path: '/deployments/pricey-model/chat/completions?api-version=2026-01-01' });
+    const req = sameFormatRequest(r, makeTarget('openai', 'gpt-cheap'), openaiUp, 'k');
+    expect(req.url.href).toBe('http://127.0.0.1:9999/v1/chat/completions?api-version=2026-01-01');
+    expect(JSON.parse(req.body).model).toBe('gpt-cheap');
+    expect(req.adjusted).toEqual(['path: sent to the standard /chat/completions, not the recorded one']);
+    // nothing of the recorded path is repeated: a path segment can hold a secret
+    expect(req.adjusted!.join(' ')).not.toContain('pricey-model');
+  });
+
+  it('sends a Responses call to /responses and an Anthropic call to /v1/messages, whatever was recorded', () => {
+    const responses = sameFormatRequest(rec({ kind: 'openai.responses', path: '/openai/deployments/x/responses' }), makeTarget('openai', 'b'), openaiUp, 'k');
+    expect(responses.url.pathname).toBe('/v1/responses');
+    expect(responses.adjusted).toEqual(['path: sent to the standard /responses, not the recorded one']);
+    // recorded by 0.2.x from an official SDK given …/anthropic/v1
+    const doubled = sameFormatRequest(anthropicRec({ path: '/v1/v1/messages?beta=true' }, { max_tokens: 10 }), makeTarget('anthropic', 'c'), anthropicUp, 'k');
+    expect(doubled.url.href).toBe('http://127.0.0.1:9999/v1/messages?beta=true');
+    expect(doubled.adjusted).toEqual(['path: sent to the standard /v1/messages, not the recorded one']);
+  });
+
+  it('says nothing when the recorded path was the standard one', () => {
+    for (const [r, up] of [
+      [rec(), openaiUp],
+      [rec({ kind: 'openai.responses', path: '/responses' }), openaiUp],
+      [anthropicRec({}, { max_tokens: 10 }), anthropicUp],
+    ] as const) {
+      const req = sameFormatRequest(r, makeTarget(r.provider, 'b'), up, 'k');
+      expect((req.adjusted ?? []).filter((note) => NOTE.test(note))).toEqual([]);
+    }
   });
 });
 

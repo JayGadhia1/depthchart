@@ -276,6 +276,44 @@ it('collects every credential value a request carried: bearer and other schemes,
   expect(credentialsIn({ authorization: 'Bearer short', 'x-api-key': 'tiny' }, '/x?k=abc')).toEqual([]);
 });
 
+it('collects the value of every header but the few known to hold no secret: a gateway’s own credential headers too (review L-3)', () => {
+  const found = credentialsIn(
+    {
+      'helicone-auth': 'Bearer sk-helicone-abcdef123456',
+      'cf-aig-authorization': 'Bearer cfaig-token-123456789',
+      'x-portkey-api-key': 'pk-1234567890abcdef',
+      'openai-organization': 'org-ABCDEFGH12345678',
+      'x-some-new-gateway': 'gw-secret-0123456789',
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'accept-encoding': 'gzip, deflate, br, zstd',
+      'user-agent': 'OpenAI/JS 6.10.0 node/26.12.0',
+      'x-stainless-package-version': '6.10.0-beta',
+      'x-stainless-runtime-version': 'v26.12.0-xyz',
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'prompt-caching-2024-07-31',
+      'x-depthchart-prompt': 'Summarise tickets',
+    },
+    '/chat/completions',
+  );
+  expect(found).toEqual(
+    expect.arrayContaining(['Bearer sk-helicone-abcdef123456', 'sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'org-ABCDEFGH12345678', 'gw-secret-0123456789']),
+  );
+  for (const value of [
+    'application/json',
+    'application/json, text/event-stream',
+    'gzip, deflate, br, zstd',
+    'OpenAI/JS 6.10.0 node/26.12.0',
+    '6.10.0-beta',
+    'v26.12.0-xyz',
+    '2023-06-01',
+    'prompt-caching-2024-07-31',
+    'Summarise tickets',
+  ]) {
+    expect(found).not.toContain(value);
+  }
+});
+
 it('scrubs each secret wherever it appears, raw or as it reads inside a JSON string, and says whether it did', () => {
   const key = 'sk-has"quote\\and-slash-0123';
   const escaped = JSON.stringify(key).slice(1, -1);
@@ -311,4 +349,141 @@ it('remembers the credentials it is given, in memory and up to a limit, with the
   secrets.remember(['app-a-0123456789', 'app-b-0123456789']);
   secrets.remember(['app-a-0123456789', 'app-c-0123456789', 'app-d-0123456789']);
   expect(secrets.values().sort()).toEqual(['app-a-0123456789', 'app-c-0123456789', 'app-d-0123456789', 'replay-key-0123456789']);
+});
+
+// ---- keys echoed in pieces (0.3.0, test F M1) ----------------------------------------
+
+/** Test F's key: split in two halves, the first holds only 11 characters after its prefix. */
+const SPLIT_KEY = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
+const SPLIT_PROJ = 'sk-proj-APPKEYfake0123456789ABCDEFGHIJ';
+const halves = (key: string) => [key.slice(0, Math.floor(key.length / 2)), key.slice(Math.floor(key.length / 2))];
+/** Every run of 12 characters of a key after its prefix, none of which may be left. */
+const runsOf = (body: string) => Array.from({ length: body.length - 11 }, (_, i) => body.slice(i, i + 12));
+
+it('scrubs any run of 12 or more characters of a key’s body, and leaves the prefixes many keys share', () => {
+  const key = 'sk-ant-api03-Zq7Lm2Xp9Rt4Vb8Nc1Hd6Kf3Js5Wg0Ya';
+  const body = key.slice('sk-ant-api03-'.length);
+  const value = {
+    start: `invalid key ${key.slice(0, 13 + 15)}…`,
+    middle: `…${body.slice(5, 22)}…`,
+    end: `ends ${body.slice(-12)}`,
+    short: `${body.slice(0, 11)} alone`,
+  };
+  const { value: out, scrubbed } = scrubSecrets(value, [key]);
+  expect(scrubbed).toBe(true);
+  expect(out.start).toBe('invalid key sk-ant-api03-REDACTED…');
+  expect(out.middle).toBe('…REDACTED…');
+  expect(out.end).toBe('ends REDACTED');
+  // fewer than 12 characters of a body, with nothing next to them elsewhere: not a key
+  expect(out.short).toBe(`${body.slice(0, 11)} alone`);
+  for (const run of runsOf(body)) expect(JSON.stringify(out)).not.toContain(run);
+});
+
+it('scrubs a key split where neither piece reaches 12 characters of its body: two content blocks, two choices', () => {
+  const [a, b] = halves(SPLIT_KEY);
+  const anthropic = { content: [{ type: 'text', text: a }, { type: 'text', text: b }] };
+  const [c, d] = halves(SPLIT_PROJ);
+  const openai = { choices: [{ index: 0, message: { content: `A:${c}` } }, { index: 1, message: { content: `${d}:Z` } }] };
+  for (const [value, key] of [
+    [anthropic, SPLIT_KEY],
+    [openai, SPLIT_PROJ],
+  ] as const) {
+    const { value: out, scrubbed } = scrubSecrets(value, [key]);
+    expect(scrubbed).toBe(true);
+    const text = JSON.stringify(out);
+    // not even the first half's 11 characters after the prefix
+    expect(text).not.toContain('APPKEYfake0');
+    expect(text).not.toContain('123456789ABCDEFGHIJ');
+    for (const run of runsOf(key.slice(key.indexOf('APP')))) expect(text).not.toContain(run);
+  }
+});
+
+it('scrubs a key split across two events of a stream stored as raw text, and keeps the text around it', () => {
+  const [a, b] = halves(SPLIT_PROJ);
+  const raw = `data: {"choices":[{"delta":{"content":"${a}"}}]}\n\ndata: {"choices":[{"delta":{"content":"${b}"}}]}\n\ndata: {not json at all\n\n`;
+  const { value: out } = scrubSecrets({ text: raw }, [SPLIT_PROJ]);
+  expect(out.text).not.toContain('APPKEYfake0');
+  expect(out.text).not.toContain('123456789ABCDEFGHIJ');
+  expect(out.text).toContain('data: {"choices":[{"delta":{"content":"sk-proj-REDACTED"}}]}');
+  expect(out.text).toContain('data: {not json at all');
+});
+
+it('leaves text that only shares short runs with a key, as the made-up keys of tests do', () => {
+  const key = 'sk-openai-test-4f1d9a7c2b55';
+  const value = { target: { provider: 'openai', model: 'fake-small' }, text: 'the openai-test suite ran on 4f1d9 machines' };
+  expect(scrubSecrets(value, [key])).toEqual({ value, scrubbed: false });
+});
+
+// ---- round 2: floods a hostile upstream or a planted recording can hold (review M-2) ----
+
+const FLOOD_KEY = 'sk-ant-APPKEYfake0123456789ABCDEFGHIJ';
+
+it('scrubs a text that repeats one 12-character piece of a key 150,000 times in well under a second (review M-2)', () => {
+  const text = 'APPKEYfake01 '.repeat(150_000);
+  const started = performance.now();
+  const { value, scrubbed } = scrubSecrets({ content: [{ type: 'text', text }] }, [FLOOD_KEY]);
+  const ms = performance.now() - started;
+  expect(scrubbed).toBe(true);
+  expect(value.content[0].text).toBe('REDACTED '.repeat(150_000));
+  expect(ms).toBeLessThan(1000);
+});
+
+it('scrubs 12,000 pairs of pieces that each want the other, quickly and in bounded memory, leaving neither (review M-2)', () => {
+  const text = 'APPKEYfake0 1234567 '.repeat(12_000);
+  const before = process.memoryUsage().heapUsed;
+  const started = performance.now();
+  const { value, scrubbed } = scrubSecrets({ content: [{ type: 'text', text }] }, [FLOOD_KEY]);
+  const ms = performance.now() - started;
+  const grew = process.memoryUsage().heapUsed - before;
+  expect(scrubbed).toBe(true);
+  expect(value.content[0].text).not.toMatch(/APPKEYfake0|1234567/);
+  expect(ms).toBeLessThan(1000);
+  expect(grew).toBeLessThan(300 * 1024 * 1024);
+});
+
+it('still pairs the two pieces of one key split in two, past many other anchors', () => {
+  const noise = Array.from({ length: 200 }, (_, i) => `zz${String(i).padStart(4, '0')}qq`).join(' ');
+  const { value } = scrubSecrets({ a: `${noise} sk-ant-APPKEYfake0`, b: '123456789ABCDEFGHIJ tail' }, [FLOOD_KEY]);
+  expect(value.a).not.toContain('APPKEYfake0');
+  expect(value.b).not.toContain('123456789ABCDEFGHIJ');
+  expect(value.b).toContain('tail');
+});
+
+// ---- round 3, N-2: header values that are no secret --------------------------------
+
+/** OpenRouter's and Helicone's own headers: a site, a title, an environment. */
+const PLAIN_HEADERS = {
+  'http-referer': 'https://www.mysite.example',
+  'x-title': 'Customer Support Assistant',
+  'helicone-property-environment': 'production',
+};
+
+it('takes a header’s value for a secret only when its name says so or the value looks like a key (round 3, N-2)', () => {
+  const found = credentialsIn(
+    {
+      ...PLAIN_HEADERS,
+      'helicone-auth': 'Bearer sk-helicone-abcdef123456',
+      'cf-aig-authorization': 'Bearer cfaig-token-123456789',
+      'x-portkey-api-key': 'pk-1234567890abcdef',
+      'x-session-id': 'sess-01HV5Z',
+      'x-request-trace': '8f3c2a1b9d7e6f5a4b3c',
+      'x-app-name': 'my-long-app-name-without-digits',
+    },
+    '/chat/completions',
+  );
+  for (const value of Object.values(PLAIN_HEADERS)) expect(found).not.toContain(value);
+  expect(found).not.toContain('my-long-app-name-without-digits');
+  expect(found).toEqual(expect.arrayContaining(['sk-helicone-abcdef123456', 'cfaig-token-123456789', 'pk-1234567890abcdef', 'sess-01HV5Z', '8f3c2a1b9d7e6f5a4b3c']));
+});
+
+it('never looks for pieces of a secret that is no random key: a 5,000-line answer is left as it is (round 3, N-2)', () => {
+  const lines = Array.from(
+    { length: 5000 },
+    (_, i) => `Line ${i}: as the Customer Support Assistant of our production store at www.mysite.example, see https://docs.python.org/3/ for more.`,
+  );
+  const answer = { content: [{ type: 'text', text: lines.join('\n') }] };
+  // low-entropy values someone might still pass as secrets: no 12-character run of them is a piece of anything
+  const { value, scrubbed } = scrubSecrets(answer, ['https://www.mysite.example/support', 'Customer Support Assistant team', 'production-environment']);
+  expect(scrubbed).toBe(false);
+  expect(value).toBe(answer);
 });

@@ -7,6 +7,7 @@ import { PRICES_FILE } from '../replay/prices.js';
 import type { EndpointKind, Recording } from '../shared/types.js';
 import { CASES_DIR, casePath, DEPTHCHART_DIR, isValidId, newRecordingId, RECORDINGS_DIR, recordingPath } from './paths.js';
 import { DATA_FILE_BYTES, RefusedFileError, safeRead, SMALL_FILE_BYTES } from './safeRead.js';
+import { sealerFor, type Sealer } from './seal.js';
 
 /** What identifies the prompt a call came from. */
 export interface GroupParts {
@@ -19,6 +20,8 @@ export interface GroupParts {
   multiTurn?: true;
   /** Such a request's messages before its last user message, as a digest (never their text); absent when there are none. */
   history?: string;
+  /** Set only when true: the call came with the folder (see StoredCall), and is grouped apart from this machine's. */
+  fromRepository?: true;
 }
 
 export interface GroupsFile {
@@ -41,6 +44,13 @@ export interface GroupsFile {
 export interface StoredCall {
   recording: Recording;
   kept: boolean;
+  /**
+   * Set only when true: a recording in .depthchart/recordings that this machine did not write. Its
+   * seal is missing, or is not this machine's, so it came with the folder (a repository can commit
+   * it, an archive can carry it). Its counts are no more believed than a kept case's, replays leave
+   * it out unless it is asked for, and it is never grouped with this machine's calls.
+   */
+  fromRepository?: true;
 }
 
 export interface Store {
@@ -53,7 +63,14 @@ export interface Store {
    * grow with the size of the folder. Files that cannot be used are added to `skipped`.
    */
   stream(skipped: Array<{ file: string; reason: string }>): AsyncIterable<StoredCall>;
+  /** Rejects with FromRepositoryError for a recording the folder came with. */
   keep(id: string, groupName: string): Promise<void>;
+  /**
+   * Seals these recordings as this machine's own, because the user says this machine recorded
+   * them (with an earlier version, which wrote no seal). Only recordings in .depthchart/recordings
+   * that are not sealed as this machine's are written. Resolves with how many were sealed.
+   */
+  trust(ids: string[]): Promise<number>;
   setCaseGroup(id: string, groupName: string): Promise<void>;
   deleteRecordings(ids: string[]): Promise<number>;
   readGroupsFile(): Promise<GroupsFile>;
@@ -64,6 +81,8 @@ export interface Store {
    */
   repairGroupsFile(): Promise<string | null>;
   sizeBytes(): Promise<number>;
+  /** Counts the size again when next asked: files went that this store did not remove (.depthchart was deleted). */
+  forgetSize(): void;
 }
 
 /**
@@ -133,6 +152,13 @@ export async function pricesFileNotice(projectDir: string): Promise<string | nul
     if (!(err instanceof RefusedFileError)) return null;
     const fix = PRICES_FIX.find(([pattern]) => pattern.test(err.reason))?.[1];
     return `${PRICES_FILE.split(sep).join('/')} was not read because it ${err.reason}${fix ? ` (${fix})` : ''}`;
+  }
+}
+
+/** Keep was asked of a recording this machine did not write: a test case is a call recorded here. */
+export class FromRepositoryError extends Error {
+  constructor() {
+    super('this call was not recorded on this machine (it came with the folder), so it cannot be kept as a test case');
   }
 }
 
@@ -267,10 +293,13 @@ export interface StoreOptions {
    * written; this also cleans one an older build wrote with a key quoted back in it.
    */
   secrets?: () => string[];
+  /** Seals each recording as it is written, and checks it as it is read. The user's own unless replaced (tests). */
+  sealer?: Sealer;
 }
 
 export function createStore(projectDir: string, opts: StoreOptions = {}): Store {
   const secrets = opts.secrets ?? (() => []);
+  const sealer = opts.sealer ?? sealerFor(projectDir);
   const depthchartDir = join(projectDir, DEPTHCHART_DIR);
   const recordingsDir = join(projectDir, RECORDINGS_DIR);
   const casesDir = join(projectDir, CASES_DIR);
@@ -373,8 +402,28 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
     return parsed;
   }
 
-  async function readIfPresent(file: string): Promise<Recording | null> {
+  /**
+   * A recording as the folder holds it, and where it came from. Its seal is checked, then left out:
+   * it is nobody's business but this store's. A kept case is a kept case, whatever it carries.
+   */
+  async function readStored(file: string, kept: boolean): Promise<StoredCall | string> {
     const result = await readFile(file);
+    if (typeof result === 'string') return result;
+    const { seal, ...recording } = result as Recording & { seal?: unknown };
+    if (kept) return { recording, kept: true };
+    // no seal, another machine's, or changed since: whatever its file's dates, nothing here vouches for it
+    if (sealer.verify(recording, seal)) return { recording, kept: false };
+    return { recording, kept: false, fromRepository: true };
+  }
+
+  /** A recording as it is written: with this machine's seal. */
+  const sealedText = (recording: Recording) => {
+    const { seal: _replaced, ...plain } = recording as Recording & { seal?: unknown };
+    return JSON.stringify({ ...plain, seal: sealer.seal(plain) }, null, 2);
+  };
+
+  async function readIfPresent(file: string, kept: boolean): Promise<StoredCall | null> {
+    const result = await readStored(file, kept);
     return typeof result === 'string' ? null : result;
   }
 
@@ -391,19 +440,22 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
 
     async saveRecording(rec) {
       const file = recordingPath(projectDir, rec.id);
+      // checked again on every write, as at the start: either can be swapped for a link meanwhile
+      await refuseSymlink(depthchartDir, '.depthchart');
+      await refuseSymlink(recordingsDir, '.depthchart/recordings');
       await refuseSymlink(dirname(file), 'a recordings folder');
-      const text = JSON.stringify(rec, null, 2);
+      const text = sealedText(rec);
       // a file this large would be refused when read back, so it is not written
       if (Buffer.byteLength(text) > DATA_FILE_BYTES) throw new TooLargeToStoreError();
       await write(file, text);
     },
 
     async readCall(id) {
-      const kept = (await casesAreLinked()) ? null : await readIfPresent(casePath(projectDir, id));
-      if (kept) return { recording: scrubbed(kept, secrets()), kept: true };
+      const kept = (await casesAreLinked()) ? null : await readIfPresent(casePath(projectDir, id), true);
+      if (kept) return { ...kept, recording: scrubbed(kept.recording, secrets()) };
       const own = await ownRecordingPath(id);
-      const recording = own ? await readIfPresent(own) : null;
-      return recording ? { recording: scrubbed(recording, secrets()), kept: false } : null;
+      const stored = own ? await readIfPresent(own, false) : null;
+      return stored ? { ...stored, recording: scrubbed(stored.recording, secrets()) } : null;
     },
 
     async loadAll() {
@@ -426,7 +478,7 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
       // Bounded by count and by bytes (their sizes on disk), so memory stays small however large the
       // recordings; one larger than the budget is read alone. Each is taken in the order of `files`,
       // so what grouping sees, and in what order, is unchanged.
-      const reads: Array<{ bytes: number; result: Promise<Recording | string> }> = [];
+      const reads: Array<{ bytes: number; result: Promise<StoredCall | string> }> = [];
       let bytes = 0;
       let next = 0;
       let nextBytes: number | null = null;
@@ -434,22 +486,22 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
         while (reads.length < READS_IN_FLIGHT && next < files.length) {
           nextBytes ??= await sizeOf(files[next].file);
           if (reads.length > 0 && bytes + nextBytes > READ_BUDGET_BYTES) return;
-          reads.push({ bytes: nextBytes, result: readFile(files[next].file) });
+          reads.push({ bytes: nextBytes, result: readStored(files[next].file, files[next].kept) });
           bytes += nextBytes;
           next += 1;
           nextBytes = null;
         }
       };
       await fill();
-      for (const { file, kept } of files) {
+      for (const { file } of files) {
         const read = reads.shift()!;
         const result = await read.result;
         bytes -= read.bytes;
         await fill();
         if (typeof result === 'string') skipped.push({ file, reason: result });
-        else if (result.id !== last) {
-          last = result.id;
-          yield { recording: result, kept };
+        else if (result.recording.id !== last) {
+          last = result.recording.id;
+          yield result;
         }
       }
     },
@@ -457,23 +509,37 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
     async keep(id, groupName) {
       const target = casePath(projectDir, id);
       await refuseLinkedCases();
-      if (await readIfPresent(target)) return;
+      if (await readIfPresent(target, true)) return;
       const source = await ownRecordingPath(id);
-      const recording = source ? await readIfPresent(source) : null;
-      if (!source || !recording) throw new Error(`recording ${id} not found`);
-      // a case is meant for git: whatever an older build let through stops here
-      await write(target, JSON.stringify(scrubbed({ ...recording, group: groupName }, secrets()), null, 2));
+      const stored = source ? await readIfPresent(source, false) : null;
+      if (!source || !stored) throw new Error(`recording ${id} not found`);
+      // a kept case is replayed as one of the project's own tests: one the folder came with would pass as such
+      if (stored.fromRepository) throw new FromRepositoryError();
+      // a case is meant for git: whatever an older build let through stops here (the seal is this machine's business only)
+      await write(target, JSON.stringify(scrubbed({ ...stored.recording, group: groupName }, secrets()), null, 2));
       const size = await sizeOf(source);
       await fs.rm(source, { force: true });
       counted(-size);
     },
 
+    async trust(ids) {
+      let sealed = 0;
+      for (const id of new Set(ids)) {
+        const file = await ownRecordingPath(id);
+        const stored = file ? await readIfPresent(file, false) : null;
+        if (!file || !stored?.fromRepository) continue;
+        await write(file, sealedText(stored.recording));
+        sealed += 1;
+      }
+      return sealed;
+    },
+
     async setCaseGroup(id, groupName) {
       const file = casePath(projectDir, id);
       await refuseLinkedCases();
-      const recording = await readIfPresent(file);
-      if (!recording) return;
-      await write(file, JSON.stringify(scrubbed({ ...recording, group: groupName }, secrets()), null, 2));
+      const stored = await readIfPresent(file, true);
+      if (!stored) return;
+      await write(file, JSON.stringify(scrubbed({ ...stored.recording, group: groupName }, secrets()), null, 2));
     },
 
     async deleteRecordings(ids) {
@@ -516,6 +582,10 @@ export function createStore(projectDir: string, opts: StoreOptions = {}): Store 
       await fs.rename(groupsFile, join(depthchartDir, aside));
       const what = problem === DAMAGED ? 'was damaged and' : `${problem}, so it was not read. It`;
       return `.depthchart/groups.json ${what} has been set aside as ${aside}. Group names, merges and moves were reset.`;
+    },
+
+    forgetSize() {
+      total = null;
     },
 
     async sizeBytes() {

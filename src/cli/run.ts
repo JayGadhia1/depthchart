@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants } from 'node:os';
+import { anthropicRoot } from '../proxy/upstream.js';
 import { safeUpstream } from '../record/redact.js';
 import { AlreadyRunningError, runningServer, type InstanceFile } from '../server/instance.js';
-import { serverAfterClose } from './folder.js';
+import { broadFolderWarning, serverAfterClose, startupProblem } from './folder.js';
 import { PortInUseError, startServer, type RunningServer } from '../server/server.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { recordedSince } from '../store/store.js';
@@ -23,10 +24,32 @@ import { uiDir } from './start.js';
 
 type Ending = { code: number | null; signal: NodeJS.Signals | null } | { error: Error };
 
+/**
+ * `variables`: where the command's libraries read each provider's address, in the order the first
+ * one set wins. The official SDKs and the Vercel AI SDK read the first; LangChain JS reads the
+ * second before it (OPENAI_API_BASE, ANTHROPIC_API_URL). The command is given Depth Chart's
+ * address under every one.
+ */
 const PROVIDERS = [
-  { key: 'openai', label: 'OpenAI', variable: 'OPENAI_BASE_URL', flag: '--openai-upstream', option: 'openaiUpstream', fallback: DEFAULT_OPENAI_UPSTREAM },
-  { key: 'anthropic', label: 'Anthropic', variable: 'ANTHROPIC_BASE_URL', flag: '--anthropic-upstream', option: 'anthropicUpstream', fallback: DEFAULT_ANTHROPIC_UPSTREAM },
+  {
+    key: 'openai',
+    label: 'OpenAI',
+    variables: ['OPENAI_BASE_URL', 'OPENAI_API_BASE'],
+    flag: '--openai-upstream',
+    option: 'openaiUpstream',
+    fallback: DEFAULT_OPENAI_UPSTREAM,
+  },
+  {
+    key: 'anthropic',
+    label: 'Anthropic',
+    variables: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_URL'],
+    flag: '--anthropic-upstream',
+    option: 'anthropicUpstream',
+    fallback: DEFAULT_ANTHROPIC_UPSTREAM,
+  },
 ] as const;
+
+type ProviderEntry = (typeof PROVIDERS)[number];
 
 const ANOTHER_RUN =
   'Another `depthchart run` is recording in this folder. Start a shared server with `depthchart start`, then run both commands.';
@@ -62,6 +85,55 @@ function namedBy(env: NodeJS.ProcessEnv, variable: string, port: number): string
   return value && !isOwn(value, port) ? value : null;
 }
 
+/** The first of a provider's variables that names an address, and which one it is. */
+function firstNamed(env: NodeJS.ProcessEnv, provider: ProviderEntry, port: number): { variable: string; value: string } | null {
+  for (const variable of provider.variables) {
+    const value = namedBy(env, variable, port);
+    if (value !== null) return { variable, value };
+  }
+  return null;
+}
+
+/** An address as the terminal may show it: origin and path, never user info or a query, which can carry a key. */
+function shownAddress(value: string): string {
+  try {
+    return shown(safeUpstream(new URL(value)));
+  } catch {
+    return 'not a URL';
+  }
+}
+
+/**
+ * The same address as Depth Chart forwards to it: origin and path, the host in any case, a default
+ * port or none, whatever the trailing slashes. User info and a query are dropped from an upstream
+ * anyway, so two values that differ only there are one address (and would be shown alike).
+ */
+function sameAddress(a: string, b: string): boolean {
+  try {
+    return safeUpstream(new URL(a)) === safeUpstream(new URL(b));
+  } catch {
+    return a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '');
+  }
+}
+
+/**
+ * Both of a provider's variables name an address, and not the same one: which one the app reads
+ * depends on its library, so where its calls (and its key) would go cannot be told. Refused, naming
+ * both, rather than one picked in silence.
+ */
+function refuseTwoAddresses(env: NodeJS.ProcessEnv, provider: ProviderEntry, port: number): void {
+  const named = provider.variables.flatMap((variable) => {
+    const value = namedBy(env, variable, port);
+    return value === null ? [] : [{ variable, value }];
+  });
+  if (named.length < 2 || sameAddress(named[0].value, named[1].value)) return;
+  const [first, second] = named;
+  throw new CliUsageError(
+    `${first.variable} (${shownAddress(first.value)}) and ${second.variable} (${shownAddress(second.value)}) name different addresses for ${provider.label}, ` +
+      `so Depth Chart cannot tell where your app's ${provider.label} calls go. Unset one of them, or pass ${provider.flag}.`,
+  );
+}
+
 /**
  * Where each provider's calls go when `run` starts its own server on `port`. Depth Chart
  * passes calls through, so the app's key must go where it would have gone without it:
@@ -69,11 +141,12 @@ function namedBy(env: NodeJS.ProcessEnv, variable: string, port: number): string
  * or company gateway), else the provider's own.
  */
 export function chooseUpstreams(opts: RunOptions, env: NodeJS.ProcessEnv, port: number): Record<'openai' | 'anthropic', UpstreamChoice> {
-  const choose = (provider: (typeof PROVIDERS)[number]): UpstreamChoice => {
+  const choose = (provider: ProviderEntry): UpstreamChoice => {
     const flag = opts[provider.option];
     if (flag !== null) return { url: flag, from: 'flag' };
-    const named = namedBy(env, provider.variable, port);
-    if (named !== null) return { url: upstream(named, provider.variable), from: 'variable' };
+    refuseTwoAddresses(env, provider, port);
+    const named = firstNamed(env, provider, port);
+    if (named !== null) return { url: upstream(named.value, named.variable), from: 'variable' };
     return { url: provider.fallback, from: 'default' };
   };
   return { openai: choose(PROVIDERS[0]), anthropic: choose(PROVIDERS[1]) };
@@ -83,11 +156,13 @@ export function chooseUpstreams(opts: RunOptions, env: NodeJS.ProcessEnv, port: 
  * `value` names exactly the address the running server forwards to (as server.json says it,
  * origin and path). One carrying user info or a query is not the same: the server would drop them.
  */
-function isTheirs(value: string, theirs: string | undefined): boolean {
+function isTheirs(value: string, theirs: string | undefined, provider: ProviderEntry['key']): boolean {
   if (theirs === undefined) return false;
   try {
     const url = new URL(value);
-    return !url.username && !url.password && !url.search && !url.hash && safeUpstream(url) === theirs;
+    // the server takes an Anthropic address ending in /v1 as the API root, and says it so
+    const as = provider === 'anthropic' ? anthropicRoot(url) : url;
+    return !url.username && !url.password && !url.search && !url.hash && safeUpstream(as) === theirs;
   } catch {
     return false;
   }
@@ -105,9 +180,11 @@ function refuseWhatItCannotTake(opts: RunOptions, env: NodeJS.ProcessEnv, server
   for (const provider of PROVIDERS) {
     const theirs = server.upstreams?.[provider.key];
     const flag = opts[provider.option];
-    if (flag !== null && !isTheirs(flag, theirs)) names.push(provider.flag);
-    const named = namedBy(env, provider.variable, port);
-    if (named !== null && !isTheirs(named, theirs)) names.push(provider.variable);
+    if (flag !== null && !isTheirs(flag, theirs, provider.key)) names.push(provider.flag);
+    for (const variable of provider.variables) {
+      const named = namedBy(env, variable, port);
+      if (named !== null && !isTheirs(named, theirs, provider.key)) names.push(variable);
+    }
   }
   if (names.length === 0) return;
   const fixes = names.map((name) => (name.startsWith('--') ? `drop ${name}` : `unset ${name}`));
@@ -118,7 +195,12 @@ function refuseWhatItCannotTake(opts: RunOptions, env: NodeJS.ProcessEnv, server
 }
 
 /** Starts a server for the folder, for as long as the command runs. Without --port, a taken default port gives way to any free one. */
-async function startOwn(opts: RunOptions, upstreams: Record<'openai' | 'anthropic', UpstreamChoice>, env: NodeJS.ProcessEnv): Promise<RunningServer> {
+async function startOwn(
+  opts: RunOptions,
+  upstreams: Record<'openai' | 'anthropic', UpstreamChoice>,
+  env: NodeJS.ProcessEnv,
+  onProblem: (line: string) => void,
+): Promise<RunningServer> {
   const base = {
     dir: opts.dir,
     openaiUpstream: upstreams.openai.url,
@@ -127,6 +209,7 @@ async function startOwn(opts: RunOptions, upstreams: Record<'openai' | 'anthropi
     uiDir: uiDir().path,
     env,
     temporary: true,
+    onProblem,
   };
   try {
     return await startServer({ ...base, port: opts.port ?? DEFAULT_PORT });
@@ -186,12 +269,13 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   } else {
     const upstreams = chooseUpstreams(opts, env, opts.port ?? DEFAULT_PORT);
     try {
-      own = await startOwn(opts, upstreams, env);
+      // the command's output goes to the same terminal: each line is marked as Depth Chart's
+      own = await startOwn(opts, upstreams, env, (line) => io.err(shown(line)));
       url = own.url;
     } catch (err) {
       // one started meanwhile
       if (!(err instanceof AlreadyRunningError)) {
-        io.err(`Depth Chart could not start: ${shown(err instanceof Error ? err.message : String(err))}`);
+        io.err(shown(startupProblem(err, opts.dir) ?? `Depth Chart could not start: ${err instanceof Error ? err.message : String(err)}`));
         return 1;
       }
       if (err.temporary) {
@@ -204,18 +288,21 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
     }
     if (own) {
       io.err(`Depth Chart is recording this command's model calls. UI: ${own.url}`);
+      const broad = broadFolderWarning(opts.dir);
+      if (broad) io.err(shown(broad));
       for (const warning of upstreamWarnings({ openaiUpstream: upstreams.openai.url, anthropicUpstream: upstreams.anthropic.url })) io.err(warning);
+      for (const note of own.notes) io.err(shown(note));
       // One line per provider, the default included: replays started from its UI go there too,
       // and an address the app loads from its own files is invisible to Depth Chart.
       for (const provider of PROVIDERS) {
         const { url: to, from } = upstreams[provider.key];
-        const had = namedBy(env, provider.variable, opts.port ?? DEFAULT_PORT);
+        const had = firstNamed(env, provider, opts.port ?? DEFAULT_PORT);
         const why =
           from === 'variable'
-            ? `from ${provider.variable}`
+            ? `from ${had?.variable ?? provider.variables[0]}`
             : from === 'flag'
-              ? had !== null && had !== to
-                ? `${provider.flag}, which wins over ${provider.variable}`
+              ? had !== null && had.value !== to
+                ? `${provider.flag}, which wins over ${had.variable}`
                 : provider.flag
               : `the default; if the app uses another address, pass ${provider.flag}`;
         // the address without any credentials or query it may carry
@@ -230,7 +317,10 @@ export async function runCommand(argv: string[], io: CliIo, cwd: string): Promis
   const upgrade = await upgradeNotice(opts.dir);
   if (upgrade) io.err(shown(upgrade));
 
-  const addresses = { OPENAI_BASE_URL: `${url}/openai/v1`, ANTHROPIC_BASE_URL: `${url}/anthropic` };
+  // under every name a library reads, so none of them skips Depth Chart
+  const addresses = Object.fromEntries(
+    PROVIDERS.flatMap((provider) => provider.variables.map((variable) => [variable, provider.key === 'openai' ? `${url}/openai/v1` : `${url}/anthropic`])),
+  );
   let child: ChildProcess | null = null;
   let exited = false;
   const pass = (signal: Signal) => () => child?.kill(signal);

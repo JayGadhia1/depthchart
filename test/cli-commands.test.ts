@@ -2,12 +2,13 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
 import { main, type CliIo } from '../src/cli.js';
 import { fastModeLine, replayCommand } from '../src/cli/replay.js';
+import { broadFolderWarning, startupProblem } from '../src/cli/folder.js';
 import { startCommand } from '../src/cli/start.js';
 import type { Recording } from '../src/shared/types.js';
 import { newRecordingId } from '../src/store/paths.js';
@@ -137,8 +138,9 @@ it('status --json reads a folder with recordings while no server runs', async ()
     dir: s.dir,
     running: false,
     url: null,
-    storage: { recordings: 3, kept: 1, groups: 1, runs: 0, bytes: expect.any(Number) },
+    storage: { recordings: 3, kept: 1, fromRepository: 0, groups: 1, runs: 0, bytes: expect.any(Number) },
     skipped: 0,
+    keyProblem: null,
   });
   expect(status.storage.bytes).toBeGreaterThan(0);
   expect(t.err).toEqual([]);
@@ -401,6 +403,73 @@ it('run forwards to the address the command already had, so its key goes where i
   expect(t.err.join('\n')).not.toContain('ANTHROPIC_BASE_URL');
 });
 
+/**
+ * Calls as LangChain JS does: OPENAI_API_BASE before OPENAI_BASE_URL, ANTHROPIC_API_URL before
+ * ANTHROPIC_BASE_URL (test B M3). Writes the addresses it read to $REPORT.
+ */
+const CALL_LIKE_LANGCHAIN = `
+(async () => {
+  const openai = process.env.OPENAI_API_BASE || process.env.OPENAI_BASE_URL;
+  const anthropic = process.env.ANTHROPIC_API_URL || process.env.ANTHROPIC_BASE_URL;
+  const send = (url, headers, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then((res) => res.text());
+  await send(openai + '/chat/completions', { authorization: 'Bearer app-key' },
+    { model: 'fake-small', messages: [{ role: 'system', content: ${JSON.stringify(SYSTEM)} }, { role: 'user', content: 'From LangChain' }] });
+  await send(anthropic + '/v1/messages', { 'x-api-key': 'app-key-anthropic', 'anthropic-version': '2023-06-01' },
+    { model: 'fake-claude', max_tokens: 20, system: ${JSON.stringify(OTHER_SYSTEM)}, messages: [{ role: 'user', content: 'From LangChain' }] });
+  require('node:fs').writeFileSync(process.env.REPORT, JSON.stringify({ openai, anthropic }));
+})();`;
+
+it('run sets the names LangChain reads first too, and forwards to an address the app gave under one of them (M3)', async () => {
+  const gateway = await fakeProvider();
+  const dir = await tmpDir();
+  const port = await closedPort();
+  const report = join(await tmpDir(), 'report.json');
+  // an older LangChain habit: the gateway named by OPENAI_API_BASE and ANTHROPIC_API_URL only
+  const t = terminal({ env: { REPORT: report, OPENAI_API_BASE: gateway.openaiBase, ANTHROPIC_API_URL: gateway.anthropicBase } });
+  expect(await main(['run', '--dir', dir, '--port', String(port), '--', process.execPath, '-e', CALL_LIKE_LANGCHAIN], t.io)).toBe(0);
+  // the app read Depth Chart's addresses under both names, and Depth Chart passed its calls on to the gateway
+  expect(JSON.parse(await readFile(report, 'utf8'))).toEqual({ openai: `http://127.0.0.1:${port}/openai/v1`, anthropic: `http://127.0.0.1:${port}/anthropic` });
+  expect(gateway.seen.map((r) => r.url).sort()).toEqual(['/v1/chat/completions', '/v1/messages']);
+  expect(t.err).toContain(`OpenAI calls are forwarded to ${gateway.openaiBase} (from OPENAI_API_BASE)`);
+  expect(t.err).toContain(`Anthropic calls are forwarded to ${gateway.anthropicBase} (from ANTHROPIC_API_URL)`);
+  expect(t.err).toContain('2 calls recorded.');
+});
+
+it('run refuses a provider’s two variables naming different addresses, names both, and runs nothing; the same address twice is no conflict (review L-2)', async () => {
+  const dir = await tmpDir();
+  const marker = join(await tmpDir(), 'ran');
+  const command = ['--', process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`];
+  const cases = [
+    { env: { OPENAI_BASE_URL: 'https://one.example/v1', OPENAI_API_BASE: 'https://user:SECRET@two.example/v1?key=SECRET' }, label: 'OpenAI', names: ['OPENAI_BASE_URL', 'OPENAI_API_BASE'], shownAs: ['https://one.example/v1', 'https://two.example/v1'], flag: '--openai-upstream' },
+    { env: { ANTHROPIC_BASE_URL: 'https://one.example', ANTHROPIC_API_URL: 'https://two.example' }, label: 'Anthropic', names: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_URL'], shownAs: ['https://one.example', 'https://two.example'], flag: '--anthropic-upstream' },
+  ];
+  for (const { env, label, names, shownAs, flag } of cases) {
+    const t = terminal({ env });
+    expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), ...command], t.io), label).toBe(2);
+    expect(t.err[0], label).toBe(
+      `${names[0]} (${shownAs[0]}) and ${names[1]} (${shownAs[1]}) name different addresses for ${label}, so Depth Chart cannot tell where your app's ${label} calls go. ` +
+        `Unset one of them, or pass ${flag}.`,
+    );
+    expect(t.log.join('\n')).not.toContain('SECRET');
+    expect(existsSync(marker), label).toBe(false);
+  }
+  // the same address under both, a trailing slash apart: no conflict
+  const fake = await fakeProvider();
+  const same = terminal({ env: { OPENAI_BASE_URL: fake.openaiBase, OPENAI_API_BASE: `${fake.openaiBase}/` } });
+  expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), '--anthropic-upstream', fake.anthropicBase, ...command], same.io)).toBe(0);
+  expect(same.err).toContain(`OpenAI calls are forwarded to ${fake.openaiBase} (from OPENAI_BASE_URL)`);
+  // nor a host in another case, a default port spelled out, or credentials the forwarding drops anyway (round 3, L-2)
+  for (const [a, b] of [
+    ['https://Gateway.Example/v1', 'https://gateway.example:443/v1'],
+    ['https://gateway.example/v1', 'https://user:SECRET@gateway.example/v1'],
+    ['http://GATEWAY.example:80/v1/', 'http://gateway.example/v1'],
+  ]) {
+    const t = terminal({ env: { OPENAI_BASE_URL: a, OPENAI_API_BASE: b } });
+    expect(await main(['run', '--dir', dir, '--port', String(await closedPort()), '--anthropic-upstream', fake.anthropicBase, ...command], t.io), `${a} ${b}`).toBe(0);
+    expect(t.err.join('\n')).not.toContain('name different addresses');
+  }
+});
+
 it('run refuses settings the server already running for the folder cannot take, and runs nothing', async () => {
   const s = await stack();
   const marker = join(await tmpDir(), 'ran');
@@ -413,6 +482,8 @@ it('run refuses settings the server already running for the folder cannot take, 
     { argv: ['--port', String(await closedPort())], names: '--port' },
     { argv: [], env: { OPENAI_BASE_URL: elsewhere }, names: 'OPENAI_BASE_URL' },
     { argv: [], env: { ANTHROPIC_BASE_URL: 'not even a url' }, names: 'ANTHROPIC_BASE_URL' },
+    { argv: [], env: { OPENAI_API_BASE: elsewhere }, names: 'OPENAI_API_BASE' },
+    { argv: [], env: { ANTHROPIC_API_URL: elsewhere }, names: 'ANTHROPIC_API_URL' },
   ];
   for (const { argv, env, names } of cases) {
     const t = terminal({ env });
@@ -715,6 +786,168 @@ it('replay says what a cloned repository could fake in the estimate: kept cases,
   expect(text).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
 });
 
+/** A copy of one of the folder's recordings, as a repository that committed .depthchart would bring it: no seal, recorded "long ago". */
+async function plantCopyOf(dir: string, s: Stack): Promise<string> {
+  const [group] = await groupsOf(s);
+  const [call] = await readJson(await s.api(`/api/groups/${group.id}/calls`));
+  const { recording } = await readJson(await s.api(`/api/calls/${call.id}`));
+  const id = newRecordingId(new Date(Date.UTC(2026, 11, 1, 9)));
+  const folder = join(dir, '.depthchart', 'recordings', '2026-12-01');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, `${id}.json`), JSON.stringify({ ...recording, id, recordedAt: '2026-12-01T09:00:00.000Z' }, null, 2));
+  return id;
+}
+
+it('status, groups and replay keep the calls a folder came with apart from this machine’s, and replay them only with --include-repository (test F H1)', async () => {
+  const s = await stack();
+  await record(s, 2);
+  const planted = await plantCopyOf(s.dir, s);
+  await s.close();
+
+  const status = terminal();
+  expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
+  expect(status.text()).toMatch(/Not recorded here: +1 call the folder came with/);
+  expect(status.text()).toContain(
+    '1 call in .depthchart/recordings was not recorded on this machine: the folder came with it, as from a repository. It is kept in prompts of its own, costed as kept cases are, and left out of replays unless you include them. ' +
+      "If an earlier version of Depth Chart recorded it on this machine, stop Depth Chart and run `depthchart trust` in this folder to seal it as this machine's own.",
+  );
+  const json = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);
+  expect(JSON.parse(json.text()).storage).toMatchObject({ recordings: 3, fromRepository: 1 });
+
+  const groups = terminal();
+  expect(await main(['groups', '--dir', s.dir], groups.io)).toBe(0);
+  expect(groups.text()).toMatch(new RegExp(`${GROUP} \\(not recorded here\\) +1 +0`));
+  expect(groups.text()).toMatch(new RegExp(`${GROUP} +2 +0`));
+  expect(groups.text()).toContain('replay leaves them out unless you pass --include-repository');
+
+  // this machine's prompt: its two calls, and nothing the folder came with
+  const fake = await fakeProvider();
+  const upstreams = ['--openai-upstream', fake.openaiBase, '--anthropic-upstream', fake.anthropicBase];
+  const mine = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', GROUP, '--dir', s.dir, '--on', 'openai:fake-other', '--yes', ...upstreams], mine.io)).toBe(0);
+  expect(sentWith({ fake } as Stack, KEY)).toHaveLength(2);
+
+  // the folder's prompt: left out, and said how to include it
+  const left = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', `${GROUP} (not recorded here)`, '--dir', s.dir, '--on', 'openai:fake-other', '--yes', ...upstreams], left.io)).toBe(1);
+  expect(left.text()).toContain('1 call was left out: the folder came with it, and was not recorded on this machine. To replay it too, pass --include-repository.');
+  expect(sentWith({ fake } as Stack, KEY)).toHaveLength(2);
+
+  const included = terminal({ env: { OPENAI_API_KEY: KEY } });
+  expect(await main(['replay', `${GROUP} (not recorded here)`, '--include-repository', '--dir', s.dir, '--on', 'openai:fake-other', '--yes', ...upstreams], included.io)).toBe(0);
+  expect(included.text()).toContain('1 call came with the folder in .depthchart/recordings and was not recorded on this machine; the estimate costs them as it costs kept cases.');
+  expect(sentWith({ fake } as Stack, KEY)).toHaveLength(3);
+  expect(JSON.parse(String(fake.seen.at(-1)!.body))).toMatchObject({ model: 'fake-other' });
+  expect(planted).toMatch(/^20261201T09/);
+});
+
+/** Whether a `git` can be run here; the git tests need one. */
+const hasGit = await new Promise<boolean>((resolve) => {
+  const child = spawn('git', ['--version'], { stdio: 'ignore' });
+  child.once('error', () => resolve(false));
+  child.once('exit', (code) => resolve(code === 0));
+});
+
+it('trust says how many recordings it will seal and asks; only a yes seals them, and they join this machine’s prompts', async () => {
+  const s = await stack();
+  await record(s, 2);
+  await plantCopyOf(s.dir, s);
+  // while a server holds the folder, it would not see the change
+  const busy = terminal({ answers: ['y'] });
+  expect(await main(['trust', '--dir', s.dir], busy.io)).toBe(1);
+  expect(busy.err.join('\n')).toContain(`Depth Chart is running for this folder at ${s.app.url}`);
+  expect(busy.asked).toEqual([]);
+  await s.close();
+
+  const no = terminal({ answers: ['n'] });
+  expect(await main(['trust', '--dir', s.dir], no.io)).toBe(0);
+  expect(no.text()).toContain('1 recording in .depthchart/recordings is not sealed as this machine’s own.');
+  expect(no.text()).toContain('Do this only if this machine recorded it');
+  expect(no.asked).toEqual(['Seal it as recorded on this machine? [y/N] ']);
+  expect(no.text()).toContain('Nothing was sealed.');
+  const still = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], still.io)).toBe(0);
+  expect(JSON.parse(still.text()).storage.fromRepository).toBe(1);
+
+  const yes = terminal({ answers: ['y'] });
+  expect(await main(['trust', '--dir', s.dir], yes.io)).toBe(0);
+  expect(yes.text()).toContain('Sealed 1 recording as recorded on this machine.');
+  const after = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], after.io)).toBe(0);
+  expect(JSON.parse(after.text()).storage).toMatchObject({ recordings: 3, fromRepository: 0 });
+  const groups = terminal();
+  expect(await main(['groups', '--json', '--dir', s.dir], groups.io)).toBe(0);
+  const listed = JSON.parse(groups.text());
+  expect(listed.reduce((total: number, group: any) => total + group.calls, 0)).toBe(3);
+  expect(listed.some((group: any) => group.fromRepository || group.name.includes('not recorded here'))).toBe(false);
+
+  const nothing = terminal();
+  expect(await main(['trust', '--dir', s.dir, '--yes'], nothing.io)).toBe(0);
+  expect(nothing.text()).toContain('nothing to trust');
+  expect(nothing.asked).toEqual([]);
+});
+
+it('trust refuses a folder holding a name Depth Chart never writes, even when no recording there can be read (round 3, N-1)', async () => {
+  const dir = await tmpDir();
+  const day = join(dir, '.depthchart', 'recordings', '2026-12-01');
+  await mkdir(day, { recursive: true });
+  // a recording's name in another case: never loaded, and never to be sealed
+  await writeFile(join(day, '20261201t120000000z-aaaaaaa1.json'), '{}');
+  const t = terminal();
+  expect(await main(['trust', '--dir', dir, '--yes'], t.io)).toBe(1);
+  expect(t.err.join('\n')).toContain('The recordings are under a name Depth Chart never writes (.depthchart/recordings/2026-12-01/20261201t120000000z-aaaaaaa1.json)');
+});
+
+it('with a key for this session only, status says so and trust will not seal (round 3, N-3)', async () => {
+  const s = await stack();
+  await record(s, 1);
+  await plantCopyOf(s.dir, s);
+  await s.close();
+  const was = process.env.XDG_CONFIG_HOME;
+  // the config folder inside the project: its key is not used
+  process.env.XDG_CONFIG_HOME = join(s.dir, 'config');
+  try {
+    const status = terminal();
+    expect(await main(['status', '--dir', s.dir], status.io)).toBe(0);
+    expect(status.text()).toMatch(/Key: +for this session only/);
+    expect(status.text()).toContain(`Depth Chart's config folder (${join(s.dir, 'config', 'depthchart')}) is inside the project folder`);
+    const json = terminal();
+    expect(await main(['status', '--json', '--dir', s.dir], json.io)).toBe(0);
+    expect(JSON.parse(json.text()).keyProblem).toContain('a key for this session only is used');
+    const trust = terminal({ answers: ['y'] });
+    expect(await main(['trust', '--dir', s.dir, '--yes'], trust.io)).toBe(1);
+    expect(trust.err.join('\n')).toContain('Depth Chart is using a key for this session only, so a seal made now would not last');
+    expect(trust.text()).not.toContain('Sealed');
+  } finally {
+    process.env.XDG_CONFIG_HOME = was;
+  }
+  // and with the user's own key again: nothing about the key
+  const normal = terminal();
+  expect(await main(['status', '--json', '--dir', s.dir], normal.io)).toBe(0);
+  expect(JSON.parse(normal.text()).keyProblem).toBeNull();
+});
+
+it.skipIf(!hasGit)('trust will not seal recordings git tracks: they came with the repository', async () => {
+  const s = await stack();
+  await record(s, 1);
+  const planted = await plantCopyOf(s.dir, s);
+  await s.close();
+  const git = (...args: string[]) =>
+    new Promise<void>((resolve, reject) => {
+      const child = spawn('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: s.dir, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`git ${args[0]} exited ${code}`))));
+    });
+  await git('init', '-q');
+  await git('add', '-f', join('.depthchart', 'recordings'));
+  const t = terminal({ answers: ['y'] });
+  expect(await main(['trust', '--dir', s.dir, '--yes'], t.io)).toBe(1);
+  expect(t.err.join('\n')).toContain('git tracks recordings in .depthchart/recordings in this folder');
+  const file = join(s.dir, '.depthchart', 'recordings', '2026-12-01', `${planted}.json`);
+  expect(JSON.parse(await readFile(file, 'utf8')).seal).toBeUndefined();
+});
+
 it('replay counts each answer sent in exactly one column, with NOT MEASURED shown only when an answer could not be measured', async () => {
   const fake = await fakeProvider();
   const dir = await tmpDir();
@@ -813,7 +1046,13 @@ it('replay with no terminal and no --yes reads no answer and sends nothing', asy
       cwd: REPO,
       // stdin is /dev/null: nobody to answer
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { OPENAI_API_KEY: KEY, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+      // the same user's config folder as the server that recorded the calls (test/setup.ts), so its seals check out
+      env: {
+        OPENAI_API_KEY: KEY,
+        XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+        APPDATA: process.env.APPDATA,
+        ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+      },
     },
   );
   let stdout = '';
@@ -852,6 +1091,17 @@ it('replay names where each provider\'s requests will go, before it asks', async
   // stopped for the missing Google key before anything was sent
   expect(plain.err).toContain('Set GOOGLE_GENERATIVE_AI_API_KEY to replay on google.');
   expect(plain.asked).toEqual([]);
+});
+
+it('replay takes an --anthropic-upstream given with /v1 as the API root, so nothing goes to /v1/v1', async () => {
+  const s = await stack();
+  await record(s, 1);
+  const before = s.fake.seen.length;
+  const t = terminal({ env: { ANTHROPIC_API_KEY: ANTHROPIC_KEY } });
+  const argv = ['replay', GROUP, '--dir', s.dir, '--on', 'anthropic:fake-claude', '--yes', '--anthropic-upstream', `${s.fake.anthropicBase}/v1`];
+  expect(await main(argv, t.io)).toBe(0);
+  expect(s.fake.seen.slice(before).map((r) => r.url)).toEqual(['/v1/messages']);
+  expect(t.out).toContain(`anthropic requests go to ${s.fake.anthropicBase} (--anthropic-upstream)`);
 });
 
 it('replay to addresses carrying credentials: same-format and converted both succeed, and the credentials reach no file or output', async () => {
@@ -961,6 +1211,77 @@ it('start says where the server already running for the folder is', async () => 
   const t = terminal();
   expect(await main(['start', '--dir', s.dir, '--port', String(await closedPort()), '--no-open'], t.io)).toBe(1);
   expect(t.err).toEqual([`A Depth Chart server is already running for this folder at ${s.app.url}.`]);
+});
+
+// ---- what the terminal hears (test D #6, #7, #11) --------------------------------------
+
+const itPosixUser = it.skipIf(process.platform === 'win32' || process.getuid?.() === 0);
+
+itPosixUser('start and run in a folder they cannot write say so, suggest --dir, and name no temporary file', async () => {
+  const dir = await tmpDir();
+  await chmod(dir, 0o555);
+  cleanup.push(() => chmod(dir, 0o755));
+  const start = async (t: Terminal) =>
+    startCommand(['--dir', dir, '--port', String(await closedPort()), '--no-open', '--openai-upstream', 'http://127.0.0.1:1/v1', '--anthropic-upstream', 'http://127.0.0.1:1'], t.io, dir, true, {
+      uiDir: FIXTURE_UI_DIR,
+    });
+  const run = async (t: Terminal) => main(['run', '--dir', dir, '--port', String(await closedPort()), ...(await nowhere()), '--', process.execPath, '-e', ''], t.io);
+  for (const [name, command] of [['start', start], ['run', run]] as const) {
+    const t = terminal();
+    expect(await command(t), name).toBe(1);
+    expect(t.err.join('\n'), name).toBe(
+      `Depth Chart could not start: it cannot write in ${dir} (EACCES), where it keeps its recordings in .depthchart. Record in a folder you can write to with --dir <path>.`,
+    );
+  }
+});
+
+it('a failure to write at start-up is said in words, with --dir, and never names the temporary file', () => {
+  const full = Object.assign(new Error("ENOSPC: no space left on device, open '/p/.depthchart/server.lock.tmp-6cb4e385'"), { code: 'ENOSPC', syscall: 'open' });
+  expect(startupProblem(full, '/p')).toBe(
+    'Depth Chart could not start: the disk holding /p is full (ENOSPC). Free some space, or record in a folder on another disk with --dir <path>.',
+  );
+  // macOS answers ENOENT to a mkdir at the read-only root
+  const root = Object.assign(new Error("ENOENT: no such file or directory, mkdir '/.depthchart'"), { code: 'ENOENT', syscall: 'mkdir' });
+  expect(startupProblem(root, '/')).toBe(
+    'Depth Chart could not start: it cannot write in / (ENOENT), where it keeps its recordings in .depthchart. Record in a folder you can write to with --dir <path>.',
+  );
+  expect(startupProblem(new Error('something else'), '/p')).toBeNull();
+  expect(startupProblem(Object.assign(new Error('x'), { code: 'ENOENT', syscall: 'open' }), '/p')).toBeNull();
+});
+
+it('warns, in one line naming it, when the folder is the home folder or the top of the file system', () => {
+  expect(broadFolderWarning('/home/u', '/home/u')).toBe(
+    'Warning: Depth Chart is recording in /home/u, your home folder: every app pointed at it is recorded into one /home/u/.depthchart. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.',
+  );
+  expect(broadFolderWarning('/', '/home/u')).toBe(
+    'Warning: Depth Chart is recording in /, the top of the file system: every app pointed at it is recorded into one /.depthchart. To keep a project’s calls to itself, start Depth Chart in the project’s folder, or pass --dir <path>.',
+  );
+  expect(broadFolderWarning('/home/u/project', '/home/u')).toBeNull();
+});
+
+itPosixUser('start in the home folder says so once, and says what goes wrong while it runs', async () => {
+  const home = await tmpDir();
+  const was = process.env.HOME;
+  process.env.HOME = home;
+  cleanup.push(async () => {
+    process.env.HOME = was;
+  });
+  const port = await closedPort();
+  const t = terminal();
+  const started = startCommand(
+    ['--dir', home, '--port', String(port), '--no-open', '--openai-upstream', `http://127.0.0.1:${await closedPort()}/v1`, '--anthropic-upstream', 'http://127.0.0.1:1'],
+    t.io,
+    home,
+    true,
+    { uiDir: FIXTURE_UI_DIR },
+  );
+  await waitFor(() => existsSync(join(home, '.depthchart', 'server.json')), 5000);
+  expect(t.err.filter((line) => line.startsWith('Warning: Depth Chart is recording in'))).toEqual([expect.stringContaining('your home folder')]);
+  expect((await post(`http://127.0.0.1:${port}/openai/v1/chat/completions`, { model: 'm', messages: [] }, { authorization: `Bearer ${KEY}` })).status).toBe(502);
+  await waitFor(() => t.err.some((line) => line.startsWith('Depth Chart: could not reach')));
+  t.signals.emit('SIGTERM');
+  expect(await started).toBe(0);
+  expect(t.log.join('\n')).not.toContain(KEY);
 });
 
 it('start stops on SIGHUP as on SIGTERM: the server closes and server.json goes', async () => {

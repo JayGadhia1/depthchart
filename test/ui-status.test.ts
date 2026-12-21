@@ -52,7 +52,7 @@ const status = (over: Partial<StatusInfo['upstreams'][number]> = {}): StatusInfo
     { provider: 'openai', url: 'http://127.0.0.1:4663/v1', calls: 4, errors: 1, lastCallAt: '2026-12-17T09:59:00Z', lastStatus: 200, lastError: null, lastErrorAt: null, ...over },
   ],
   keys: { openai: null, anthropic: null, google: null },
-  storage: { recordings: 4, kept: 0, groups: 1, runs: 0, bytes: 2048 },
+  storage: { recordings: 4, kept: 0, fromRepository: 0, groups: 1, runs: 0, bytes: 2048 },
   notices: [],
 });
 

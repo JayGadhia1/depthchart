@@ -3,6 +3,7 @@ import type { Grouper } from '../group/grouper.js';
 import type { Exchange } from '../proxy/forward.js';
 import { splitRequestUrl } from '../proxy/upstream.js';
 import type { EventHub } from '../server/events.js';
+import { writeProblem, type ProblemKind } from '../server/problems.js';
 import type { Recording } from '../shared/types.js';
 import { newRecordingId } from '../store/paths.js';
 import { DATA_FILE_BYTES } from '../store/safeRead.js';
@@ -56,14 +57,43 @@ function decodedHeader(raw: string): string {
   }
 }
 
+/** The prompt's name as the app sent it, whole: cut to MAX_PROMPT_NAME_CHARS by `withinLimits`, once scrubbed. */
 function promptNameOf(headers: IncomingHttpHeaders): string | undefined {
   // the name 0.1.0 gave the header, for apps still sending it
   const raw = header(headers, 'x-depthchart-prompt') ?? header(headers, 'x-sapphire-prompt') ?? '';
   // C1 controls too: \u009b starts an escape sequence on some terminals
   // eslint-disable-next-line no-control-regex
-  const clean = decodedHeader(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+  return decodedHeader(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim() || undefined;
+}
+
+/**
+ * A scrubbed recording cut to what is kept of it: the prompt's name, and the text of a request
+ * or answer that is not JSON. Cut only after scrubbing, so no part of a key across a cut stays.
+ */
+function withinLimits(rec: Recording, requestAsText: boolean): Recording {
   // cut by characters, not UTF-16 units, so no emoji is left half
-  return [...clean].slice(0, MAX_PROMPT_NAME_CHARS).join('').trim() || undefined;
+  const out: Recording = { ...rec };
+  if (rec.promptName !== undefined) {
+    const promptName = [...rec.promptName].slice(0, MAX_PROMPT_NAME_CHARS).join('').trim();
+    if (promptName) out.promptName = promptName;
+    else delete out.promptName;
+  }
+  if (requestAsText && typeof rec.request.body === 'string') {
+    out.request = { ...rec.request, body: rec.request.body.slice(0, MAX_TEXT_CHARS) };
+  }
+  if (rec.response.text !== undefined) out.response = { ...rec.response, text: rec.response.text.slice(0, MAX_TEXT_CHARS) };
+  return out;
+}
+
+/** An event that can be read: the end marker, or JSON that is an object, as every API's events are. */
+function readableEvent(event: { data: string }): boolean {
+  if (event.data === '[DONE]') return true;
+  try {
+    const parsed: unknown = JSON.parse(event.data);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
 }
 
 export function createRecorder(deps: {
@@ -72,6 +102,8 @@ export function createRecorder(deps: {
   events: EventHub;
   /** The keys the server holds for replays, and where the credentials apps send are remembered. */
   secrets?: Secrets;
+  /** Where the terminal hears of a call that could not be recorded because the folder cannot be written. */
+  problem?: (kind: ProblemKind, line: string) => void;
   now?: () => Date;
 }): Recorder {
   const { store, grouper, events } = deps;
@@ -115,10 +147,13 @@ export function createRecorder(deps: {
 
     const requestText = e.requestBody.toString('utf8');
     let requestBody: unknown;
+    /** A request that is not JSON is stored as its text, cut to MAX_TEXT_CHARS only once it is scrubbed. */
+    let requestAsText = false;
     try {
       requestBody = JSON.parse(requestText);
     } catch {
       requestBody = requestText.slice(0, MAX_TEXT_CHARS);
+      requestAsText = true;
       notes.push('request body was not JSON');
     }
     const model =
@@ -132,6 +167,8 @@ export function createRecorder(deps: {
     const streamed = (header(e.responseHeaders, 'content-type') ?? '').toLowerCase().startsWith('text/event-stream');
     let responseBody: unknown | null = null;
     let responseText: string | undefined;
+    /** How many events a stream had, when it is kept as text: one that could not be assembled, or an error sent as a stream. */
+    let streamEvents: number | null = null;
     /** The provider closed the response before the stream's final event. */
     let cutShort = false;
     let decoded: Buffer | null = null;
@@ -154,8 +191,19 @@ export function createRecorder(deps: {
           notes.push('the stream ended before its final event; the answer may be incomplete');
         }
       } catch (err) {
-        responseText = decoded.toString('utf8').slice(0, MAX_TEXT_CHARS);
+        responseText = decoded.toString('utf8');
+        streamEvents = events.length;
         notes.push(`stream could not be assembled: ${(err as Error).message}`);
+        // what the events that can be read say: the answer, put together from them alone
+        const readable = events.filter(readableEvent);
+        try {
+          if (readable.length > 0) {
+            responseBody = assembleStream(kind, readable);
+            notes.push(`the answer was put together from the ${readable.length} of its ${events.length} events that could be read`);
+          }
+        } catch {
+          // nothing of it can be read
+        }
       }
     } else if (decoded) {
       // without a stream's final event there is no telling whether a cut-off body is whole
@@ -164,8 +212,29 @@ export function createRecorder(deps: {
       try {
         responseBody = JSON.parse(asText);
       } catch {
-        responseText = asText.slice(0, MAX_TEXT_CHARS);
+        responseText = asText;
+        if (streamed) {
+          const parser = new SseParser();
+          streamEvents = [...parser.push(decoded), ...parser.end()].length;
+        }
       }
+    }
+
+    // A provider or gateway can quote the app's key back, in an error or an answer. The key
+    // must not reach disk however it arrived: this request's credentials (its headers and
+    // query, and every value blanked from its body), the replay keys, and the credentials
+    // apps sent earlier this session are scrubbed from every field.
+    const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
+    secrets.remember(carried);
+    const known = [...carried, ...secrets.values()];
+    // An event stream that cannot be read (it could not be assembled, or it is an error sent as a
+    // stream) is not kept as raw text while any key is known: a key streamed a few characters at a
+    // time, in any arrangement of events, shows in no one place a scrubber can find it. Only the
+    // answer put together from the events that can be read is kept, scrubbed with the rest.
+    if (streamEvents !== null && known.length > 0) {
+      responseText = undefined;
+      const counted = streamEvents === 1 ? '1 event' : `${streamEvents} events`;
+      notes.push(`the stream could not be read, so its raw text was not kept: it may hold a key in pieces (status ${e.status}, ${counted})`);
     }
 
     const headers: Record<string, string> = {};
@@ -187,7 +256,7 @@ export function createRecorder(deps: {
       path: redactPath(e.path),
       model,
       ...(promptName ? { promptName } : {}),
-      request: { headers, body: stored.body },
+      request: { headers, body: requestAsText ? requestText : stored.body },
       response: {
         status: e.status,
         streamed,
@@ -205,13 +274,8 @@ export function createRecorder(deps: {
           : null,
       ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
     };
-    // A provider or gateway can quote the app's key back, in an error or an answer. The key
-    // must not reach disk however it arrived: this request's credentials (its headers and
-    // query, and every value blanked from its body), the replay keys, and the credentials
-    // apps sent earlier this session are scrubbed from every field.
-    const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
-    secrets.remember(carried);
-    const rec = scrubbed(draft, [...carried, ...secrets.values()]);
+    // Scrubbed whole, then cut: a key across the cut would otherwise leave its first part behind.
+    const rec = withinLimits(scrubbed(draft, known), requestAsText);
 
     await store.saveRecording(rec);
     const call = await grouper.assign(rec);
@@ -230,6 +294,16 @@ export function createRecorder(deps: {
           return null;
         }
         notice('error', `Recording failed: ${err instanceof Error ? err.message : String(err)}`);
+        const why = writeProblem(err);
+        if (why) {
+          const code = (err as NodeJS.ErrnoException).code;
+          deps.problem?.(
+            'disk',
+            why === 'full'
+              ? `could not record a call: the disk is full (${code}). Calls are still forwarded; recording goes on once there is space.`
+              : `could not record a call: .depthchart cannot be written (${code}). Calls are still forwarded, but not recorded.`,
+          );
+        }
         return null;
       }
     },

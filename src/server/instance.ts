@@ -255,6 +255,12 @@ export class FolderLockedError extends Error {
 export interface FolderLock {
   /** A stale lock was found and replaced: the server says so in a notice. */
   replaced: boolean;
+  /**
+   * Whether the lock is still this one. `restored`: it was gone (.depthchart deleted, say) and is
+   * now made again, the folder with it. `lost`: another lock is there, another server's; it is
+   * left alone.
+   */
+  check(): Promise<'held' | 'restored' | 'lost'>;
   /** Removes the lock, only while it is still this one. */
   release(): Promise<void>;
 }
@@ -363,6 +369,15 @@ export async function lockFolder(dir: string, port: number, temporary = false, t
   let replaced = false;
   const taken = (): FolderLock => ({
     replaced,
+    check: async () => {
+      const seen = await readLock(file);
+      if (seen.lock?.nonce === mine.nonce) return 'held';
+      if (seen.id !== null) return 'lost';
+      // gone, and .depthchart perhaps with it: made again, as exclusively as at the start
+      await prepareFolder(dir);
+      if (await createExclusive(file, text)) return 'restored';
+      return (await readLock(file)).lock?.nonce === mine.nonce ? 'held' : 'lost';
+    },
     // under the guard, as a replacement is made: one that lands between the read and the removal
     // would otherwise be removed in this lock's place
     release: async () => {

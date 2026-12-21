@@ -9,7 +9,9 @@ import type { RunFile, Target, TargetProvider } from '../replay/types.js';
 import { buildRunView } from '../replay/view.js';
 import type { AppState, ListedRun, Recording, ServerEvent } from '../shared/types.js';
 import { isValidId } from '../store/paths.js';
-import type { Store } from '../store/store.js';
+import { FromRepositoryError, type Store } from '../store/store.js';
+import { sessionKeyRefusal } from '../store/seal.js';
+import { trustRefusal } from '../store/tracked.js';
 import type { Board } from './board.js';
 import type { EventHub } from './events.js';
 import type { Status } from './status.js';
@@ -37,6 +39,8 @@ export interface ApiContext {
   takePendingNotices(): ServerEvent[];
   /** Open /api/events responses, so the server can end them on close. */
   streams: Set<ServerResponse>;
+  /** Why the recording key is for this session only, or null when it is the user's own. */
+  keyProblem(): string | null;
 }
 
 class HttpError extends Error {
@@ -299,19 +303,54 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
         const stored = await store.readCall(b);
         const summary = grouper.call(b);
         if (!stored || !summary) throw notFound();
-        return sendJson(res, 200, { recording: stored.recording, groupId: summary.groupId, kept: stored.kept });
+        return sendJson(res, 200, { recording: stored.recording, groupId: summary.groupId, kept: stored.kept, fromRepository: stored.fromRepository === true });
       }
       if (is('POST', 'calls', b, 'keep')) {
         const summary = grouper.call(b);
         const group = summary && groupSummary(summary.groupId);
         if (!summary || !group) throw notFound();
-        await store.keep(b, group.name);
+        await store.keep(b, group.name).catch((err) => {
+          throw err instanceof FromRepositoryError ? new HttpError(409, `${err.message.charAt(0).toUpperCase()}${err.message.slice(1)}.`) : err;
+        });
         grouper.markKept(b);
         events.emit({ type: 'groups' });
         return sendJson(res, 200, { ok: true });
       }
     }
     throw notFound();
+  }
+
+  // The recordings the folder came with, which this machine did not seal: how many, and whether
+  // they may be trusted (sealed as recorded here) at all. The user must say so, with that count.
+  /** A key for this session only seals nothing that lasts; otherwise what the folder says. */
+  const refusal = async () => {
+    const problem = ctx.keyProblem();
+    return problem ? sessionKeyRefusal(problem) : trustRefusal(ctx.dir);
+  };
+  if (is('GET', 'trust')) {
+    const refused = await refusal();
+    return sendJson(res, 200, { recordings: grouper.fromRepository().length, refused });
+  }
+  if (is('POST', 'trust')) {
+    const body = await readJson(req);
+    const asked = isObject(body) ? body.recordings : undefined;
+    if (typeof asked !== 'number' || !Number.isSafeInteger(asked) || asked < 0) {
+      throw new HttpError(400, '"recordings" must be the number of recordings to trust, as GET /api/trust said it');
+    }
+    const refused = await refusal();
+    if (refused) throw new HttpError(409, refused);
+    const ids = grouper.fromRepository();
+    if (ids.length !== asked) {
+      throw new HttpError(409, `${ids.length === 1 ? '1 recording is' : `${ids.length} recordings are`} not sealed now, not ${asked}: look again before trusting them.`);
+    }
+    const sealed = await store.trust(ids);
+    // they join this machine's prompts: grouped again, as at start
+    const before = grouper.groups().map((group) => group.id);
+    await grouper.load(store.stream([]));
+    for (const id of new Set([...before, ...grouper.groups().map((group) => group.id)])) ctx.board.forgetGroup(id);
+    events.emit({ type: 'groups' });
+    events.emit({ type: 'state', state: await ctx.state() });
+    return sendJson(res, 200, { sealed });
   }
 
   if (is('GET', 'status')) return sendJson(res, 200, await ctx.status.report());
@@ -336,9 +375,13 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
       if (!Array.isArray(callIds) || !callIds.every((id) => typeof id === 'string')) {
         throw new HttpError(400, '"callIds" must be a list of call ids');
       }
+      if (body.includeRepository !== undefined && typeof body.includeRepository !== 'boolean') {
+        throw new HttpError(400, '"includeRepository" must be true or false');
+      }
       try {
         // the engine checks the targets and the cap itself
-        return sendJson(res, 200, await engine.estimate(body.groupId, callIds, body.targets as Target[], body.cap as number | undefined));
+        const options = { includeRepository: body.includeRepository === true };
+        return sendJson(res, 200, await engine.estimate(body.groupId, callIds, body.targets as Target[], body.cap as number | undefined, options));
       } catch (err) {
         if (err instanceof InvalidRunRequestError) throw new HttpError(400, err.message);
         throw err;

@@ -160,11 +160,19 @@ export async function failInterruptedRuns(store: RunStore, bootedAt = bootTime()
   }
 }
 
+/** How a run store keeps keys out of what it writes. */
+export interface Redaction {
+  /** Applied to each run and result before it is written: keys, and pieces of keys, taken out of every string. */
+  value?<T>(value: T): T;
+  /** Applied last, to the text written: whole keys only, as a JSON text can hold them. */
+  text?(text: string): string;
+}
+
 /**
- * Run and result files. Every text written passes through `redact` last, so
- * nothing a provider sent back can put a key on disk.
+ * Run and result files. Every value written passes through `redact.value`, and its text through
+ * `redact.text` last, so nothing a provider sent back can put a key on disk.
  */
-export function createRunStore(projectDir: string, redact: (text: string) => string = (text) => text): RunStore {
+export function createRunStore(projectDir: string, redact: Redaction = {}): RunStore {
   const depthchartDir = join(projectDir, DEPTHCHART_DIR);
   const runsDir = join(projectDir, RUNS_DIR);
 
@@ -178,7 +186,10 @@ export function createRunStore(projectDir: string, redact: (text: string) => str
   const linked = async (runId?: string) =>
     (await isSymlink(depthchartDir)) || (await isSymlink(runsDir)) || (runId !== undefined && (await isSymlink(runPath(projectDir, runId))));
 
-  const write = (file: string, value: unknown) => writeAtomic(file, redact(JSON.stringify(value, null, 2)));
+  const write = (file: string, value: unknown) => {
+    const text = JSON.stringify(redact.value ? redact.value(value) : value, null, 2);
+    return writeAtomic(file, redact.text ? redact.text(text) : text);
+  };
   /**
    * Each run folder's bytes, kept with the folder's modification time. Every write here, and a
    * replay's in another process, renames a file into the folder, which moves that time on.

@@ -130,9 +130,14 @@ it('static paths cannot leave the UI folder', async () => {
   }
 });
 
-it('static routes only answer GET and HEAD', async () => {
-  expect((await raw('POST', '/', { host }, { a: 1 })).status).toBe(405);
-  expect((await raw('DELETE', '/app.js', { host })).status).toBe(405);
+it('static routes only answer GET and HEAD: any other method gets a 404 that says where model calls go, never the page', async () => {
+  for (const [method, path] of [['POST', '/'], ['DELETE', '/app.js']]) {
+    const res = await raw(method, path, { host }, method === 'POST' ? { a: 1 } : undefined);
+    expect(res.status, path).toBe(404);
+    expect(res.body.toString()).not.toContain('<title>fixture</title>');
+    expect(res.body.toString()).not.toContain('fixture asset');
+    expect(JSON.parse(res.body.toString()).error.type).toBe('depthchart_unknown_path');
+  }
 });
 
 it('refuses to start on a port in use', async () => {

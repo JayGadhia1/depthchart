@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { APICallError } from 'ai';
 import type { Grouper } from '../group/grouper.js';
+import { answerTexts, joinHoldsSecret, scrubSecrets } from '../record/redact.js';
 import { estimateUsage, extractUsage } from '../record/usage.js';
 import type { EventHub } from '../server/events.js';
 import type { Recording, Usage } from '../shared/types.js';
@@ -12,6 +13,7 @@ import { changeBetween } from './change.js';
 import { convertedOutputLimit, forTarget, sendConverted, toNeutral, type Neutral, type SdkResult } from './convert.js';
 import { IMAGE_TOKENS_AT_MOST, MAX_PDF_PAGES, PDF_PAGE_TOKENS, requestTokens, TOOLS_OVERHEAD_TOKENS, type RequestCount } from './count.js';
 import type { Keys } from './keys.js';
+import { ANSWER_TOO_LARGE, isAnswerTooLarge, readAnswer } from './limit.js';
 import { BELOW_THRESHOLD, checkProjectPrice, costOf, isLongPrompt, loadPriceOverrides, priceFactors, priceFor, ratesFor, type Price } from './prices.js';
 import { createRunStore } from './runs.js';
 import { pathFor, replayable, replayAsks, sameFormatRequest } from './sameFormat.js';
@@ -25,9 +27,15 @@ export interface Estimate {
    * whose connection fails before any answer, is tried up to twice more.
    */
   maxRequests: number;
-  cannotReplay: Array<{ callId: string; reason: string }>;
+  /** `fromRepository`: the call came with the folder, and is left out because the request did not include such calls. */
+  cannotReplay: Array<{ callId: string; reason: string; fromRepository?: true }>;
   /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
   fromCases: number;
+  /**
+   * How many of the calls counted came with the folder in .depthchart/recordings and were not
+   * recorded on this machine: included because the request asked (`includeRepository`), and costed as kept cases are.
+   */
+  fromRepository: number;
   /**
    * How many calls recorded fewer input tokens than the request that will be sent holds,
    * by Depth Chart's own count; for those the larger count is used, marked as estimated.
@@ -88,8 +96,20 @@ export interface Estimate {
   confirm: string;
 }
 
+export interface EstimateOptions {
+  /**
+   * Also count the calls that came with the folder (StoredCall.fromRepository). Left out otherwise:
+   * nothing vouches for them, and they may have been put there to be replayed with the user's key.
+   */
+  includeRepository?: boolean;
+}
+
+/** Why a call the folder came with is not in the run, when such calls were not asked for. */
+export const LEFT_OUT_FROM_REPOSITORY =
+  'it was not recorded on this machine (it came with the folder, as from a repository), so it is left out unless calls from the repository are included';
+
 export interface Engine {
-  estimate(groupId: string, callIds: string[], targets: Target[], cap?: number): Promise<Estimate>;
+  estimate(groupId: string, callIds: string[], targets: Target[], cap?: number, options?: EstimateOptions): Promise<Estimate>;
   start(confirm: string): Promise<RunFile>;
   /** False when no run of that id is going on in this process, such as one a replay from the command line is carrying out. */
   cancel(runId: string): boolean;
@@ -168,13 +188,20 @@ export function retryDelay(failedAttempts: number, retryAfter: string | null | u
   return Math.round(base + (random() * base) / 2);
 }
 
-/** Every occurrence of each key, also as it appears inside a JSON string, becomes [key]. Longest first, in case one key contains another. */
-function redactKeys(text: string, keys: string[]): string {
+/** What a key becomes in a reason, an answer or a run file. */
+const KEY_REDACTED = '[key]';
+
+/**
+ * Every occurrence of each key, also as it appears inside a JSON string, becomes [key]. Longest
+ * first, in case one key contains another. Whole keys only: safe on serialised JSON, where it is
+ * the last pass over each run file (pieces of a key are scrubbed from the value before).
+ */
+function redactWholeKeys(text: string, keys: string[]): string {
   let out = text;
   for (const key of [...keys].sort((a, b) => b.length - a.length)) {
-    out = out.replaceAll(key, '[key]');
+    out = out.replaceAll(key, KEY_REDACTED);
     const escaped = JSON.stringify(key).slice(1, -1);
-    if (escaped !== key) out = out.replaceAll(escaped, '[key]');
+    if (escaped !== key) out = out.replaceAll(escaped, KEY_REDACTED);
   }
   return out;
 }
@@ -441,10 +468,14 @@ export function createEngine(deps: EngineDeps): Engine {
     for (const run of active.values()) for (const key of run.keys.values()) all.add(key);
     return [...all];
   };
-  const redact = (text: string) => redactKeys(text, keysInUse());
-  /** Redacted before it is cut short, so no part of a key survives the cut. */
-  const reasonOf = (text: string) => redact(text).replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
-  const runs = createRunStore(deps.dir, redact);
+  /** `value` with every key in use, and every piece of one (see PIECE_CHARS), as [key]. */
+  const scrub = <T>(value: T): T => scrubSecrets(value, keysInUse(), { replacement: KEY_REDACTED }).value;
+  /**
+   * Redacted before it is cut short, so no part of a key survives the cut. `context`: the whole
+   * answer the text was taken from, where the rest of a key cut in two may be.
+   */
+  const reasonOf = (text: string, context = '') => scrub([text, context])[0].replace(/\s+/g, ' ').trim().slice(0, MAX_REASON);
+  const runs = createRunStore(deps.dir, { value: scrub, text: (text) => redactWholeKeys(text, keysInUse()) });
 
   const emit = (run: RunFile, done: number) =>
     deps.events.emit({ type: 'run', runId: run.id, done, total: run.counts.total, status: run.status });
@@ -525,10 +556,12 @@ export function createEngine(deps: EngineDeps): Engine {
       }
       let text: string;
       try {
-        text = await res.text();
+        // never more than a recording may hold: an endless answer would take all the memory there is
+        text = await readAnswer(res);
       } catch (err) {
         if (runSignal.aborted) throw err;
         if (attempt.timedOut()) return timedOut();
+        if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, httpStatus: res.status };
         if (res.ok) return cutOff(causeOf(err), res.status);
         return { kind: 'failure', retry: RETRIED_STATUSES.has(res.status), reason: reasonOf(`network error: the answer was cut off (${causeOf(err)})`), httpStatus: res.status };
       }
@@ -536,7 +569,7 @@ export function createEngine(deps: EngineDeps): Engine {
         return {
           kind: 'failure',
           retry: RETRIED_STATUSES.has(res.status),
-          reason: reasonOf(providerMessage(text)) || `the provider answered ${res.status}`,
+          reason: reasonOf(providerMessage(text), text) || `the provider answered ${res.status}`,
           httpStatus: res.status,
           retryAfter: res.headers.get('retry-after'),
         };
@@ -574,13 +607,23 @@ export function createEngine(deps: EngineDeps): Engine {
       // an odd body is reported below, not thrown
     }
     if (!answer) return { status: 'error', reason: 'the response is not an answer Depth Chart can read', httpStatus, notCarriedOver, totalMs };
-    return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    // An answer that quotes a key is kept scrubbed, but not its raw body: the key may be in it in
+    // pieces no scrubber finds. So too a key quoted in blocks or choices too short to find one by one.
+    const keys = keysInUse();
+    const quoted = scrubSecrets(body, keys).scrubbed || answerTexts(body).some((parts) => joinHoldsSecret(parts, keys));
+    if (!quoted) return { status: 'ok', answer, usage, raw: body, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
+    // the answer is scrubbed beside the body it came from, so that a piece of a key in it is
+    // found from the piece the body holds elsewhere; then the body goes
+    const scrubbedAnswer = scrub({ answer, raw: body }).answer;
+    return { status: 'ok', answer: scrubbedAnswer, usage, httpStatus, notCarriedOver, libraryWarnings: [], totalMs };
   }
 
   function sdkFailure(err: unknown): Failure {
+    // the package's read of the answer hit the cap (limitedResponse): the provider had answered
+    if (isAnswerTooLarge(err)) return { kind: 'failure', retry: false, reason: ANSWER_TOO_LARGE, ...(APICallError.isInstance(err) && err.statusCode !== undefined && { httpStatus: err.statusCode }) };
     if (!APICallError.isInstance(err)) return { kind: 'failure', retry: false, reason: reasonOf(messageOf(err)) };
     const status = err.statusCode;
-    const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message) || reasonOf(err.message);
+    const said = reasonOf(err.responseBody ? providerMessage(err.responseBody) : err.message, err.responseBody ?? '') || reasonOf(err.message);
     if (status !== undefined && (status < 200 || status >= 300)) {
       return { kind: 'failure', retry: RETRIED_STATUSES.has(status), reason: said, httpStatus: status, retryAfter: err.responseHeaders?.['retry-after'] };
     }
@@ -622,7 +665,10 @@ export function createEngine(deps: EngineDeps): Engine {
     if (outcome.kind === 'failure') {
       return { status: 'error', reason: outcome.reason, httpStatus: outcome.httpStatus, notCarriedOver, totalMs };
     }
-    const { answer, usage, warnings } = outcome.result;
+    const { usage, warnings, raw } = outcome.result;
+    // The provider's body is not kept, but the rest of a key cut in two may be in it: the answer
+    // taken from it is scrubbed with it.
+    const { answer } = scrub({ answer: outcome.result.answer, raw });
     // kept apart: what Depth Chart could not carry, and what the target's library then changed
     return { status: 'ok', answer, usage, notCarriedOver, libraryWarnings: warnings, totalMs };
   }
@@ -643,7 +689,8 @@ export function createEngine(deps: EngineDeps): Engine {
     const { signal } = run.controller;
     const call = await deps.readCall(callId).catch(() => null);
     const rec = call?.recording;
-    const kept = call?.kept === true;
+    // a recording the folder came with is held to a kept case's rules: anyone could have written either
+    const kept = call?.kept === true || call?.fromRepository === true;
     if (signal.aborted) return null;
     const head = { version: 1 as const, runId, callId, target, path: rec ? pathFor(rec, target) : ('converted' as const) };
     const notSent = (reason: string): ReplayResult => ({
@@ -660,7 +707,10 @@ export function createEngine(deps: EngineDeps): Engine {
     // Only what the user confirmed is sent: the calls the estimate counted, as they were then.
     const confirmed = run.confirmed.get(callId);
     if (confirmed === undefined) {
-      return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (run.reasons.get(callId) ?? 'the estimate did not count this call'));
+      const said = run.reasons.get(callId);
+      // left out by choice, whatever it holds
+      if (said === LEFT_OUT_FROM_REPOSITORY) return notSent(said);
+      return notSent(rec && replayable(rec, { kept }).ok ? CHANGED : (said ?? 'the estimate did not count this call'));
     }
     if (!rec) return notSent('the recorded call could not be read');
     if (fingerprintOf(rec) !== confirmed) return notSent(CHANGED);
@@ -772,7 +822,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   return {
-    async estimate(groupId, callIds, targets, cap) {
+    async estimate(groupId, callIds, targets, cap, options = {}) {
       const chosenTargets = checkedTargets(targets);
       const members = typeof groupId === 'string' ? deps.grouper.callsIn(groupId) : [];
       if (members.length === 0) throw new InvalidRunRequestError('no such group, or it has no calls');
@@ -805,20 +855,30 @@ export function createEngine(deps: EngineDeps): Engine {
 
       const cannotReplay: Estimate['cannotReplay'] = [];
       const confirmed = new Map<string, string>();
-      /** Each call that will be sent, with the token counts it recorded. */
+      /**
+       * Each call that will be sent, with the token counts it recorded. `kept`: nothing vouches for
+       * its counts, as for a kept case or a recording the folder came with, which anyone could have written.
+       */
       const counted: Array<{ rec: Recording; recorded: Usage; kept: boolean }> = [];
       let fromCases = 0;
+      let fromRepository = 0;
       for (const id of chosen) {
         const call = await deps.readCall(id).catch(() => null);
         const rec = call?.recording;
-        const gate = rec ? replayable(rec, { kept: call!.kept }) : ({ ok: false, reason: 'the recorded call could not be read' } as const);
+        if (rec && call!.fromRepository && options.includeRepository !== true) {
+          cannotReplay.push({ callId: id, reason: LEFT_OUT_FROM_REPOSITORY, fromRepository: true });
+          continue;
+        }
+        const unvouched = call?.kept === true || call?.fromRepository === true;
+        const gate = rec ? replayable(rec, { kept: unvouched }) : ({ ok: false, reason: 'the recorded call could not be read' } as const);
         const fingerprint = rec && gate.ok ? fingerprintOf(rec) : null;
         if (!gate.ok) cannotReplay.push({ callId: id, reason: gate.reason });
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);
           if (call!.kept) fromCases += 1;
-          counted.push({ rec: rec!, recorded: rec!.usage ?? estimateUsage(rec!.kind, rec!.request.body, rec!.response.body), kept: call!.kept });
+          if (call!.fromRepository) fromRepository += 1;
+          counted.push({ rec: rec!, recorded: rec!.usage ?? estimateUsage(rec!.kind, rec!.request.body, rec!.response.body), kept: unvouched });
         }
       }
 
@@ -970,6 +1030,7 @@ export function createEngine(deps: EngineDeps): Engine {
         maxRequests: requests * MAX_ATTEMPTS,
         cannotReplay,
         fromCases,
+        fromRepository,
         undercounted,
         perTarget,
         overCap: requests > limit,

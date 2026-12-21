@@ -6,7 +6,7 @@ import { makeTarget, type Target, type TargetProvider } from '../replay/types.js
 import type { FeedbackKind } from '../shared/feedback.js';
 import { CliUsageError, shown } from './io.js';
 
-export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay', 'feedback'] as const;
+export const COMMANDS = ['start', 'run', 'status', 'groups', 'calls', 'replay', 'trust', 'feedback'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 export const isCommand = (word: string): word is Command => (COMMANDS as readonly string[]).includes(word);
@@ -231,6 +231,8 @@ export interface ReplayOptions {
   cap: number;
   yes: boolean;
   json: boolean;
+  /** Also replay the calls the folder came with, which this machine did not record (StoredCall.fromRepository). */
+  includeRepository: boolean;
   dir: string;
   openaiUpstream: string;
   anthropicUpstream: string;
@@ -262,6 +264,7 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
         limit: { type: 'string' },
         cap: { type: 'string' },
         yes: { type: 'boolean' },
+        'include-repository': { type: 'boolean' },
         ...JSON_OUT,
         ...DIR,
         ...UPSTREAMS,
@@ -285,10 +288,28 @@ export function parseReplayArgs(argv: string[], cwd: string): ReplayOptions {
     cap: values.cap === undefined ? DEFAULT_CAP : wholeNumber(values.cap, '--cap', MAX_CAP),
     yes: values.yes === true,
     json: values.json === true,
+    includeRepository: values['include-repository'] === true,
     dir: dirOf(values.dir, cwd),
     ...upstreamsOf(values),
     help,
   };
+}
+
+// ---- trust -----------------------------------------------------------------------------
+
+export interface TrustOptions {
+  dir: string;
+  /** Do not ask before sealing. */
+  yes: boolean;
+  help: boolean;
+}
+
+export function parseTrustArgs(argv: string[], cwd: string): TrustOptions {
+  const { values, positionals } = read(() =>
+    parseArgs({ args: argv, strict: true, allowPositionals: true, options: { yes: { type: 'boolean' }, ...DIR, ...HELP } }),
+  );
+  if (positionals.length > 0) throw new CliUsageError(`trust takes no arguments, got: ${shown(positionals[0])}`);
+  return { dir: dirOf(values.dir, cwd), yes: values.yes === true, help: values.help === true };
 }
 
 // ---- feedback --------------------------------------------------------------------------

@@ -44,6 +44,7 @@ export interface GrouperOptions {
 export interface Grouper {
   /** Rebuilds everything from stored calls, in id order, using the saved registry. */
   load(calls: Iterable<StoredCall> | AsyncIterable<StoredCall>): Promise<void>;
+  /** A call recorded now, on this machine. */
   assign(rec: Recording, kept?: boolean): Promise<CallSummary>;
   /** Newest lastSeen first. A group exists only while it has calls. */
   groups(): GroupSummary[];
@@ -56,8 +57,12 @@ export interface Grouper {
   heldBy(groupId: string): string | undefined;
   call(id: string): CallSummary | undefined;
   rename(groupId: string, name: string): Promise<void>;
+  /** Throws for prompts on either side of the line between this machine's calls and the folder's (see REPOSITORY_ID). */
   merge(fromId: string, intoId: string): Promise<void>;
+  /** Throws, moving nothing, when a call and the prompt are on either side of that line. */
   move(ids: string[], toGroupId: string): Promise<void>;
+  /** The ids of the calls that came with the folder (see StoredCall.fromRepository). */
+  fromRepository(): string[];
   markKept(id: string): void;
   /** Forgets deleted calls. A group left with no calls is dropped, with every copy of its text. */
   remove(ids: string[]): Promise<void>;
@@ -124,8 +129,34 @@ function exemplarOf(parts: GroupParts): GroupParts {
   return { ...rest, firstUser: '' };
 }
 
-/** Calls can only ever match within the same endpoint and tool set. */
-const bucketOf = (parts: GroupParts) => `${parts.kind}\n${parts.toolNames.join(',')}`;
+/**
+ * Calls that came with the folder (StoredCall.fromRepository) are never grouped with this machine's:
+ * a prompt holds only one kind or the other. Theirs start with this in their bucket, so no rule
+ * ever matches one kind with the other, and their groups' ids start with REPOSITORY_ID.
+ */
+const REPOSITORY_BUCKET = 'repository:';
+const REPOSITORY_ID = 'r';
+const isRepositoryGroup = (id: string) => id.startsWith(REPOSITORY_ID);
+/**
+ * Added to the name of each prompt of calls the folder came with, so that one never takes the name
+ * this machine's own calls of the same prompt get, and reads as what it is wherever it is listed.
+ */
+export const NOT_RECORDED_HERE = ' (not recorded here)';
+export const SEPARATE_PROMPTS = 'calls that came with the folder and calls recorded on this machine are kept in separate prompts';
+
+/** Calls can only ever match within the same endpoint and tool set, and the same side of that line. */
+const bucketOf = (parts: GroupParts) => `${parts.fromRepository ? REPOSITORY_BUCKET : ''}${parts.kind}\n${parts.toolNames.join(',')}`;
+
+/**
+ * Whether a group from groups.json is on the side of the line its id says. The file can come with
+ * the folder too, so a group that says otherwise is not used: it could put the folder's calls with this machine's.
+ */
+function sideHolds(group: Group): boolean {
+  const theirs = isRepositoryGroup(group.id);
+  if (group.type === 'auto') return (group.exemplar?.fromRepository === true) === theirs;
+  if (group.type === 'catch-all') return (group.catchAllKey ?? '').startsWith(REPOSITORY_BUCKET) === theirs;
+  return true;
+}
 const catchAllKeyOf = (parts: GroupParts) => `${bucketOf(parts)}\n${parts.system}`;
 
 const cleanName = (name: string | undefined) => (name ?? '').trim().slice(0, MAX_NAME_LENGTH);
@@ -149,11 +180,12 @@ function namesOwnCatchAll(name: string, parts: GroupParts): boolean {
  * header or a kept case holds the calls that carry that name, so it never empties this way.
  */
 function namedByHand(group: Group): boolean {
-  if (group.type === 'auto' && group.exemplar) return !isNumbered(group.name, defaultName(group.exemplar));
+  const given = (name: string) => (isRepositoryGroup(group.id) ? `${name}${NOT_RECORDED_HERE}` : name);
+  if (group.type === 'auto' && group.exemplar) return !isNumbered(group.name, given(defaultName(group.exemplar)));
   if (group.type !== 'catch-all' || group.catchAllKey === undefined) return false;
   const system = group.catchAllKey.split('\n').slice(2).join('\n');
   // older versions called every catch-all the same
-  return !isNumbered(group.name, shortName(system) || CATCH_ALL_NAME) && !isNumbered(group.name, CATCH_ALL_NAME);
+  return !isNumbered(group.name, given(shortName(system) || CATCH_ALL_NAME)) && !isNumbered(group.name, CATCH_ALL_NAME);
 }
 
 /** What a group shares with the call that started it, or with any call of its catch-all. */
@@ -378,7 +410,8 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
 
   /** The name each group was to have, before a number made it unique. */
   const wanted = new WeakMap<Group, string>();
-  const addGroup = (id: string, group: Omit<Group, 'id' | 'name'>, name: string): Group => {
+  const addGroup = (id: string, group: Omit<Group, 'id' | 'name'>, given: string): Group => {
+    const name = isRepositoryGroup(id) ? `${given.slice(0, MAX_NAME_LENGTH - NOT_RECORDED_HERE.length)}${NOT_RECORDED_HERE}` : given;
     const created: Group = { id, name: uniqueName(name), ...group };
     wanted.set(created, name);
     registry.groups.push(created);
@@ -410,7 +443,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
 
   const createAutoGroup = (parts: GroupParts, name: string): Group => {
     const exemplar = exemplarOf(parts);
-    return createGroup({ type: 'auto', exemplar }, 'g', JSON.stringify(exemplar), name);
+    return createGroup({ type: 'auto', exemplar }, parts.fromRepository ? `${REPOSITORY_ID}g` : 'g', JSON.stringify(exemplar), name);
   };
 
   const wait = (entry: Entry, parts: GroupParts) => {
@@ -531,24 +564,30 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
 
   /** Chooses the group for a call. Synchronous, so two calls arriving together cannot both create it. */
   const pick = (rec: Recording, parts: GroupParts): string => {
+    // every group a call can go to is on its side of the line (see REPOSITORY_ID)
+    const theirs = parts.fromRepository === true;
+    const side = theirs ? REPOSITORY_ID : '';
+    const onSide = (id: string) => isRepositoryGroup(id) === theirs;
+
     // 1. the user put this call somewhere by hand
     const movedTo = registry.moved[rec.id];
-    if (movedTo !== undefined && byId.has(movedTo)) return movedTo;
+    if (movedTo !== undefined && byId.has(movedTo) && onSide(movedTo)) return movedTo;
 
     // 2. the app named the prompt. The group is found by that name's own key,
     //    so renaming or merging it does not cut later calls loose.
     const promptName = cleanName(rec.promptName);
     if (promptName) {
-      const id = promptGroupId(promptName);
-      return (byId.get(id) ?? addGroup(id, { type: 'named' }, caseGroupName(rec) || promptName)).id;
+      const id = `${side}${promptGroupId(promptName)}`;
+      return (byId.get(id) ?? addGroup(id, { type: 'named' }, (!theirs && caseGroupName(rec)) || promptName)).id;
     }
 
     // 3. a kept case says which group it belongs to. When that is the catch-all
-    //    it waited in, it waits there again, with the calls it came with.
-    const caseGroup = caseGroupName(rec);
+    //    it waited in, it waits there again, with the calls it came with. (Only a
+    //    kept case is written with a group's name: a call the folder came with has no say.)
+    const caseGroup = theirs ? '' : caseGroupName(rec);
     if (caseGroup && !namesOwnCatchAll(caseGroup, parts)) {
       const existing = names.get(caseGroup);
-      if (existing) return existing.id;
+      if (existing && onSide(existing.id)) return existing.id;
       // No such group yet (a fresh clone): rebuild it from the case itself, so
       // new calls of the same prompt join it instead of forming a twin.
       const canMatch = parts.source === 'system' || joinKeys(parts).length > 0;
@@ -564,7 +603,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     if (parts.source === 'first-user') {
       const key = catchAllKeyOf(parts);
       const catchAll = catchAllByKey.get(key);
-      if (!catchAll) return createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, catchAllName(parts)).id;
+      if (!catchAll) return createGroup({ type: 'catch-all', catchAllKey: key }, `${side}c`, key, catchAllName(parts)).id;
       // a person merged these calls into a prompt: none of them leaves it to form another
       if (registry.merged[catchAll.id] !== undefined) return catchAll.id;
 
@@ -585,13 +624,13 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     return createAutoGroup(parts, defaultName(parts)).id;
   };
 
-  const place = (rec: Recording, kept: boolean): Entry => {
+  const place = (rec: Recording, kept: boolean, fromRepository = false): Entry => {
     const previous = entries.get(rec.id);
     if (previous) {
       unwait(previous);
       takeOut(previous);
     }
-    const parts = extractGroupParts(rec);
+    const parts: GroupParts = fromRepository ? { ...extractGroupParts(rec), fromRepository: true } : extractGroupParts(rec);
     // a call the person moved left its prompt by their hand, not by the rules
     if (origins && origins.size > 0 && registry.moved[rec.id] === undefined) {
       for (const key of originsOf(parts)) for (const group of origins.get(key) ?? []) cameFrom.add(group);
@@ -613,6 +652,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
         groupId,
         kept,
         ...askedFor(rec),
+        ...(fromRepository && { fromRepository: true as const }),
       },
     };
     entries.set(rec.id, entry);
@@ -679,9 +719,12 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const file = await store.readGroupsFile();
       registry = {
         version: 1,
-        groups: file.groups.filter(isGroup),
+        groups: file.groups.filter((group) => isGroup(group) && sideHolds(group)),
         moved: { ...file.moved },
-        merged: { ...file.merged },
+        // a merge across the line, from a file that came with the folder, is not one
+        merged: Object.fromEntries(
+          Object.entries(file.merged).filter(([from, into]) => typeof into === 'string' && isRepositoryGroup(from) === isRepositoryGroup(into)),
+        ),
       };
       entries.clear();
       waiting.clear();
@@ -700,7 +743,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       origins = new Map();
       for (const group of named) push(origins, originOf(group), group);
       cameFrom.clear();
-      for await (const call of calls) place(call.recording, call.kept);
+      for await (const call of calls) place(call.recording, call.kept, call.fromRepository === true);
       origins = undefined;
       const made = registry.groups.slice(saved);
       prune();
@@ -733,6 +776,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
           kept: list.filter((entry) => entry.summary.kept).length,
           lastSeen: newest.summary.recordedAt,
           models: [...new Set(list.map((entry) => entry.summary.model).filter((m): m is string => !!m))].sort(),
+          ...(isRepositoryGroup(id) && { fromRepository: true as const }),
         });
       }
       return out.sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0));
@@ -772,6 +816,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       const from = existing(fromId);
       const into = existing(intoId);
       if (from.id === into.id) throw new Error('a group cannot be merged into itself');
+      if (isRepositoryGroup(from.id) !== isRepositoryGroup(into.id)) throw new Error(SEPARATE_PROMPTS);
       // Calls waiting in a catch-all pair up with later calls and leave it. Merged, they stay:
       // each is recorded as moved, which also holds after a restart.
       for (const entry of [...(placed.get(from.id) ?? [])]) {
@@ -790,6 +835,12 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
 
     async move(ids, toGroupId) {
       const to = existing(toGroupId);
+      // checked before anything moves
+      const across = ids.some((id) => {
+        const entry = entries.get(id);
+        return entry !== undefined && (entry.summary.fromRepository === true) !== isRepositoryGroup(to.id);
+      });
+      if (across) throw new Error(SEPARATE_PROMPTS);
       for (const id of ids) {
         const entry = entries.get(id);
         if (!entry) continue;
@@ -799,6 +850,12 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
         if (entry.summary.kept) await store.setCaseGroup(id, to.name);
       }
       await persist();
+    },
+
+    fromRepository() {
+      const ids: string[] = [];
+      for (const entry of entries.values()) if (entry.summary.fromRepository) ids.push(entry.summary.id);
+      return ids;
     },
 
     markKept(id) {

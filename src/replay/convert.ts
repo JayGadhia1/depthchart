@@ -20,6 +20,7 @@ import {
 } from 'ai';
 import type { Recording, Usage } from '../shared/types.js';
 import { imageMediaType, parseDataUrl } from './count.js';
+import { limitedResponse } from './limit.js';
 import type { Answer, Target } from './types.js';
 
 // ---- the provider-neutral request ------------------------------------------
@@ -615,7 +616,8 @@ export function fetchOnlyTo(origin: string, onSend?: () => void): typeof fetch {
     // counted as it leaves: a request is sent, and may be billed, whatever happens to it next
     onSend?.();
     try {
-      return await globalThis.fetch(input, { ...init, redirect: 'error' });
+      // read through the cap, however the package reads it
+      return limitedResponse(await globalThis.fetch(input, { ...init, redirect: 'error' }));
     } catch (err) {
       if (isRedirectRefusal(err)) throw new Error(`${origin} answered with a redirect, which is not followed with a key`);
       throw err;
