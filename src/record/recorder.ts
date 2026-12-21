@@ -156,8 +156,6 @@ export function createRecorder(deps: {
     const streamed = (header(e.responseHeaders, 'content-type') ?? '').toLowerCase().startsWith('text/event-stream');
     let responseBody: unknown | null = null;
     let responseText: string | undefined;
-    /** A stream's events, when it could not be assembled and is kept as raw text. */
-    let unassembled: string[] | null = null;
     /** The provider closed the response before the stream's final event. */
     let cutShort = false;
     let decoded: Buffer | null = null;
@@ -181,7 +179,6 @@ export function createRecorder(deps: {
         }
       } catch (err) {
         responseText = decoded.toString('utf8');
-        unassembled = events.map((event) => event.data);
         notes.push(`stream could not be assembled: ${(err as Error).message}`);
       }
     } else if (decoded) {
@@ -202,11 +199,16 @@ export function createRecorder(deps: {
     const carried = [...credentialsIn(e.requestHeaders, e.path), ...stored.removed];
     secrets.remember(carried);
     const known = [...carried, ...secrets.values()];
-    // A key streamed a token at a time shows in no one event, but the events joined up give it
-    // back: then the raw text is not kept at all.
-    if (unassembled && streamJoinHoldsSecret(unassembled, known)) {
-      responseText = undefined;
-      notes.push("the stream's raw text was not kept: joined up, its events held a key or credential");
+    // An event stream kept as raw text (one that could not be assembled, or an error sent as a
+    // stream, whatever its status): a key streamed a token at a time shows in no one event, but
+    // the events joined up give it back. Then the raw text is not kept at all.
+    if (responseText !== undefined && streamed && decoded) {
+      const parser = new SseParser();
+      const datas = [...parser.push(decoded), ...parser.end()].map((event) => event.data);
+      if (streamJoinHoldsSecret(datas, known)) {
+        responseText = undefined;
+        notes.push("the stream's raw text was not kept: joined up, its events held a key or credential");
+      }
     }
 
     const headers: Record<string, string> = {};

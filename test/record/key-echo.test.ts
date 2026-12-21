@@ -414,3 +414,65 @@ it('a key quoted back token by token in a stream that cannot be assembled, or in
     }
   }
 });
+
+/**
+ * Event streams kept as raw text, the key in tokens: alternating between JSON events and events
+ * that are not JSON, all in events that are not JSON, and in a streamed 400.
+ */
+async function mixedEventsUpstream(): Promise<string> {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const key = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      const tokens = tokensOf(key);
+      const json = (content: string) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`;
+      const raw = (data: string) => `data: ${data}\n\n`;
+      const mode = /MODE:([a-z0-9-]+)/.exec(text)?.[1];
+      res.writeHead(mode === 'stream-400' ? 400 : 200, { 'content-type': 'text/event-stream' });
+      if (mode === 'json-and-raw') res.write(tokens.map((token, i) => (i % 2 === 0 ? json(token) : raw(token))).join(''));
+      else if (mode === 'raw-only') res.write(tokens.map(raw).join(''));
+      else res.write(tokens.map(json).join(''));
+      res.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  echoes.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+it('a key in tokens across JSON events and events that are not JSON, or in a streamed 400, never reaches recordings, the API or Keep (review L-1, round 2)', async () => {
+  const dir = await tmpDir();
+  const upstream = await mixedEventsUpstream();
+  const app = await startServer({ dir, port: 0, openaiUpstream: `${upstream}/v1`, anthropicUpstream: upstream, uiDir: FIXTURE_UI_DIR, env: {} });
+  echoes.push(() => app.close());
+  for (const mode of ['json-and-raw', 'raw-only', 'stream-400']) {
+    const res = await post(`${app.url}/openai/v1/chat/completions`, { model: 'm', stream: true, messages: [{ role: 'user', content: `MODE:${mode} hi` }] }, { authorization: `Bearer ${PIECES_OPENAI}` });
+    await res.text();
+  }
+  const api = (path: string, init: RequestInit = {}) => fetch(app.url + path, { ...init, headers: { 'x-depthchart-token': app.token } });
+  const ids = await waitFor(async () => {
+    const groups: any[] = await readJson(await api('/api/groups'));
+    const calls = (await Promise.all(groups.map(async (g) => readJson(await api(`/api/groups/${g.id}/calls`))))).flat();
+    return calls.length === 3 ? calls.map((c: any) => c.id as string) : null;
+  }, 5000);
+  /** What a reader gets by joining up every letter and digit: the tokens, whatever stands between them. */
+  const letters = (value: unknown) => JSON.stringify(value).replace(/[^A-Za-z0-9]/g, '');
+  const runs = ['APPKEYfake0123', '0123456789ABCD', '6789ABCDEFGHIJ'];
+  for (const id of ids) {
+    const served = await readJson(await api(`/api/calls/${id}`));
+    expect(served.recording.response.text, id).toBeUndefined();
+    expect(served.recording.note, id).toContain('joined up, its events held a key or credential');
+    for (const run of runs) expect(letters(served), id).not.toContain(run);
+  }
+  for (const run of runs) expect(letters(await everything(join(dir, '.depthchart')))).not.toContain(run);
+  for (const id of ids) expect((await api(`/api/calls/${id}/keep`, { method: 'POST' })).status).toBe(200);
+  for (const run of runs) expect(letters(await everything(join(dir, 'depthchart', 'cases')))).not.toContain(run);
+});

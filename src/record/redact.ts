@@ -902,34 +902,42 @@ export function scrubAnswerJoins(body: unknown, secrets: string[], replacement =
   return { body: copy, changed: true };
 }
 
+/** More string fields than this across a stream's events is no answer's shape: such a stream's text is not kept. */
+const MAX_STREAM_PLACES = 20;
+
 /**
- * Whether a stream's events, joined up as a reader would join them, hold a secret their parts did
- * not show: the strings at each place in the events (the same field of each delta), in order,
- * once each has been scrubbed on its own.
+ * Whether a stream's events, joined up as a reader would join them, hold a secret: whole, or as a
+ * run of PIECE_CHARS or more characters of a key. An event is a JSON value, or text that is not
+ * JSON, taken as it is. Joined: the string at each place in the JSON events (the same field of
+ * each delta), with and without the other events between them; and the other events on their own.
+ * Fails closed: a stream with more places than any answer has is taken to hold one.
  */
 export function streamJoinHoldsSecret(datas: string[], secrets: string[]): boolean {
-  const byPlace = new Map<string, string[]>();
-  const walk = (value: unknown, place: string) => {
-    if (typeof value === 'string') {
-      const list = byPlace.get(place);
-      if (list) list.push(value);
-      else byPlace.set(place, [value]);
-    } else if (Array.isArray(value)) value.forEach((item, i) => walk(item, `${place}[${i}]`));
-    else if (isObject(value)) for (const [key, item] of Object.entries(value)) walk(item, `${place}.${key}`);
-  };
-  for (const data of datas) {
+  const events = datas.map((data): Map<string, string> | string => {
+    let parsed: unknown;
     try {
-      walk(JSON.parse(data), '');
+      parsed = JSON.parse(data);
     } catch {
-      // an event that is not JSON is searched as the raw text it is kept in
+      return data;
     }
+    const leaves = new Map<string, string>();
+    const walk = (value: unknown, place: string) => {
+      if (typeof value === 'string') leaves.set(place, value);
+      else if (Array.isArray(value)) value.forEach((item, i) => walk(item, `${place}[${i}]`));
+      else if (isObject(value)) for (const [key, item] of Object.entries(value)) walk(item, `${place}.${key}`);
+    };
+    walk(parsed, '');
+    return leaves;
+  });
+  const places = new Set<string>();
+  for (const event of events) if (typeof event !== 'string') for (const place of event.keys()) places.add(place);
+  if (places.size > MAX_STREAM_PLACES) return true;
+  const lists: string[][] = [events.filter((event): event is string => typeof event === 'string')];
+  for (const place of places) {
+    lists.push(events.flatMap((event) => (typeof event === 'string' ? [] : event.has(place) ? [event.get(place)!] : [])));
+    lists.push(events.flatMap((event) => (typeof event === 'string' ? [event] : event.has(place) ? [event.get(place)!] : [])));
   }
-  for (const parts of byPlace.values()) {
-    if (parts.length < 2) continue;
-    const each = scrubSecrets(parts, secrets).value;
-    if (joinHoldsSecret(each, secrets)) return true;
-  }
-  return false;
+  return lists.some((parts) => joinHoldsSecret(parts, secrets));
 }
 
 /** Added to a recording's note when a key or credential was found in it and replaced. */
