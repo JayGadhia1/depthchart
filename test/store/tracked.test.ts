@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { gitInside, gitSaysNoRepository, TRACKED_BY_GIT, trackedRecordings, trustRefusal } from '../../src/store/tracked.js';
+import { gitInside, gitSaysNoRepository, spelledOtherwise, TRACKED_BY_GIT, trackedRecordings, trustRefusal } from '../../src/store/tracked.js';
 import { tmpDir } from '../helpers.js';
 
 const hasGit = await new Promise<boolean>((resolve) => {
@@ -58,7 +58,9 @@ itGit('finds recordings committed under another case of the name, where the file
   await git(parent, 'clone', '-q', source, 'clone');
   const clone = join(parent, 'clone');
   expect(existsSync(join(clone, '.depthchart', 'recordings', '2026-12-01'))).toBe(true);
-  expect(await trustRefusal(clone)).toBe(TRACKED_BY_GIT);
+  // git's own listing sees them; the names on disk refuse them first (round 3, N-1)
+  expect(await trackedRecordings(clone)).toBe(true);
+  expect(await trustRefusal(clone)).toBe(spelledOtherwise('.DepthChart/Recordings'));
 });
 
 itGit('finds recordings a submodule at .depthchart brings', async () => {
@@ -119,6 +121,54 @@ it('takes only git’s own first words for "not a git repository", never text a 
   expect(gitSaysNoRepository({ code: 128, stdout: '', stderr: 'warning: something\nfatal: not a git repository\n' })).toBe(false);
   expect(gitSaysNoRepository({ code: 128, stdout: '/somewhere\n', stderr: 'fatal: not a git repository\n' })).toBe(false);
   expect(gitSaysNoRepository({ code: 0, stdout: '', stderr: 'fatal: not a git repository\n' })).toBe(false);
+});
+
+// ---- the names on disk (round 3, N-1) -----------------------------------------------
+
+/** Whether this file system takes `name` for `as`: macOS's, by default, folds case and some letters (ſ to s). */
+const folds = async (name: string, as: string) => {
+  const probe = await tmpDir();
+  await mkdir(join(probe, name));
+  return existsSync(join(probe, as));
+};
+
+it('trusts recordings only under the names Depth Chart writes, spelled exactly so on disk', async () => {
+  const dir = await tmpDir();
+  await recordingIn(join(dir, '.depthchart', 'recordings'));
+  expect(await trustRefusal(dir)).toBeNull();
+});
+
+it('refuses recordings under a name the file system only folds into .depthchart/recordings: recordingſ, .DepthChart/Recordings (round 3, N-1)', async () => {
+  for (const [depthchart, recordings] of [
+    ['.depthchart', 'recordingſ'],
+    ['.DepthChart', 'Recordings'],
+  ]) {
+    if (!(await folds(`${depthchart}-${recordings}`, '.depthchart-recordings'))) continue;
+    const dir = await tmpDir();
+    await recordingIn(join(dir, depthchart, recordings));
+    expect(existsSync(join(dir, '.depthchart', 'recordings', '2026-12-01'))).toBe(true);
+    expect(await trustRefusal(dir), recordings).toBe(spelledOtherwise(`${depthchart}/${recordings}`));
+  }
+});
+
+it('refuses a day folder or a recording named otherwise than Depth Chart names them (round 3, N-1)', async () => {
+  const day = await tmpDir();
+  await recordingIn(join(day, '.depthchart', 'recordings'));
+  await mkdir(join(day, '.depthchart', 'recordings', '2026-12-0１'));
+  expect(await trustRefusal(day)).toBe(spelledOtherwise('.depthchart/recordings/2026-12-0１'));
+
+  const file = await tmpDir();
+  await mkdir(join(file, '.depthchart', 'recordings', '2026-12-01'), { recursive: true });
+  // a case the file system folds to a recording's name, which Depth Chart never writes
+  await writeFile(join(file, '.depthchart', 'recordings', '2026-12-01', '20261201t120000000z-aaaaaaa1.json'), '{}');
+  expect(await trustRefusal(file)).toBe(spelledOtherwise('.depthchart/recordings/2026-12-01/20261201t120000000z-aaaaaaa1.json'));
+
+  // what is left of a write, or the Finder's file, is no recording and no reason to refuse
+  const leftovers = await tmpDir();
+  await recordingIn(join(leftovers, '.depthchart', 'recordings'));
+  await writeFile(join(leftovers, '.depthchart', 'recordings', '2026-12-01', '20261201T120000000Z-aaaaaaa1.json.tmp-0a1b2c3d'), '{');
+  await writeFile(join(leftovers, '.depthchart', 'recordings', '.DS_Store'), '');
+  expect(await trustRefusal(leftovers)).toBeNull();
 });
 
 itGit('refuses, saying why, when git cannot say: a damaged index', async () => {

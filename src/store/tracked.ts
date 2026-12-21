@@ -3,7 +3,7 @@
 // `trust` will not seal it as this machine's own. The folder is untrusted while this is asked:
 // it decides nothing about where git looks, and anything git cannot answer plainly fails closed.
 import { execFile } from 'node:child_process';
-import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DEPTHCHART_DIR, RECORDINGS_DIR } from './paths.js';
 
@@ -146,14 +146,70 @@ export async function trackedRecordings(dir: string, env: NodeJS.ProcessEnv = pr
   return listed.stdout.length > 0;
 }
 
+/** What `trust` says of a name, under .depthchart/recordings, that Depth Chart never writes: `where` spells it. */
+export const spelledOtherwise = (where: string) =>
+  `The recordings are under a name Depth Chart never writes (${where}), as a repository can spell one to pass for .depthchart/recordings ` +
+  'on a file system that ignores case or folds letters: Depth Chart will not seal them as this machine’s own.';
+
+const DAY_FOLDER = /^\d{4}-\d{2}-\d{2}$/;
+const RECORDING_FILE = /^\d{8}T\d{9}Z-[0-9a-f]{8}\.json$/;
+// eslint-disable-next-line no-control-regex
+const ASCII = /^[\x20-\x7e]*$/;
+const names = (folder: string) => {
+  try {
+    return readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Where, under .depthchart/recordings, a name is spelled otherwise than Depth Chart writes it, or
+ * null. Depth Chart writes `.depthchart`, `recordings`, its day folders and its recordings' names
+ * in exact ASCII. A file system that ignores case, or folds letters (macOS's folds ſ to s), takes
+ * `.DepthChart/recordingſ` for `.depthchart/recordings`, and git, asked for one, does not see the
+ * other: so the names are read as the disk holds them, by the folder's real path and its entries.
+ */
+function misspelled(dir: string): string | null {
+  const recordings = path.join(dir, RECORDINGS_DIR);
+  let onDisk: string;
+  try {
+    onDisk = realpathSync.native(recordings);
+  } catch {
+    // no recordings folder: nothing to seal
+    return null;
+  }
+  const held = [path.basename(path.dirname(onDisk)), path.basename(onDisk)];
+  if (held[0] !== DEPTHCHART_DIR || held[1] !== 'recordings') return held.join('/');
+  if (!names(dir).some((entry) => entry.name === DEPTHCHART_DIR) || !names(path.join(dir, DEPTHCHART_DIR)).some((entry) => entry.name === 'recordings')) {
+    return `${DEPTHCHART_DIR}/recordings`;
+  }
+  for (const day of names(recordings)) {
+    const shown = `${DEPTHCHART_DIR}/recordings/${day.name}`;
+    if (!ASCII.test(day.name)) return shown;
+    if (!day.isDirectory()) continue;
+    if (!DAY_FOLDER.test(day.name)) return shown;
+    for (const file of names(path.join(recordings, day.name))) {
+      const where = `${shown}/${file.name}`;
+      if (!ASCII.test(file.name)) return where;
+      // a recording's name, in any case: it must be exactly one Depth Chart writes (a write's leftovers end otherwise)
+      if (file.name.toLowerCase().endsWith('.json') && !RECORDING_FILE.test(file.name)) return where;
+    }
+  }
+  return null;
+}
+
 /**
  * Why `trust` must not seal the recordings in `<dir>/.depthchart/recordings`, or null when it may:
- * a git repository inside .depthchart or its recordings folder (a submodule, or one planted there
- * to answer for them); git tracking any of them; or git there and unable to say.
+ * a name there spelled otherwise than Depth Chart writes it; a git repository inside .depthchart
+ * or its recordings folder (a submodule, or one planted there to answer for them); git tracking
+ * any of them; or git there and unable to say.
  */
 export async function trustRefusal(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const marked = gitMarks(path.join(dir, DEPTHCHART_DIR), '.depthchart') ?? gitMarks(path.join(dir, RECORDINGS_DIR), '.depthchart/recordings');
   if (marked) return gitInside(marked);
+  const odd = misspelled(dir);
+  if (odd) return spelledOtherwise(odd);
   const tracked = await trackedRecordings(dir, env);
   if (tracked === true) return TRACKED_BY_GIT;
   if (tracked === false) return null;
