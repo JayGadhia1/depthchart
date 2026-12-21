@@ -888,6 +888,17 @@ it('trust says how many recordings it will seal and asks; only a yes seals them,
   expect(nothing.asked).toEqual([]);
 });
 
+it('trust refuses a folder holding a name Depth Chart never writes, even when no recording there can be read (round 3, N-1)', async () => {
+  const dir = await tmpDir();
+  const day = join(dir, '.depthchart', 'recordings', '2026-12-01');
+  await mkdir(day, { recursive: true });
+  // a recording's name in another case: never loaded, and never to be sealed
+  await writeFile(join(day, '20261201t120000000z-aaaaaaa1.json'), '{}');
+  const t = terminal();
+  expect(await main(['trust', '--dir', dir, '--yes'], t.io)).toBe(1);
+  expect(t.err.join('\n')).toContain('The recordings are under a name Depth Chart never writes (.depthchart/recordings/2026-12-01/20261201t120000000z-aaaaaaa1.json)');
+});
+
 it('with a key for this session only, status says so and trust will not seal (round 3, N-3)', async () => {
   const s = await stack();
   await record(s, 1);

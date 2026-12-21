@@ -1,6 +1,6 @@
 import { createStore } from '../store/store.js';
 import { sealerFor, sessionKeyRefusal } from '../store/seal.js';
-import { trustRefusal } from '../store/tracked.js';
+import { spellingRefusal, trustRefusal } from '../store/tracked.js';
 import { parseTrustArgs, requireFolder } from './args.js';
 import { nothingRecorded, readFolder, runningAt } from './folder.js';
 import { helpFor } from './help.js';
@@ -32,6 +32,12 @@ export async function trustCommand(argv: string[], io: CliIo, cwd: string): Prom
   }
   for (const problem of folder.problems) io.err(shown(problem));
   const ids = folder.grouper.fromRepository();
+  // a name Depth Chart never writes is said even when nothing there can be read: it is no recording of this machine's
+  const misnamed = spellingRefusal(opts.dir);
+  if (misnamed) {
+    io.err(misnamed);
+    return 1;
+  }
   if (ids.length === 0) {
     io.out('Every recording in .depthchart/recordings is sealed as this machine’s own: there is nothing to trust.');
     return 0;

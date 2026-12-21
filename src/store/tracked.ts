@@ -247,6 +247,12 @@ function misspelled(dir: string): string | null {
   return null;
 }
 
+/** Why `trust` must not seal: a name under .depthchart/recordings spelled otherwise than Depth Chart writes it; or null. */
+export function spellingRefusal(dir: string): string | null {
+  const odd = misspelled(dir);
+  return odd ? spelledOtherwise(odd) : null;
+}
+
 /**
  * Why `trust` must not seal the recordings in `<dir>/.depthchart/recordings`, or null when it may:
  * a name there spelled otherwise than Depth Chart writes it; a git repository inside .depthchart
