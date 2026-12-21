@@ -221,8 +221,14 @@ const TEXT_PAIRS: Array<[string, string]> = [
   ...on('text', SURFACES),
   ...on('text-2', SURFACES.filter((s) => s !== 'sel@raised')),
   ...on('text-3', SURFACES.filter((s) => s !== 'sel@raised')),
-  // a selected row of "Go to prompt or run" sets its quiet words in --text-2 (components.css)
+  // a selected row of "Go to prompt or run", and of the model picker, sets its quiet words in --text-2 (components.css)
   ['text-2', 'sel@raised'],
+  // the model picker, floating on a dialog: each model's cost against the starter, and the starter's mark, on any of its rows
+  ...on('good', ['raised', 'hover@raised', 'sel@raised']),
+  ...on('fail', ['hover@raised', 'sel@raised']),
+  ...on('accent', ['raised', 'hover@raised', 'sel@raised']),
+  // the starter replayed on itself in the Models tab (tr.ref): its words in --text-2, on a row of any kind
+  ...on('text-2', ROWS),
   // the starter's mark and the cost and time differences, in a table row of any kind
   ...on('accent', ROWS),
   ...on('good', [...ROWS, 'side']),

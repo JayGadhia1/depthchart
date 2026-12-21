@@ -109,6 +109,44 @@ export function priceFor(provider: TargetProvider | Provider, model: string, ove
   return bundled ? { ...bundled, source: 'bundled' } : null;
 }
 
+/** A model with a price: Depth Chart's own, or the project's depthchart/prices.json. */
+export interface PricedModel {
+  provider: TargetProvider;
+  model: string;
+  inputPerMTok: number;
+  outputPerMTok: number;
+  source: 'bundled' | 'override';
+  asOf: string;
+  priceCheck: 'unchecked' | 'lower' | 'not-lower' | null;
+}
+
+/**
+ * Every model with a price, for the model picker: the bundled table, and the entries of the
+ * project's depthchart/prices.json, which stand in for a bundled price as they do in an estimate,
+ * each saying how it stands against Depth Chart's own. A long prompt's higher price is not listed.
+ */
+export function pricedModels(overrides: Record<string, Price>): PricedModel[] {
+  const keys = new Set([...BUNDLED.keys(), ...Object.keys(overrides)]);
+  const out: PricedModel[] = [];
+  for (const key of keys) {
+    const at = key.indexOf(':');
+    const provider = key.slice(0, at) as TargetProvider;
+    const model = key.slice(at + 1);
+    const price = priceFor(provider, model, overrides);
+    if (!price) continue;
+    out.push({
+      provider,
+      model,
+      inputPerMTok: price.inputPerMTok,
+      outputPerMTok: price.outputPerMTok,
+      source: price.source,
+      asOf: price.asOf,
+      priceCheck: checkProjectPrice(provider, model, price)?.check ?? null,
+    });
+  }
+  return out;
+}
+
 /** How a price per million tokens reads: "$4", "$0.15". */
 const perMillion = (amount: number) => `$${Number(amount.toFixed(4))}`;
 

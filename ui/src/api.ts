@@ -2,10 +2,13 @@ import type {
   AppState,
   BoardRow,
   CallSummary,
+  CompareInfo,
+  CompareMode,
   Estimate,
   GroupSummary,
   KeySources,
   ListedRun,
+  PricedModel,
   Recording,
   RunFile,
   RunView,
@@ -87,6 +90,12 @@ export const api = {
   cancelRun: (id: string) => request<{ ok: true }>('POST', `/api/runs/${enc(id)}/cancel`),
   /** What Depth Chart has observed since it started. Reading it sends nothing to any provider. */
   status: () => request<StatusInfo>('GET', '/api/status'),
+  /** The models with a price, from Depth Chart's table and depthchart/prices.json. Nothing is asked of a provider. */
+  models: () => request<{ models: PricedModel[] }>('GET', '/api/models'),
+  /** What a prompt's answers are compared on, and what each choice gives, from stored answers. */
+  compare: (groupId: string) => request<CompareInfo>('GET', `/api/groups/${enc(groupId)}/compare`),
+  /** Sets what a prompt's answers are compared on; null for the usual rule. Nothing is sent to a provider. */
+  setCompare: (groupId: string, mode: CompareMode | null) => request<CompareInfo>('PUT', `/api/groups/${enc(groupId)}/compare`, { mode }),
 };
 
 /**

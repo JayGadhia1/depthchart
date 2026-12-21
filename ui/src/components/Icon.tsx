@@ -14,6 +14,8 @@ const DRAWINGS = {
     </>
   ),
   chev: <path d="m4.5 6 3.5 3.5L11.5 6" />,
+  chevr: <path d="m6 4.5 3.5 3.5L6 11.5" />,
+  check: <path d="m3.5 8.5 3 3 6-7" />,
   doc: <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />,
   cols: (
     <>

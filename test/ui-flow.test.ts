@@ -4,7 +4,7 @@ import type { CallSummary, Estimate, GroupSummary, KeySources, RunEvent, RunFile
 import { recordingPath } from '../src/store/paths.js';
 import { diffWords } from '../ui/src/diff.js';
 import { callIdsFor, keysToAsk, readiness, selectionKey, type Selection } from '../ui/src/replay.js';
-import { columnsOf, deletedNote, progressOf, rowsOf } from '../ui/src/run.js';
+import { columnsOf, deletedNote, progressOf, rowsOf, summaryRows } from '../ui/src/run.js';
 import { post, startStack, waitFor, type Stack } from './helpers.js';
 
 // The page helpers fed with what the server really sends, through the fake provider only.
@@ -74,9 +74,9 @@ it('takes a prompt from estimate to a run on screen, then shows its recordings a
     [false, 'fake-other', 'OpenAI'],
   ]);
   // no price for the fake models
-  expect(columns[1]).toMatchObject({ price: 'no price known; add one in depthchart/prices.json' });
-  expect(columns[1].lead[0]).toBe('no price');
-  expect(columns[1].same).toBe('0 same');
+  const [cost, , same] = summaryRows(view);
+  expect(cost.cells[1]).toMatchObject({ text: '–', title: 'no price known; add one in depthchart/prices.json' });
+  expect(same.cells[1].text).toBe('0 of 3');
   expect(deletedNote(view)).toBeNull();
 
   const rows = rowsOf(view, 'done');

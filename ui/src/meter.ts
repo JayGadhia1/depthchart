@@ -1,7 +1,8 @@
 /**
- * How a model's answers compare with the starter's, as one stacked bar. Each answer is
- * in exactly one of the five counts; `notMeasured` is drawn as nothing, so its share of
- * the bar is left as empty track at the end.
+ * How a model's answers compare with the starter's. Each answer is in exactly one of the five
+ * counts; the meter draws the share that is the same as its length, so a model whose answers
+ * are all the starter's fills it and one with none the same leaves it empty: a full bar never
+ * stands for the furthest result. What the rest were is written beside it.
  */
 export interface MeterCounts {
   same: number;
@@ -21,30 +22,15 @@ export interface MeterSegment {
   width: number;
 }
 
-const KINDS: readonly MeterKind[] = ['same', 'differs', 'flagged', 'failed'];
-
 /**
- * The segments to draw, left to right, for a bar `length` wide with `gap` between segments.
- * A zero count draws nothing; with every count zero there is no segment at all.
+ * The segments to draw for a bar `length` wide: one, the answers that are the same, from the
+ * start, in proportion to all the answers (those not measured included); none when no answer is
+ * the same. `_gap` is kept for the callers that pass it.
  */
-export function meterSegments(counts: MeterCounts, gap = 1, length = 100): MeterSegment[] {
-  const drawn = KINDS.filter((kind) => counts[kind] > 0);
-  const total = drawn.reduce((sum, kind) => sum + counts[kind], 0) + Math.max(0, counts.notMeasured ?? 0);
-  if (drawn.length === 0) return [];
-  const room = length - gap * (drawn.length - 1);
-  const segments: MeterSegment[] = [];
-  let x = 0;
-  for (const kind of drawn) {
-    const width = (counts[kind] / total) * room;
-    segments.push({ kind, count: counts[kind], x, width });
-    x += width + gap;
-  }
-  // with nothing left unmeasured the bar ends exactly at its end, whatever the rounding on the way
-  if (!counts.notMeasured) {
-    const last = segments[segments.length - 1];
-    last.width = length - last.x;
-  }
-  return segments;
+export function meterSegments(counts: MeterCounts, _gap = 1, length = 100): MeterSegment[] {
+  const total = counts.same + counts.differs + counts.flagged + counts.failed + Math.max(0, counts.notMeasured ?? 0);
+  if (counts.same <= 0 || total <= 0) return [];
+  return [{ kind: 'same', count: counts.same, x: 0, width: (counts.same / total) * length }];
 }
 
 /** The legend: one entry per count that is not zero, in the bar's order. */

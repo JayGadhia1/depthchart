@@ -214,9 +214,28 @@ export function sharedIds(starter: string | null | undefined, targets: ReadonlyA
   return targets.map((t, i) => t.model === starter || targets.some((other, j) => j !== i && other.model === t.model));
 }
 
-/** A model named in a sentence: its id, and its provider when `shared` (sharedIds) says another has that id. */
-export const modelInText = (target: { provider: TargetProvider; model: string }, shared: boolean): string =>
-  shared ? `${target.model} (${providerLabel(target.provider)})` : target.model;
+/** The model a prompt's calls were recorded on, as the board names it: its provider and id. */
+export interface StarterModel {
+  provider: TargetProvider;
+  model: string;
+}
+
+/**
+ * Whether a model replayed on is the starter itself, replayed "again": the same provider and
+ * the same id. Its answers show how much the starter varies from one call to the next.
+ */
+export const isAgain = (target: { provider: TargetProvider; model: string }, starter: StarterModel | null | undefined): boolean =>
+  starter != null && target.provider === starter.provider && target.model === starter.model;
+
+/**
+ * A model named in a sentence: its id, then "again" when it is the starter replayed on itself,
+ * or its provider when `shared` (sharedIds) says another has that id.
+ */
+export const modelInText = (target: { provider: TargetProvider; model: string }, shared: boolean, again = false): string =>
+  again ? `${target.model} again` : shared ? `${target.model} (${providerLabel(target.provider)})` : target.model;
+
+/** A change score (0 to 1) as the share of words changed: "17%"; never "0%" for an answer that differs. */
+export const percentText = (score: number): string => `${Math.min(100, Math.max(1, Math.round(score * 100)))}%`;
 
 /** Where a price came from, to sit next to the cost it gave. */
 export function priceNote(price: { source: 'bundled' | 'override'; asOf: string } | null): string {

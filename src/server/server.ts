@@ -394,7 +394,7 @@ async function serveFolder(
     keys,
     runs,
     status,
-    board: createBoard({ dir: opts.dir, grouper, runs }),
+    board: createBoard({ dir: opts.dir, grouper, runs, readCall: async (id) => (await store.readCall(id))?.recording ?? null }),
     state,
     streams,
     keyProblem: () => sealer.problem(),

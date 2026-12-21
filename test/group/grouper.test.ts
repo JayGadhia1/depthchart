@@ -166,6 +166,34 @@ it('rename, merge and move persist and survive a reload', async () => {
   expect(g3.groups()[0]).toMatchObject({ name: 'alpha', calls: 3 });
 });
 
+it('keeps what a prompt compares, across a reload and a merge, and forgets it when cleared', async () => {
+  const a = await add(chatRec(LONG, 'q'));
+  const b = await add(chatRec(LONG2, 'q'));
+  expect(g.groups().find((x) => x.id === a.groupId)?.compare).toBeUndefined();
+  await g.setCompare(a.groupId, 'first-line');
+  expect(g.groups().find((x) => x.id === a.groupId)?.compare).toBe('first-line');
+  const g2 = await reload();
+  expect(g2.groups().find((x) => x.id === a.groupId)?.compare).toBe('first-line');
+  // merged away, a prompt's old id sets the choice of the prompt that holds its calls
+  await g2.merge(b.groupId, a.groupId);
+  await g2.setCompare(b.groupId, 'tools');
+  expect(g2.groups()[0]).toMatchObject({ id: a.groupId, compare: 'tools' });
+  await g2.setCompare(a.groupId, null);
+  expect(g2.groups()[0].compare).toBeUndefined();
+  expect((await reload()).groups()[0].compare).toBeUndefined();
+  await expect(g2.setCompare('g-nope', 'whole')).rejects.toThrow();
+});
+
+it('drops a compare choice it does not know from groups.json, and keeps the prompt', async () => {
+  const a = await add(chatRec(LONG, 'q'));
+  const file = await store.readGroupsFile();
+  file.groups = file.groups.map((group) => ({ ...group, compare: '<script>' as never }));
+  await store.writeGroupsFile(file);
+  const fresh = await reload();
+  expect(fresh.groups().find((x) => x.id === a.groupId)).toMatchObject({ calls: 1 });
+  expect(fresh.groups()[0].compare).toBeUndefined();
+});
+
 it('rename rejects empty and duplicate names', async () => {
   const a = await g.assign(chatRec(LONG, 'q'));
   const b = await g.assign(chatRec(LONG2, 'q'));

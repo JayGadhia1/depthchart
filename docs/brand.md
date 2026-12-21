@@ -8,9 +8,11 @@ The design is a tool, not a page. It follows what Obsidian, Linear and Braintrus
 
 - **A frame, not a page.** Sidebar on the left, a top bar with a breadcrumb and the screen's few actions, a tab row where a screen has tabs, one scrolling body (with an inspector on the right or a second pane below when a screen needs one), and a status bar along the bottom. No centred column, no big title with a paragraph under it.
 - **Rows, not tiles.** Lists and tables with rows 28 to 34 px tall and hairline dividers. No cards, no boxes around things. Only what floats (a dialog, a menu) has a shadow.
-- **Facts inline.** A fact is text with a small glyph, not a coloured chip: "19 of 24 same", "$0.31 −26%". A model's provider follows its id as a quiet word only where another model shares that id. Under the replay estimate, each fact that applies (the worst case, the most requests with retries, an unchecked price) is one quiet line of 12 px text.
+- **Facts inline.** A fact is text with a small glyph, not a coloured chip: "19 of 24 same", "$0.31 −26%", "≠ differs 12%". A model's provider follows its id as a quiet word only where another model shares that id. The starter replayed on itself is followed by the quiet word **again** instead, everywhere it is named: the estimate, the Models tab, the run grid and the compare pane. Under the replay estimate the total worst case ("Up to $0.13 if every answer runs to its output limit.") stays in sight, with anything that must not be missed (a model with no price, a price from `depthchart/prices.json` that is not checked or is lower than Depth Chart's, calls with no output limit, what ~ means), each one quiet line of 12 px text; the rest of the fine print (where trusted prices came from, each model's own worst case, what the counts assume, the most requests with retries, kept cases) folds under a quiet "How this is estimated", closed at first.
 - **One accent, used rarely.** Amber marks the starter, the selected cell and the focus ring, and nothing else.
-- **Terse labels.** No sentence that explains a screen. Sentence case everywhere; "same" and "differs", never "better" or "worse".
+- **Terse labels.** No sentence that explains a screen. Sentence case everywhere; "same" and "differs", never "better" or "worse". How much an answer that differs changed is its share of words removed or added: a cell reads "differs 12%", and a model's column or row is headed **Words changed** (Fields changed on JSON fields, Arguments changed on tool calls), shown only when something differs. It gives the median over the answers that differ; their range is in its title.
+- **The baseline.** The starter replayed on itself ("again") sits right under the starter in the Models tab, unranked, its words in `--text-2` with a stronger hairline (`--line-2`) under it: the line the other models are read against. In the run grid it is the second column.
+- **One main button.** At most one per screen. On a prompt nothing has been replayed on, the next step's "Replay on …" in row 2 is the main button, and the top bar's Replay becomes an ordinary one.
 - **The plainer answer.** Where this file and the components do not cover a case, use a row, a line of text or a hairline.
 
 ## The mark
@@ -47,12 +49,12 @@ All colours are custom properties in `ui/src/styles/tokens.css`. The light theme
 | Token | Light | Dark | Used for |
 |---|---|---|---|
 | `--bg` | `#FFFFFF` | `#1B1B1D` | The main pane. |
-| `--side` | `#F7F7F8` | `#161618` | The sidebar, the status bar, a dialog's foot, a pane's head, the grid's summary row. |
+| `--side` | `#F7F7F8` | `#161618` | The sidebar, the status bar, a dialog's foot, a pane's head, the grid's summary rows. |
 | `--raised` | `#FFFFFF` | `#232326` | Dialogs and menus. |
 | `--hover` | `rgba(0,0,0,.045)` | `rgba(255,255,255,.05)` | A row under the pointer. |
 | `--sel` | `rgba(0,0,0,.075)` | `rgba(255,255,255,.09)` | The current row, tab or sidebar entry. |
 | `--line` | `rgba(0,0,0,.08)` | `rgba(255,255,255,.08)` | Hairlines between rows and panes. |
-| `--line-2` | `rgba(0,0,0,.16)` | `rgba(255,255,255,.16)` | A stronger hairline; the meter's track. |
+| `--line-2` | `rgba(0,0,0,.16)` | `rgba(255,255,255,.16)` | A stronger hairline (under the starter's "again" row); the meter's track. |
 | `--edge` | `#8B8B93` | `#74747C` | The border of a control: a button, a field. |
 | `--text` | `#1F1F22` | `#E4E4E7` | Text. |
 | `--text-2` | `#55555C` | `#A3A3AA` | Secondary text, quiet buttons. |
@@ -65,7 +67,7 @@ All colours are custom properties in `ui/src/styles/tokens.css`. The light theme
 | `--fail` | `#BF2A32` | `#F57D84` | A failed answer or call; dearer or slower; an error. |
 | `--good` | `#177A48` | `#4FC98F` | Cheaper or faster; a finished run; "listening". |
 | `--rec` | `#D9363E` | `#F0575E` | The recording light in the status bar. |
-| `--bar-same`, `--bar-differs`, `--bar-flag`, `--bar-fail` | `#B4B4BB`, `#3B82F6`, `#E8892B`, `#E5484D` | `#5D5D65`, `#4F8FF7`, `#E8892B`, `#E5484D` | The segments of the meter. |
+| `--bar-same` | `#8B8B93` | `#85858D` | The meter: the share of a model's answers that are the same as the starter's. |
 | `--add`, `--add-ink` | `#DAFBE1`, `#116329` | `rgba(46,160,67,.2)`, `#8DDFA5` | Words a model added, as a code diff shows them, underlined as well as tinted. |
 | `--del`, `--del-ink` | `#FFEBE9`, `#A0111F` | `rgba(248,81,73,.17)`, `#FFA39E` | Words it left out, struck through. |
 | `--btn`, `--btn-text` | `#1F1F22`, `#FFFFFF` | `#E4E4E7`, `#1B1B1D` | The main button: the text colour turned round. At most one per screen. |
@@ -93,8 +95,8 @@ The lowest ratio each colour reaches over the surfaces it is used on:
 | Text (`--text`) | 12.9 on a selected sidebar row | 9.4 on a selected row of a dialog |
 | Secondary text (`--text-2`) | 5.8 on a selected sidebar row | 4.7 on a selected row of a dialog |
 | Quiet text (`--text-3`) | 4.6 on a selected sidebar row | 4.7 on a selected row |
-| The starter's mark (`--accent`) | 4.6 on a selected row | 6.5 on a selected row |
-| cheaper or faster (`--good`) | 4.5 on a selected row | 6.3 on a selected row |
+| The starter's mark (`--accent`) | 4.6 on a selected row | 5.8 on a selected row of the model picker |
+| cheaper or faster (`--good`) | 4.5 on a selected row | 5.7 on a selected row of the model picker |
 | same, and not measured | 4.6 on the selected cell | 4.6 on the selected cell |
 | differs | 4.5 on the selected cell | 4.8 on the selected cell |
 | flagged | 4.5 on the selected cell | 5.5 on the selected cell |
@@ -118,9 +120,18 @@ These tokens differ slightly from the mockup this design came from, each moved j
 | `--flag` | `#A85400` | `#9F4F00` | `#F0A04B` | the same |
 | `--fail` | `#C62B34` | `#BF2A32` | `#F47078` | `#F57D84` |
 
-The selected cell's wash is lighter than the mockup's because it lies over the row's selection: at the mockup's strength no grey, blue, orange or red word could keep 4.5:1 on it without moving far from its colour. The cell keeps its amber outline. On a dialog's selected row the quiet words step up to `--text-2`.
+The selected cell's wash is lighter than the mockup's because it lies over the row's selection: at the mockup's strength no grey, blue, orange or red word could keep 4.5:1 on it without moving far from its colour. The cell keeps its amber outline. On a dialog's selected row (Go to, the model picker) the quiet words step up to `--text-2`.
 
-The meter's segments are not held to 3:1 against its track: the counts are always written beside it, so the bar adds a picture and takes nothing away when it cannot be seen.
+The meter is one bar whose drawn length is the share of answers that are the same as the starter's; the rest is track. A model with none the same leaves it empty, so a full bar never stands for the furthest result. It is not held to 3:1 against its track: the counts are always written beside it ("0 of 4 same, 4 differ"), so the bar adds a picture and takes nothing away when it cannot be seen.
+
+## Controls added in 0.3
+
+- **Compare.** At the right of a prompt's tab row (and the run's): a quiet "Compare" and the choice in force, a quiet button whose menu lists Whole answer, First line, JSON fields and Tool calls, each with what it would give ("12 of 12 same") or why it does not apply ("not JSON"). Choosing one sends nothing. When every first line matches and the choice in force says otherwise, one notice line offers "Compare first line"; nothing switches by itself. Compared on the first line, the compare pane sets the rest of each answer in `--text-3`, unmarked.
+- **The model picker.** The model field is a combobox: a floating list (it has the shadow, as a menu does) of priced models grouped by provider, cheapest first, each with its price per million tokens and this prompt's calls against the starter ("−97%"), the starter marked with its star; what was typed stays the last choice. A known model shows its price inside its field, in `--text-3`.
+- **A checkbox.** Drawn in the main button's colours when ticked (`.check`): "Also replay on claude-opus-5-5 · the starter, as a baseline", ticked by default.
+- **The prompt's name.** The title in the top bar is a button: a click turns it into a field framed like the others, with "↵ save esc cancel" beside it in 12 px `--text-3`.
+- **A wide table.** A table wider than its pane scrolls sideways inside it, and the edge where it is cut fades out over 48 px, so it shows there is more.
+- **Asking first.** A question before an action (Keep as test case, Delete recordings) is the app's own small dialog, never the browser's `confirm()`.
 
 ## Do not
 

@@ -41,6 +41,9 @@ const string = (over: Partial<BoardRow['strings'][number]> = {}): BoardRow['stri
   costPer1k: 0.31,
   costEstimated: false,
   medianMs: 820,
+  again: false,
+  medianChange: null,
+  changeRange: null,
   ...over,
 });
 const boardRow = (over: Partial<BoardRow> = {}): BoardRow => ({
@@ -217,10 +220,11 @@ const runFile: RunFile = {
 };
 const runView = (over: Partial<RunView> = {}): RunView => ({
   run: runFile,
-  baseline: { model: 'fake-model', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
+  baseline: { model: 'fake-model', provider: 'openai', calls: 1, ok: 1, costUsd: 0.001, costPer1000: 0.42, medianMs: 1240, p95Ms: 3100, estimated: false, price: null, fastMode: 0 },
   targets: [
-    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null, firstError: null },
+    { target: TERSE, ok: 0, same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 1, cannotReplay: 0, costUsd: null, costPer1000: 0.31, medianMs: 820, p95Ms: 1900, estimated: false, price: null, firstError: null, medianChange: null, changeRange: null },
   ],
+  compare: { chosen: null, mode: 'whole', choices: [] },
   rows: [
     {
       callId: 'c1',
@@ -239,28 +243,45 @@ it('says when the call in the address is not part of the run', async () => {
   expect(draw(RunGrid, { view: runView(), status: 'done', callId: 'nope' })).toContain('That call is not part of this run.');
 });
 
-it('writes the p95 time after the median in the summary row, in the quieter colour', async () => {
+it('sums the grid up in labelled rows, one figure per cell, the p95 time in the median’s title', async () => {
   const { RunGrid } = await runPage();
   const html = draw(RunGrid, { view: runView(), status: 'done' });
-  // each part kept whole, with a space between parts where a narrow column can wrap
-  expect(html).toContain('<span class="seg">$0.42 per 1k,</span> <span class="seg">1.24 s,</span> <span class="seg t2">p95 3.10 s</span>');
-  expect(html).toContain('<span class="seg">$0.31,</span> <span class="seg">0.82 s,</span> <span class="seg t2">p95 1.90 s,</span> <span class="seg">0 same</span>');
+  expect(html).toContain('<tr class="sum first"><td>Cost per 1,000 calls</td>');
+  expect(html).toContain('<td title="p95 3.10 s">1.24 s</td>');
+  expect(html).toContain('<td title="p95 1.90 s">0.82 s<span class="delta good">−34%</span></td>');
+  expect(html).toContain('<tr class="sum last"><td>Same</td><td class="t3">recorded, 1 call</td><td>0 of 1</td></tr>');
+  // "p95" is no longer written out in every cell (test A 12)
+  expect(html).not.toMatch(/>p95 /);
 });
 
-it('keeps the call readable when the grid is narrow: the call never under 240 px, the summary wrapping, the grid scrolling sideways', async () => {
+it('gives the grid fixed columns, cuts a long header or call short with its whole text in a title, and scrolls in its pane', async () => {
   const { RunGrid } = await runPage();
   const html = draw(RunGrid, { view: runView(), status: 'done' });
-  expect(html).toContain('<td class="call" title="Where is my order?"><span>Where is my order?</span></td>');
+  expect(html).toContain('<table class="grid n2" aria-label="Answers per call"><colgroup><col/><col class="mc"/><col class="mc"/></colgroup>');
+  expect(html).toContain('<th class="m" title="fake-terse on OpenAI">fake-terse</th>');
+  expect(html).toContain('<td class="call" title="Where is my order?">Where is my order?</td>');
   const { readFile } = await import('node:fs/promises');
   const css = await readFile('ui/src/styles/components.css', 'utf8');
-  // the cell takes the room left; its text block is at least 240 px wide, which the table must make room for
-  expect(css).toMatch(/\.grid td\.call\s*\{[^}]*width:\s*99%/);
-  expect(css).toMatch(/\.grid td\.call > span\s*\{[^}]*display:\s*block;[^}]*width:\s*240px;[^}]*min-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
-  // the summary's cells wrap between parts, never inside one
-  expect(css).toMatch(/\.grid \.sum td\s*\{[^}]*white-space:\s*normal/);
-  expect(css).toMatch(/\.grid \.sum \.seg\s*\{[^}]*white-space:\s*nowrap/);
-  // and what does not fit scrolls inside the pane, not the page
+  expect(css).toMatch(/\.grid\s*\{[^}]*table-layout:\s*fixed/);
+  expect(css).toMatch(/\.grid col\.mc\s*\{[^}]*width:\s*188px/);
+  // the call keeps at least 240 px: the table's least width grows with its columns
+  for (const [n, width] of [[2, 616], [3, 804], [4, 992], [5, 1180]]) expect(css).toContain(`.grid.n${n} { min-width: ${width}px; }`);
+  expect(css).toMatch(/\.grid th\.m, \.grid td\.call\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
+  // and what does not fit scrolls inside the pane, not the page, its cut edge faded
   expect(await readFile('ui/src/styles/shell.css', 'utf8')).toMatch(/\.pane\s*\{[^}]*overflow:\s*auto/);
+  expect(css).toMatch(/\.pane\.cut-r\s*\{[^}]*mask-image:/);
+});
+
+it('puts the starter replayed on itself second in the grid, headed "again"', async () => {
+  const { RunGrid } = await runPage();
+  const view = runView();
+  const again = { id: 'openai-fake-model', provider: 'openai' as const, model: 'fake-model' };
+  view.run = { ...view.run, targets: [...view.run.targets, again] };
+  view.targets = [...view.targets, { ...view.targets[0], target: again }];
+  view.rows[0].results.push({ ...view.rows[0].results[0], targetId: again.id });
+  const html = draw(RunGrid, { view, status: 'done' });
+  const heads = [...html.matchAll(/<th class="m[^"]*"[^>]*>(.*?)<\/th>/g)].map((m) => m[1]);
+  expect(heads).toEqual(['fake-model', 'fake-model<span class="again">again</span>', 'fake-terse']);
 });
 
 it('says what ~ means once under the grid when a cost is marked with it', async () => {

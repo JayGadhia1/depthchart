@@ -1,6 +1,7 @@
 import { previewOf } from '../group/parts.js';
-import type { Recording, Usage } from '../shared/types.js';
+import type { Provider, Recording, Usage } from '../shared/types.js';
 import { answerOf } from './answer.js';
+import { changeBetween, COMPARE_MODES, modesFor, usualMode, type CompareMode } from './change.js';
 import { ASKED_NOTHING, askedOf, costOf, priceFor, type Asked, type Price } from './prices.js';
 import { replayAsks } from './sameFormat.js';
 import type { Answer, ReplayResult, RunFile, Target } from './types.js';
@@ -17,6 +18,8 @@ export interface RunView {
    */
   baseline: {
     model: string | null;
+    /** The recorded model's provider, so that a replay on the same model (the starter "again") can be told from another; null with no model. */
+    provider: Provider | null;
     calls: number;
     ok: number;
     costUsd: number | null;
@@ -58,7 +61,17 @@ export interface RunView {
      * Null when no answer failed.
      */
     firstError: { reason: string; httpStatus: number | null; stopped: boolean } | null;
+    /** Of the answers that differ (not flagged), the median change score, 0 to 1; null when none differs. */
+    medianChange: number | null;
+    /** The lowest and highest change score of those answers; null when none differs. */
+    changeRange: { low: number; high: number } | null;
   }>;
+  /** What the answers are compared on, and what each choice would give (CompareInfo in src/shared/types.ts). */
+  compare: {
+    chosen: CompareMode | null;
+    mode: CompareMode;
+    choices: Array<{ mode: CompareMode; available: boolean; same: number; total: number }>;
+  };
   /** Rows with a flagged answer first, then the biggest change first. */
   rows: Array<{
     callId: string;
@@ -130,26 +143,76 @@ function attempt<T>(fn: () => T): T | null {
   }
 }
 
-const flagged = (r: ReplayResult) => r.status === 'ok' && (r.change?.flags.length ?? 0) > 0;
-
 type Bucket = 'failed' | 'notMeasured' | 'flagged' | 'same' | 'differs';
 
-/** The one bucket an answer that was sent is counted in; null for a call that was never sent. */
-function bucketOf(r: ReplayResult): Bucket | null {
+/** The one bucket an answer that was sent is counted in, by its change; null for a call that was never sent. */
+function bucketOf(r: ReplayResult, change: ReplayResult['change']): Bucket | null {
   if (r.status === 'cannot-replay') return null;
   if (r.status === 'error') return 'failed';
-  if (r.change === null) return 'notMeasured';
-  if (r.change.flags.length > 0) return 'flagged';
-  return r.change.score === 0 ? 'same' : 'differs';
+  if (change === null) return 'notMeasured';
+  if (change.flags.length > 0) return 'flagged';
+  return change.score === 0 ? 'same' : 'differs';
 }
+
+const hasTools = (answer: Answer | null) => (answer?.toolCalls.length ?? 0) > 0;
+
+/**
+ * Whether comparing on `mode` gives what the usual rule gave when the answer came back, so the
+ * stored change stands and nothing is worked out again: tool calls where either side has some;
+ * otherwise JSON fields, and the whole answer too where the recorded text is not JSON.
+ */
+function asUsual(mode: CompareMode, baseline: Answer, replayed: Answer | null): boolean {
+  const tools = hasTools(baseline) || hasTools(replayed);
+  if (mode === 'tools') return tools;
+  if (mode === 'json') return !tools;
+  if (mode === 'whole') return !tools && usualMode([baseline]) === 'whole';
+  return false;
+}
+
+/** The middle value of sorted numbers, or the mean of the middle two. */
+const middle = (sorted: number[]) => {
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
 
 /**
  * `calls` are the run's recorded calls that are still stored; `overrides` the user's
  * own prices. Costs are worked out here, from usage and the prices in force now,
- * so each cost matches the price it is shown with.
+ * so each cost matches the price it is shown with. `compare` is what the prompt's answers
+ * are compared on (null for the usual rule): each answer's change is worked out again from
+ * its recorded and replayed answers under it, so a new choice sends nothing. An answer whose
+ * recording is gone, or was not measured, keeps the change stored with it.
  */
-export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recording[], overrides: Record<string, Price>): RunView {
+export function buildRunView(
+  run: RunFile,
+  results: ReplayResult[],
+  calls: Recording[],
+  overrides: Record<string, Price>,
+  compare: CompareMode | null = null,
+): RunView {
   const recorded = new Map(calls.map((rec) => [rec.id, rec]));
+  // each recorded answer read once: every mode below compares with it
+  const baselines = new Map<string, Answer | null>();
+  const baselineOf = (callId: string): Answer | null => {
+    if (!baselines.has(callId)) {
+      const rec = recorded.get(callId);
+      baselines.set(callId, (rec && attempt(() => answerOf(rec.kind, rec.response.body))) ?? null);
+    }
+    return baselines.get(callId)!;
+  };
+  /** An answer's change when compared on `mode`; the stored one for the usual rule, and where it cannot be worked out again. */
+  const changeUnder = (r: ReplayResult, mode: CompareMode | null): ReplayResult['change'] => {
+    if (mode === null || r.status !== 'ok' || r.change === null) return r.change;
+    const baseline = baselineOf(r.callId);
+    if (baseline === null || asUsual(mode, baseline, r.answer)) return r.change;
+    return changeBetween(baseline, r.answer, mode);
+  };
+  const changes = new Map<ReplayResult, ReplayResult['change']>();
+  const changeOf = (r: ReplayResult) => {
+    if (!changes.has(r)) changes.set(r, changeUnder(r, compare));
+    return changes.get(r)!;
+  };
+  const flagged = (r: ReplayResult) => r.status === 'ok' && (changeOf(r)?.flags.length ?? 0) > 0;
   const stored = run.callIds.flatMap((id) => recorded.get(id) ?? []);
   const inRun = stored.filter((rec) => rec.response.status < 400);
   const targetIds = new Set(run.targets.map((t) => t.id));
@@ -181,10 +244,14 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
     const mine = run.callIds.flatMap((id) => byCall.get(id)?.get(target.id) ?? []);
     const ok = mine.filter((r) => r.status === 'ok');
     const counts: Record<Bucket, number> = { same: 0, differs: 0, flagged: 0, notMeasured: 0, failed: 0 };
+    const differing: number[] = [];
     for (const r of mine) {
-      const bucket = bucketOf(r);
+      const change = changeOf(r);
+      const bucket = bucketOf(r, change);
       if (bucket) counts[bucket] += 1;
+      if (bucket === 'differs') differing.push(change!.score);
     }
+    differing.sort((a, b) => a - b);
     const costUsd = total(ok.map(answerCost));
     const price = prices.get(target.id) ?? null;
     const stop = run.stopped?.find((s) => s.targetId === target.id);
@@ -206,8 +273,22 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
       estimated: ok.some((r) => r.usage?.estimated === true),
       price: price ? { source: price.source, asOf: price.asOf } : null,
       firstError,
+      medianChange: differing.length === 0 ? null : middle(differing),
+      changeRange: differing.length === 0 ? null : { low: differing[0], high: differing[differing.length - 1] },
     };
   });
+
+  // what each choice would give, over every answer the run kept for its own models
+  const inRunIds = new Set(run.callIds);
+  const kept = results.filter((r) => targetIds.has(r.target.id) && inRunIds.has(r.callId) && r.status !== 'cannot-replay');
+  const seen = [...new Set(kept.map((r) => r.callId))].flatMap((id) => baselineOf(id) ?? []);
+  const available = modesFor([...seen, ...kept.flatMap((r) => r.answer ?? [])]);
+  const choices = COMPARE_MODES.map((mode) => ({
+    mode,
+    available: available[mode],
+    same: kept.filter((r) => bucketOf(r, mode === compare ? changeOf(r) : changeUnder(r, mode)) === 'same').length,
+    total: kept.length,
+  }));
 
   const rows = run.callIds.map((callId) => {
     const rec = recorded.get(callId);
@@ -217,13 +298,13 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
         callId,
         preview: (rec && attempt(() => previewOf(rec))) ?? '',
         recordedAt: rec?.recordedAt ?? '',
-        baseline: (rec && attempt(() => answerOf(rec.kind, rec.response.body))) ?? null,
+        baseline: baselineOf(callId),
         results: mine.map((r) => ({
           targetId: r.target.id,
           status: r.status,
           ...(r.reason !== undefined && { reason: r.reason }),
           answer: r.answer,
-          change: r.change,
+          change: changeOf(r),
           costUsd: answerCost(r),
           estimated: r.status === 'ok' && r.usage?.estimated === true,
           totalMs: r.timing.totalMs,
@@ -232,7 +313,7 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
         })),
       },
       flagged: mine.some(flagged),
-      score: Math.max(-1, ...mine.map((r) => r.change?.score ?? -1)),
+      score: Math.max(-1, ...mine.map((r) => changeOf(r)?.score ?? -1)),
     };
   });
   // a stable sort: equal rows keep the run's order
@@ -242,6 +323,7 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
     run,
     baseline: {
       model,
+      provider: model === null ? null : inRun.find((rec) => rec.model === model)!.provider,
       calls: stored.length,
       ok: inRun.length,
       costUsd: baselineCost,
@@ -252,6 +334,7 @@ export function buildRunView(run: RunFile, results: ReplayResult[], calls: Recor
       fastMode: inRun.filter(ranInFastMode).length,
     },
     targets,
+    compare: { chosen: compare, mode: compare ?? usualMode(seen), choices },
     rows: rows.map(({ row }) => row),
   };
 }

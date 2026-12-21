@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { scrubbed } from '../record/redact.js';
+import type { CompareMode } from '../replay/change.js';
 import { PRICES_FILE } from '../replay/prices.js';
 import type { EndpointKind, Recording } from '../shared/types.js';
 import { CASES_DIR, casePath, DEPTHCHART_DIR, isValidId, newRecordingId, RECORDINGS_DIR, recordingPath } from './paths.js';
@@ -32,6 +33,8 @@ export interface GroupsFile {
     type: 'auto' | 'named' | 'catch-all';
     exemplar?: GroupParts;
     catchAllKey?: string;
+    /** What the prompt's answers are compared on, as the person chose; absent for the usual rule. */
+    compare?: CompareMode;
   }>;
   /** recording id -> group id */
   moved: Record<string, string>;

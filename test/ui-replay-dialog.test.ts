@@ -125,12 +125,13 @@ it('labels every price from depthchart/prices.json that could not be checked, or
   );
 });
 
-it('says what the run could cost at most, and which models nothing bounds', () => {
+it('says what the run could cost at most in one line in sight, each model’s figure folded, and which models nothing bounds', () => {
   const priced = { costUsd: 0.002, price: bundled };
-  expect(estimateNotes(estimate([{ model: 'a', ...priced, upToUsd: 0.0094 }]))).toContain('Up to $0.0094 if every answer runs to its output limit.');
-  expect(estimateNotes(estimate([{ model: 'a', ...priced, upToUsd: 0.0094 }, { model: 'b', ...priced, upToUsd: 0.038, estimated: true }]))).toContain(
-    'Up to $0.0094 on a and ~$0.038 on b if every answer runs to its output limit.',
-  );
+  expect(estimateNotes(estimate([{ model: 'a', ...priced, upToUsd: 0.0094 }])).shown).toContain('Up to $0.0094 if every answer runs to its output limit.');
+  const two = estimateNotes(estimate([{ model: 'a', ...priced, upToUsd: 0.0094 }, { model: 'b', ...priced, upToUsd: 0.038, estimated: true }]));
+  // the total in sight, as the mockup has it; each model's own figure under "How this is estimated"
+  expect(two.shown).toContain('Up to ~$0.047 if every answer runs to its output limit.');
+  expect(two.folded).toContain('Up to $0.0094 on a and ~$0.038 on b.');
   const open = estimateNotes(
     estimate([
       { model: 'a', ...priced, noOutputLimit: 3 },
@@ -138,35 +139,41 @@ it('says what the run could cost at most, and which models nothing bounds', () =
       { model: 'c', ...priced, upToUsd: 0.05 },
     ]),
   );
-  expect(open).toContain('Up to $0.05 on c if every answer runs to its output limit.');
-  expect(open).toContain('a and b: 3 calls set no output limit, so the cost has no upper bound short of each model’s own maximum.');
-  expect(estimateNotes(estimate([{ model: 'a', ...priced, noOutputLimit: 1 }]))).toContain(
+  // a model nothing bounds: the figure in sight names the one that is bounded, and the others stay in sight too
+  expect(open.shown).toContain('Up to $0.05 on c if every answer runs to its output limit.');
+  expect(open.shown).toContain('a and b: 3 calls set no output limit, so the cost has no upper bound short of each model’s own maximum.');
+  expect(open.folded.join(' ')).not.toContain('Up to');
+  expect(estimateNotes(estimate([{ model: 'a', ...priced, noOutputLimit: 1 }])).shown).toContain(
     '1 call sets no output limit, so the cost has no upper bound short of the model’s own maximum.',
   );
   // with no price there is no cost to bound
-  expect(estimateNotes(estimate([{ model: 'a', noOutputLimit: 3 }])).join(' ')).not.toMatch(/Up to|upper bound/);
+  const unpriced = estimateNotes(estimate([{ model: 'a', noOutputLimit: 3 }]));
+  expect([...unpriced.shown, ...unpriced.folded].join(' ')).not.toMatch(/Up to|upper bound/);
 });
 
-it('says how much of the worst case allows for PDFs, with what it allows for right after it', () => {
+it('says how much of the worst case allows for PDFs, and folds what it allows for', () => {
   const documentNote =
     '1 PDF page is counted at 4,600 tokens each (3,000 for its text and 1,600 for its image). The most it can cost counts the PDF at 600 pages, the most pages a provider accepts in one request, whatever it shows.';
   const cache = 'The most it can cost prices a one-hour cache write at 2x the input rate.';
   const pdf = { costUsd: 0.02, price: bundled, upToUsd: 11.2, pdfDocuments: 1, pdfAllowanceUsd: 11.04, documentPages: 1, documentNote, ceilingNotes: [cache] };
   const notes = estimateNotes(estimate([{ model: 'a', ...pdf }]));
-  const upTo = notes.indexOf('Up to $11.20, of which $11.04 allows for 1 PDF, if every answer runs to its output limit.');
-  expect(upTo).toBeGreaterThan(-1);
-  // what the worst case allows for follows it: the document's note, then each of the others
-  expect(notes.slice(upTo + 1, upTo + 3)).toEqual([documentNote, cache]);
+  expect(notes.shown).toContain('Up to $11.20, of which $11.04 allows for 1 PDF, if every answer runs to its output limit.');
+  // what the worst case allows for, in the fold: the document's note, then each of the others
+  const at = notes.folded.indexOf(documentNote);
+  expect(at).toBeGreaterThan(-1);
+  expect(notes.folded.slice(at, at + 2)).toEqual([documentNote, cache]);
   // several models: the allowance goes with each one's figure, and each note is said once
   const two = estimateNotes(estimate([{ model: 'a', ...pdf, pdfDocuments: 2 }, { model: 'b', ...pdf, upToUsd: 0.05, pdfDocuments: 0, pdfAllowanceUsd: null }]));
-  expect(two).toContain('Up to $11.20 on a (of which $11.04 allows for 2 PDFs) and $0.05 on b if every answer runs to its output limit.');
-  expect(two.filter((line) => line === cache)).toHaveLength(1);
+  expect(two.shown).toContain('Up to $11.25 if every answer runs to its output limit.');
+  expect(two.folded).toContain('Up to $11.20 on a (of which $11.04 allows for 2 PDFs) and $0.05 on b.');
+  expect(two.folded.filter((line) => line === cache)).toHaveLength(1);
   // the PDF may come from a kept case or from a recording with no counts of its own: neither is claimed
-  expect(notes.join(' ')).not.toContain('kept case');
+  expect([...notes.shown, ...notes.folded].join(' ')).not.toContain('kept case');
   // no worst case, or no PDF: nothing about it
   const open = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, noOutputLimit: 1, pdfDocuments: 1 }]));
-  expect(open.join(' ')).not.toMatch(/allows for/);
-  expect(estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }])).join(' ')).not.toContain('PDF');
+  expect([...open.shown, ...open.folded].join(' ')).not.toMatch(/allows for/);
+  const plain = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]));
+  expect([...plain.shown, ...plain.folded].join(' ')).not.toContain('PDF');
 });
 
 it('names the provider of two models with one id, in the estimate’s table and in its notes', async () => {
@@ -175,7 +182,7 @@ it('names the provider of two models with one id, in the estimate’s table and 
     { model: 'fake-small', target: target('google', 'fake-small'), costUsd: 0.02, price: bundled, upToUsd: 0.02 },
     { model: 'fake-terse', target: target('openai', 'fake-terse'), costUsd: 0.03, price: bundled, upToUsd: 0.03 },
   ]);
-  expect(estimateNotes(twin)).toContain('Up to $0.01 on fake-small (OpenAI), $0.02 on fake-small (Google) and $0.03 on fake-terse if every answer runs to its output limit.');
+  expect(estimateNotes(twin).folded).toContain('Up to $0.01 on fake-small (OpenAI), $0.02 on fake-small (Google) and $0.03 on fake-terse.');
   const { EstimateTable } = await dialog();
   const html = renderToStaticMarkup(createElement(EstimateTable, { estimate: twin, upstreams: { openai: 'http://127.0.0.1:4663/v1', anthropic: 'http://127.0.0.1:4663' } }));
   expect(html).toContain('>fake-small<span class="t3 prov">OpenAI</span></td>');
@@ -189,13 +196,39 @@ it('says by the cap that it counts retries too (0.3)', async () => {
   expect(src).toContain('`at most ${formatCount(cap)} requests for this run, retries included`');
 });
 
-it('says how many requests the run can send with its retries', () => {
-  expect(estimateNotes(estimate([{ model: 'a' }]))).toContain(
+it('calls the starter replayed on itself "again", in the estimate’s table and in its notes', async () => {
+  const starter = { provider: 'anthropic' as const, model: 'claude-opus-5-5' };
+  const run = estimate([
+    { model: 'claude-haiku-5-5', costUsd: 0.0001, price: bundled, upToUsd: 0.0021 },
+    { model: 'claude-opus-5-5', costUsd: 0.0053, price: bundled, upToUsd: 0.084 },
+  ]);
+  expect(estimateNotes(run, starter).folded).toContain('Up to $0.0021 on claude-haiku-5-5 and $0.084 on claude-opus-5-5 again.');
+  const { EstimateTable } = await dialog();
+  const html = renderToStaticMarkup(createElement(EstimateTable, { estimate: run, starter, upstreams: { openai: 'http://127.0.0.1:4663/v1', anthropic: 'http://127.0.0.1:4663' } }));
+  expect(html).toContain('>claude-opus-5-5<span class="again">again</span></td>');
+  expect(html).toContain('>claude-haiku-5-5</td>');
+});
+
+it('folds how many requests the run can send with its retries', () => {
+  expect(estimateNotes(estimate([{ model: 'a' }])).folded).toContain(
     'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
   );
 });
 
-it('gives the reason for counts it assumed, once each, and says which calls came from kept cases', () => {
+it('keeps in sight a price that cannot be trusted and a model with none, and folds where a trusted price came from', () => {
+  const trusted = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled }]));
+  expect(trusted.folded).toContain('Prices from Depth Chart’s table, 3 Nov 2026.');
+  expect(trusted.shown.join(' ')).not.toContain('Prices from');
+  const unchecked = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: override, priceCheck: 'unchecked' }]));
+  expect(unchecked.shown).toContain('Prices from depthchart/prices.json, not checked.');
+  const lower = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: override, priceCheck: 'lower' }, { model: 'b', costUsd: 0.01, price: bundled }]));
+  expect(lower.shown).toContain('Prices from depthchart/prices.json, lower than Depth Chart’s price, for a; Depth Chart’s table, 3 Nov 2026, for b.');
+  const none = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled }, { model: 'gemini-3-flash' }]));
+  expect(none.shown).toContain('None on file for gemini-3-flash: add it to depthchart/prices.json.');
+  expect(none.folded).toContain('Prices from Depth Chart’s table, 3 Nov 2026.');
+});
+
+it('gives the reason for counts it assumed, once each, in the fold, and keeps what ~ means in sight', () => {
   const imageNote = '2 images are counted at 48,169 tokens each, the most openai counts for one image; the real count depends on each image’s size and the model.';
   const documentNote = '1 PDF page is counted at 4,600 tokens each (3,000 for its text and 1,600 for its image).';
   const notes = estimateNotes({
@@ -207,13 +240,13 @@ it('gives the reason for counts it assumed, once each, and says which calls came
     fromCaseTurns: 2,
     undercounted: 1,
   });
-  expect(notes.filter((line) => line === imageNote)).toHaveLength(1);
-  expect(notes.filter((line) => line === documentNote)).toHaveLength(1);
-  expect(notes).toContain(ESTIMATE_TILDE_NOTE);
-  expect(notes).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
-  expect(notes).toContain('3 calls come from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.');
+  expect(notes.folded.filter((line) => line === imageNote)).toHaveLength(1);
+  expect(notes.folded.filter((line) => line === documentNote)).toHaveLength(1);
+  expect(notes.shown).toContain(ESTIMATE_TILDE_NOTE);
+  expect(notes.folded).toContain('1 call recorded fewer input tokens than its request holds; the estimate counts the request instead (marked ~).');
+  expect(notes.folded).toContain('3 calls come from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.');
   // as the CLI says it (round 3)
-  expect(notes).toContain(
+  expect(notes.folded).toContain(
     '2 calls recorded here are written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats them as a kept case.',
   );
   expect(ESTIMATE_TILDE_NOTE).toBe(
@@ -223,19 +256,26 @@ it('gives the reason for counts it assumed, once each, and says which calls came
 
 it('says nothing it has no reason to: no ~, no assumed counts, no kept cases', () => {
   const notes = estimateNotes(estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]));
-  expect(notes).toEqual([
-    'Prices from Depth Chart’s table, 3 Nov 2026.',
-    'Up to $0.05 if every answer runs to its output limit.',
-    'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
-  ]);
+  expect(notes).toEqual({
+    shown: ['Up to $0.05 if every answer runs to its output limit.'],
+    folded: [
+      'Prices from Depth Chart’s table, 3 Nov 2026.',
+      'At most 72 requests, retries included: a request answered with a 429, 500, 502, 503 or 529, or whose connection fails before any of the request is written, is tried up to twice more while the cap allows.',
+    ],
+  });
 });
 
-it('draws each note under the estimate as one quiet line', async () => {
+it('draws the worst case in sight, and folds the rest under "How this is estimated"', async () => {
   const { EstimateNotes } = await dialog();
   const shown = estimate([{ model: 'a', costUsd: 0.02, price: bundled, upToUsd: 0.05 }]);
   const html = renderToStaticMarkup(createElement(EstimateNotes, { estimate: shown, cap: null, canRaiseCap: true, onRaiseCap: () => undefined }));
-  expect(html.match(/<p class="line t3">/g)).toHaveLength(estimateNotes(shown).length);
-  for (const line of estimateNotes(shown)) expect(html).toContain(`<p class="line t3">${line}</p>`);
+  const notes = estimateNotes(shown);
+  expect(html).toContain(`<p class="worst">${notes.shown[0]}</p>`);
+  const fold = html.slice(html.indexOf('<details class="how">'));
+  expect(fold).toContain('How this is estimated</summary>');
+  for (const line of notes.folded) expect(fold).toContain(`<p>${line}</p>`);
+  // the fold starts closed: the dialog stays short
+  expect(html).not.toMatch(/<details class="how" open/);
 });
 
 // The server's own words for a code that is too old or already used (src/replay/engine.ts).
