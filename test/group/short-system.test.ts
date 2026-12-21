@@ -109,6 +109,83 @@ it("a folder 0.2.4 grouped that way is one prompt after the upgrade, and the pro
   expect((await store.readGroupsFile()).groups.map((x) => x.id)).toEqual(['c-771672a687']);
 });
 
+// ---- upgrading prompts with numbers in them: 0.2.x keyed them by the exact text
+
+/** A groups file as 0.2.x wrote it: catch-alls keyed by the exact system prompt, numbers included. */
+const olderCatchAlls = (groups: Array<[id: string, name: string, system: string]>, merged: Record<string, string> = {}): GroupsFile => ({
+  version: 1,
+  groups: groups.map(([id, name, system]) => ({ id, name, type: 'catch-all' as const, catchAllKey: `openai.chat\n\n${system}` })),
+  moved: {},
+  merged,
+  // any version but this one's: an upgrade
+  writtenBy: '0.2.3',
+});
+const NUMBERED_STORY = 'You narrate a long story about a lantern, 1 sentence at a time, for a bedtime app.';
+const TENTS = 'You answer questions about Acme tents in 3 sentences, politely and briefly.';
+
+it("upgrading: a renamed prompt with a number in it keeps its id, its name and its kept case, with no notice (the review's digitkept.ts)", async () => {
+  const system = 'You answer customer questions about Acme tents in under 50 words, politely.';
+  const recs = ['a', 'b', 'c', 'd'].map((x) => chatRec(system, `question ${x} about my tent`));
+  for (const rec of recs) await store.saveRecording(rec);
+  await store.keep(recs[0].id, 'Tent answers');
+  await store.writeGroupsFile(olderCatchAlls([['c-0a0a0a0a01', 'Tent answers', system]]));
+  const notices: string[] = [];
+  const after = await reload((message) => notices.push(message));
+  expect(after.groups()).toMatchObject([{ id: 'c-0a0a0a0a01', name: 'Tent answers', calls: 4, kept: 1 }]);
+  expect(notices).toEqual([]);
+  // stored under the new key, so the next start finds it at once
+  const saved = await store.readGroupsFile();
+  expect(saved.groups).toMatchObject([{ id: 'c-0a0a0a0a01', name: 'Tent answers', catchAllKey: 'openai.chat\n\nYou answer customer questions about Acme tents in under 0 words, politely.' }]);
+  expect((await reload()).groups()).toMatchObject([{ id: 'c-0a0a0a0a01', name: 'Tent answers', calls: 4, kept: 1 }]);
+});
+
+it("upgrading: prompts with numbers keep their ids and names, and a merge between them holds (the review's digitup.ts and digitup3.ts)", async () => {
+  const story = ['a', 'b', 'c', 'd', 'e'].map((x) => chatRec(NUMBERED_STORY, `Next part ${x}`));
+  const tents = ['x', 'y', 'z'].map((x) => chatRec(TENTS, `free question ${x} here`));
+  for (const rec of [...story, ...tents]) await store.saveRecording(rec);
+  const both: Array<[string, string, string]> = [
+    ['c-0b0b0b0b01', 'Bedtime story', NUMBERED_STORY],
+    // 0.2.x's default name: the first six words
+    ['c-0b0b0b0b02', 'You answer questions about Acme tents', TENTS],
+  ];
+
+  // renamed, not merged: both keep their ids and names
+  await store.writeGroupsFile(olderCatchAlls(both));
+  let notices: string[] = [];
+  let after = await reload((message) => notices.push(message));
+  expect(after.groups().map((x) => [x.id, x.name, x.calls]).sort()).toEqual([
+    ['c-0b0b0b0b01', 'Bedtime story', 5],
+    ['c-0b0b0b0b02', 'You answer questions about Acme tents', 3],
+  ]);
+  expect(notices).toEqual([]);
+  expect((await after.assign(chatRec(NUMBERED_STORY, 'Next part f'))).groupId).toBe('c-0b0b0b0b01');
+
+  // a person had merged the tents prompt into the story: the merge holds
+  await store.writeGroupsFile(olderCatchAlls(both, { 'c-0b0b0b0b02': 'c-0b0b0b0b01' }));
+  notices = [];
+  after = await reload((message) => notices.push(message));
+  expect(after.groups()).toMatchObject([{ id: 'c-0b0b0b0b01', name: 'Bedtime story', calls: 8 }]);
+  expect(notices).toEqual([]);
+  expect((await after.assign(chatRec(TENTS, 'free question w here'))).groupId).toBe('c-0b0b0b0b01');
+});
+
+it('upgrading: of two 0.2.x prompts that differ only in a number, the first keeps the calls of both', async () => {
+  const day = (d: number) => `You are the Acme support assistant. Answer briefly and politely. Today is 2026-12-${d}.`;
+  const recs = [chatRec(day(10), 'Is the tent waterproof?'), chatRec(day(11), 'Do you ship to Canada?')];
+  for (const rec of recs) await store.saveRecording(rec);
+  await store.writeGroupsFile(
+    olderCatchAlls([
+      ['c-0c0c0c0c01', 'Support, day one', day(10)],
+      ['c-0c0c0c0c02', 'You are the Acme support assistant.', day(11)],
+    ]),
+  );
+  const notices: string[] = [];
+  const after = await reload((message) => notices.push(message));
+  expect(after.groups()).toMatchObject([{ id: 'c-0c0c0c0c01', name: 'Support, day one', calls: 2 }]);
+  // the second, which kept its default name, goes without a word
+  expect(notices).toEqual([]);
+});
+
 it('a chatbot under an 11-word system prompt stays one prompt when two people ask the same question', async () => {
   for (const question of ['How do I track my order?', 'Do you ship to Canada?', 'How do I track my order?', 'Hi', 'Hi']) await add(chatRec(BOT, question));
   expect(sizes(g)).toEqual([5]);

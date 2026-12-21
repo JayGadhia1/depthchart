@@ -599,6 +599,24 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
       .find((group) => group.exemplar !== undefined && partsMatch(group.exemplar, parts));
   };
 
+  /** A catch-all changed its key since the groups file was last written. */
+  let rekeyed = false;
+  /**
+   * 0.2.x keyed the catch-all of a short system prompt by its exact text, numbers included.
+   * The first call that finds no catch-all under the new key takes over the one stored under
+   * its exact text, and stores it under the new key: it keeps its id (links to it, and its
+   * runs), its name, its merges and its kept cases.
+   */
+  const takeOverOlderCatchAll = (parts: GroupParts, key: string): Group | undefined => {
+    const older = catchAllByKey.get(catchAllKeyOf(parts, false));
+    if (!older) return undefined;
+    catchAllByKey.delete(older.catchAllKey!);
+    older.catchAllKey = key;
+    catchAllByKey.set(key, older);
+    rekeyed = true;
+    return older;
+  };
+
   /** Chooses the group for a call. Synchronous, so two calls arriving together cannot both create it. */
   const pick = (rec: Recording, parts: GroupParts, specific: boolean): string => {
     // 1. the user put this call somewhere by hand
@@ -637,7 +655,7 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
     //    that prompt, and only a template two different messages share leaves it.
     if (parts.source === 'first-user') {
       const key = catchAllKeyOf(parts, specific);
-      const catchAll = catchAllByKey.get(key);
+      const catchAll = catchAllByKey.get(key) ?? (specific ? takeOverOlderCatchAll(parts, key) : undefined);
       // its name is worked out only now: most calls find their catch-all made
       if (!catchAll) return createGroup({ type: 'catch-all', catchAllKey: key }, 'c', key, catchAllName(parts)).id;
       // a person merged these calls into a prompt: none of them leaves it to form another
@@ -788,8 +806,9 @@ export function createGrouper(store: Store, options: GrouperOptions = {}): Group
 
     async assign(rec, kept = false) {
       const before = registry.groups.length;
+      rekeyed = false;
       const entry = place(rec, kept);
-      if (registry.groups.length !== before) await persist();
+      if (registry.groups.length !== before || rekeyed) await persist();
       return view(entry);
     },
 
