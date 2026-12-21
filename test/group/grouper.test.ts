@@ -137,12 +137,12 @@ it('names a group after its first sentence, cut after a whole word with "…" wh
     'You are a support assistant for Acme Corp…',
     'You are a support assistant for an entirely different…',
   ]);
-  // two prompts that only share their first sentence
-  await g.assign(chatRec('You are a support assistant. Read the customer ticket carefully and write a short, friendly summary an agent can scan.', 'q'));
-  await g.assign(chatRec('You are a support assistant. Extract every invoice field from the document below and return strict JSON with the keys.', 'q'));
-  expect(g.groups().map((x) => x.name).filter((name) => name.startsWith('You are a support assistant.')).sort()).toEqual([
-    'You are a support assistant.',
-    'You are a support assistant. 2',
+  // two prompts that only share their first sentence, 30 characters or more
+  await g.assign(chatRec('You are the support assistant for Acme. Read the customer ticket carefully and write a short, friendly summary an agent can scan.', 'q'));
+  await g.assign(chatRec('You are the support assistant for Acme. Extract every invoice field from the document below and return strict JSON with the keys.', 'q'));
+  expect(g.groups().map((x) => x.name).filter((name) => name.startsWith('You are the support assistant for Acme.')).sort()).toEqual([
+    'You are the support assistant for Acme.',
+    'You are the support assistant for Acme. 2',
   ]);
   const wide = await g.assign(
     chatRec(`${'Supercalifragilistic '.repeat(6)}and then fourteen more ordinary words follow here so this counts as a long system prompt`, 'q'),

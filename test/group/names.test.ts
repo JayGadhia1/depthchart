@@ -46,10 +46,11 @@ it('names a prompt after the first sentence of its first line, when it fits', ()
   expect(promptName(BOT)).toBe('You are the Acme Outdoor help bot.');
   expect(promptName(SUPPORT)).toBe('You are a support assistant for Acme Outdoor Gear.');
   expect(promptName('You are a helpful assistant.')).toBe('You are a helpful assistant.');
-  expect(promptName('You are a helpful assistant. Today is 2026-12-10.')).toBe('You are a helpful assistant.');
-  expect(promptName('Summarize the ticket below.\nTicket: the zipper broke.')).toBe('Summarize the ticket below.');
   expect(promptName('Translate to French: good morning')).toBe('Translate to French: good morning');
-  expect(promptName('  Hello\n\n  there  ')).toBe('Hello');
+  // a first sentence under 30 characters runs on into the next, the next line's included
+  expect(promptName('You are a helpful assistant. Today is 2026-12-10.')).toBe('You are a helpful assistant. Today is 2026-12-10.');
+  expect(promptName('Summarize the ticket below.\nTicket: the zipper broke.')).toBe('Summarize the ticket below. Ticket: the zipper broke.');
+  expect(promptName('  Hello\n\n  there  ')).toBe('Hello there');
   expect(promptName('あなたはアクメ・アウトドア社のカスタマーサポート担当者です。お客様からの問い合わせを丁寧に読んでください。')).toBe(
     'あなたはアクメ・アウトドア社のカスタマーサポート担当者です。',
   );
@@ -97,12 +98,54 @@ it('skips headings and tags to the first line that says something', () => {
   expect(promptName('---\n***')).toBe('');
 });
 
-it('runs a first sentence of one or two words on into the next', () => {
+it('runs a first sentence under 30 characters on into the next', () => {
   expect(promptName('Hi! My order 4411 has not arrived yet. Can you help?')).toBe('Hi! My order 4411 has not arrived yet.');
   expect(promptName('Hi! My order 4411 has not arrived and the tracking page is empty.')).toBe('Hi! My order 4411 has not arrived…');
   expect(promptName('Ticket 4411. The printer is on fire.\n\nSummarize the above.')).toBe('Ticket 4411. The printer is on fire.');
   expect(promptName('Be kind.')).toBe('Be kind.');
   expect(promptName('Be kind. Be brief.')).toBe('Be kind. Be brief.');
+});
+
+// the review's prompts that 0.3.0's first names gave one name each (namesclash.ts)
+const CLASHING: Array<[string, string]> = [
+  [
+    'You are a helpful assistant. Summarize the support ticket for the billing team in one sentence, naming the customer, the product, the problem and what they want done about it.',
+    'You are a helpful assistant. Summarize the support ticket…',
+  ],
+  [
+    'You are a helpful assistant. Translate the user message into French, keeping the tone, the names, the numbers, and the formatting exactly as they are written in the original.',
+    'You are a helpful assistant. Translate the user message…',
+  ],
+  ['You are a helpful assistant. Classify the review as positive or negative.', 'You are a helpful assistant. Classify the review…'],
+  ['You are a helpful assistant. Extract the invoice fields as JSON.', 'You are a helpful assistant. Extract the invoice fields…'],
+  ['You are an AI assistant. You will be given a task. You must generate a detailed and long answer.', 'You are an AI assistant. You will be given a task.'],
+  ['You are an AI assistant. User will give you a task. Your goal is to complete the task as faithfully as you can.', 'You are an AI assistant. User will give you a task.'],
+  ['You are a helpful assistant.', 'You are a helpful assistant.'],
+];
+
+it('prompts that share a short first sentence get names that tell them apart', () => {
+  for (const [text, name] of CLASHING) expect(promptName(text), text).toBe(name);
+});
+
+it('names a prompt that starts with a code block after the first line outside it, or the first inside when there is none', () => {
+  expect(promptName('```json\n{"task": "classify", "labels": ["a","b"]}\n```\nClassify the message for the support team.')).toBe(
+    'Classify the message for the support team.',
+  );
+  expect(promptName('```\nYou are a bot that answers questions about tents.\n```')).toBe('You are a bot that answers questions about tents.');
+  expect(promptName('~~~python\nprint(1)\n~~~\nFix the code above so that the tests pass.')).toBe('Fix the code above so that the tests pass.');
+});
+
+it('names an emoji-only prompt after its emoji, as 0.2.4 did', () => {
+  expect(promptName('😀😀😀')).toBe('😀😀😀');
+  expect(promptName('  🏕️ 🔥\n⛺  ')).toBe('🏕️ 🔥 ⛺');
+  expect([...promptName('😀'.repeat(80))].length).toBeLessThanOrEqual(NAME_CHARS);
+});
+
+it('leaves out a tag on the same line as the text', () => {
+  expect(promptName('<role>You are a support bot for Acme Outdoor Gear and you answer politely.</role>')).toBe('You are a support bot for Acme Outdoor Gear…');
+  expect(promptName('<system><role>You answer questions about tents for the Acme store.</role></system>')).toBe(
+    'You answer questions about tents for the Acme store.',
+  );
 });
 
 // ---- in the grouper
@@ -143,6 +186,11 @@ it('numbers a name another prompt already has', async () => {
   await add(chatRec(STORY, 'Continue the story 0'));
   await add(chatRec(`${STORY} Today is 2026-12-20.`, 'Continue the story 0'));
   expect(g.groups().map((x) => x.name).sort()).toEqual(['You narrate a long story about a lantern…', 'You narrate a long story about a lantern… 2']);
+});
+
+it('the review\'s seven prompts that share their opening get seven names, none of them numbered', async () => {
+  for (const [system] of CLASHING) for (let i = 0; i < 2; i += 1) await add(chatRec(system, `question ${i} about tents and boots`));
+  expect(g.groups().map((x) => x.name).sort()).toEqual(CLASHING.map(([, name]) => name).sort());
 });
 
 /** 0.2.x named a prompt after the first six words of its text, at most 48 characters. (This branch still says 0.2.4, so the file says 0.2.3: any other version is an upgrade.) */
