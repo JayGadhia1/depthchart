@@ -10,7 +10,7 @@ import { createRecorder } from '../record/recorder.js';
 import { bareUpstream, createSecrets, safeUpstream } from '../record/redact.js';
 import { createEngine } from '../replay/engine.js';
 import { createKeys } from '../replay/keys.js';
-import { createRunStore, failInterruptedRuns } from '../replay/runs.js';
+import { createRunStore, failInterruptedRuns, refileRuns } from '../replay/runs.js';
 import type { AppState, ServerEvent } from '../shared/types.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { createStore, pricesFileNotice } from '../store/store.js';
@@ -240,6 +240,8 @@ async function serveFolder(
   const runs = createRunStore(opts.dir);
   // none of this server's runs can be running yet; another process's may be
   await failInterruptedRuns(runs);
+  // a run whose prompt this start dropped (an upgrade groups calls differently) goes where its calls are
+  const scatteredRuns = await refileRuns(runs, grouper);
   const events = createEventHub();
   const recorder = createRecorder({ store, grouper, events, secrets });
   const engine = createEngine({
@@ -266,6 +268,7 @@ async function serveFolder(
   const prices = await pricesFileNotice(opts.dir);
   if (prices) pending.push({ type: 'notice', level: 'error', message: prices });
   for (const message of groupingNotices) if (pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message });
+  if (scatteredRuns && pending.length < MAX_PENDING_NOTICES) pending.push({ type: 'notice', level: 'info', message: scatteredRuns });
   // Notices raised while nobody is listening wait for the first subscriber.
   let listeners = 0;
   events.subscribe((event) => {

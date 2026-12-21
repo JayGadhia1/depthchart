@@ -160,6 +160,58 @@ export async function failInterruptedRuns(store: RunStore, bootedAt = bootTime()
   }
 }
 
+/** What refileRuns reads of the prompts: which prompt holds a group's calls, and a call's. */
+export interface PromptsNow {
+  heldBy(groupId: string): string | undefined;
+  call(id: string): { groupId: string } | undefined;
+  groups(): Array<{ id: string; name: string }>;
+}
+
+/** Runs a notice names, at most. */
+const NAMED_RUNS = 5;
+
+/**
+ * A start that groups calls differently from the version that wrote groups.json (an upgrade)
+ * can drop a prompt, and a run filed under it would show with no prompt and on no board.
+ * Files each such finished run under the one prompt that holds its calls now, as deleting
+ * calls does. A run whose calls are now in more than one prompt is left as it was, and the
+ * notice returned names it; null when there is none. A run still going, or one filed as a
+ * deleted prompt's, is left alone.
+ */
+export async function refileRuns(store: RunStore, prompts: PromptsNow): Promise<string | null> {
+  const names = new Map(prompts.groups().map((group) => [group.id, group.name]));
+  const scattered: Array<{ run: RunFile; prompts: number }> = [];
+  for (const run of await store.listRuns()) {
+    if (run.status === 'running' || run.groupId === '' || prompts.heldBy(run.groupId) !== undefined) continue;
+    const holders = new Set(run.callIds.flatMap((id) => prompts.call(id)?.groupId ?? []));
+    if (holders.size > 1) {
+      scattered.push({ run, prompts: holders.size });
+      continue;
+    }
+    const [holder] = holders;
+    const name = holder === undefined ? undefined : names.get(holder);
+    if (name === undefined) continue;
+    try {
+      await store.writeRun({ ...run, groupId: holder!, groupName: name });
+    } catch {
+      // one run folder that cannot be written must not stop Depth Chart from starting
+    }
+  }
+  if (scattered.length === 0) return null;
+  const named = scattered.slice(0, NAMED_RUNS).map(({ run }) => `"${run.groupName}" (${run.id})`);
+  const more = scattered.length > NAMED_RUNS ? ` and ${scattered.length - NAMED_RUNS} more` : '';
+  if (scattered.length === 1) {
+    return (
+      `The run of ${named[0]} replayed calls that this version groups into ${scattered[0].prompts} prompts, so no prompt shows it. ` +
+      'Open it with "Go to prompt or run".'
+    );
+  }
+  return (
+    `${scattered.length} runs replayed calls that this version groups into more than one prompt each, so no prompt shows them: ` +
+    `${named.join(', ')}${more}. Open them with "Go to prompt or run".`
+  );
+}
+
 /**
  * Run and result files. Every text written passes through `redact` last, so
  * nothing a provider sent back can put a key on disk.
