@@ -175,17 +175,17 @@ export function machineSealer(): Sealer {
 
 /**
  * What the app, the terminal and `status` say about the recordings the folder came with; null when
- * there are none. `tracked`: git tracks them, so they came with the repository, and trusting them
- * is not offered.
+ * there are none. `refused`: why `trust` would not seal them (git tracks them, or git could not
+ * say), which is then said in place of how to trust them.
  */
-export function fromRepositoryNotice(count: number, tracked = false): string | null {
+export function fromRepositoryNotice(count: number, refused: string | null = null): string | null {
   if (count === 0) return null;
   const [calls, were, they, them] = count === 1 ? ['1 call', 'was', 'It is', 'it'] : [`${count} calls`, 'were', 'They are', 'them'];
   return (
     `${calls} in .depthchart/recordings ${were} not recorded on this machine: the folder came with ${them}, as from a repository. ` +
     `${they} kept in prompts of ${count === 1 ? 'its' : 'their'} own, costed as kept cases are, and left out of replays unless you include them. ` +
-    (tracked
-      ? `git tracks them in this folder, so Depth Chart will not seal ${them} as this machine's own.`
+    (refused
+      ? refused
       : `If an earlier version of Depth Chart recorded ${them} on this machine, stop Depth Chart and run \`depthchart trust\` in this folder to seal ${them} as this machine's own.`)
   );
 }

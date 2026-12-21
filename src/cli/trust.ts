@@ -1,5 +1,5 @@
 import { createStore } from '../store/store.js';
-import { recordingsTrackedByGit, TRACKED_BY_GIT } from '../store/tracked.js';
+import { trustRefusal } from '../store/tracked.js';
 import { parseTrustArgs, requireFolder } from './args.js';
 import { nothingRecorded, readFolder, runningAt } from './folder.js';
 import { helpFor } from './help.js';
@@ -36,8 +36,9 @@ export async function trustCommand(argv: string[], io: CliIo, cwd: string): Prom
     return 0;
   }
   // the version control program is found and run as Depth Chart itself is, whatever the command's own environment
-  if (await recordingsTrackedByGit(opts.dir)) {
-    io.err(TRACKED_BY_GIT);
+  const refused = await trustRefusal(opts.dir);
+  if (refused) {
+    io.err(refused);
     return 1;
   }
   const one = ids.length === 1;

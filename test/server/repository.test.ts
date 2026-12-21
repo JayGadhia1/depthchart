@@ -255,6 +255,6 @@ it.skipIf(!hasGit)('will not offer to trust recordings git tracks, and refuses t
   expect((await get('/api/state')).fromRepository).toBe(2);
   // nor does the notice offer it: it says why not
   const notice = (s.app.notes.find((note) => note.includes('not recorded on this machine')) ?? '') as string;
-  expect(notice).toContain('git tracks them in this folder');
+  expect(notice).toContain('git tracks recordings in .depthchart/recordings in this folder, so they came with the repository');
   expect(notice).not.toContain('depthchart trust');
 });

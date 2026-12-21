@@ -15,7 +15,7 @@ import type { AppState, ServerEvent } from '../shared/types.js';
 import { upgradeNotice } from '../store/legacy.js';
 import { fromRepositoryNotice, machineSealer } from '../store/seal.js';
 import { createStore, pricesFileNotice } from '../store/store.js';
-import { recordingsTrackedByGit } from '../store/tracked.js';
+import { trustRefusal } from '../store/tracked.js';
 import { VERSION } from '../version.js';
 import { handleApi, sendJson, type ApiContext } from './api.js';
 import { createBoard } from './board.js';
@@ -286,7 +286,7 @@ async function serveFolder(
   // said at once: without them the folder's planted calls would pass for this machine's
   const notes: string[] = [];
   const unsealed = grouper.fromRepository().length;
-  const fromRepository = fromRepositoryNotice(unsealed, unsealed > 0 && (await recordingsTrackedByGit(opts.dir)));
+  const fromRepository = fromRepositoryNotice(unsealed, unsealed > 0 ? await trustRefusal(opts.dir) : null);
   if (fromRepository) {
     pending.unshift({ type: 'notice', level: 'info', message: fromRepository });
     notes.push(fromRepository);

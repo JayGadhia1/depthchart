@@ -10,7 +10,7 @@ import { buildRunView } from '../replay/view.js';
 import type { AppState, ListedRun, Recording, ServerEvent } from '../shared/types.js';
 import { isValidId } from '../store/paths.js';
 import { FromRepositoryError, type Store } from '../store/store.js';
-import { recordingsTrackedByGit, TRACKED_BY_GIT } from '../store/tracked.js';
+import { trustRefusal } from '../store/tracked.js';
 import type { Board } from './board.js';
 import type { EventHub } from './events.js';
 import type { Status } from './status.js';
@@ -320,7 +320,7 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
   // The recordings the folder came with, which this machine did not seal: how many, and whether
   // they may be trusted (sealed as recorded here) at all. The user must say so, with that count.
   if (is('GET', 'trust')) {
-    const refused = (await recordingsTrackedByGit(ctx.dir)) ? TRACKED_BY_GIT : null;
+    const refused = await trustRefusal(ctx.dir);
     return sendJson(res, 200, { recordings: grouper.fromRepository().length, refused });
   }
   if (is('POST', 'trust')) {
@@ -329,7 +329,8 @@ async function route(req: IncomingMessage, res: ServerResponse, pathname: string
     if (typeof asked !== 'number' || !Number.isSafeInteger(asked) || asked < 0) {
       throw new HttpError(400, '"recordings" must be the number of recordings to trust, as GET /api/trust said it');
     }
-    if (await recordingsTrackedByGit(ctx.dir)) throw new HttpError(409, TRACKED_BY_GIT);
+    const refused = await trustRefusal(ctx.dir);
+    if (refused) throw new HttpError(409, refused);
     const ids = grouper.fromRepository();
     if (ids.length !== asked) {
       throw new HttpError(409, `${ids.length === 1 ? '1 recording is' : `${ids.length} recordings are`} not sealed now, not ${asked}: look again before trusting them.`);
