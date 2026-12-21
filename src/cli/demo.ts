@@ -107,11 +107,6 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
     io.out(helpFor('demo'));
     return 0;
   }
-  const ui = settings.uiDir === undefined ? uiDir() : { path: settings.uiDir, built: true };
-  if (!ui.built) {
-    io.err('The UI is not built. Run: pnpm build');
-    return 1;
-  }
   // Nothing the demo runs may read a real key or a provider's real address: not its server, not the
   // provider libraries, not a program it starts (the browser). Its own key is made up.
   dropProviderVariables(io.env ?? process.env);
@@ -134,6 +129,13 @@ export async function demoCommand(argv: string[], io: CliIo, cwd: string, settin
   const giveUp = async () => {
     if (made) await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   };
+  // after the folder, so that a folder the demo must refuse is a usage error whatever else is wrong
+  const ui = settings.uiDir === undefined ? uiDir() : { path: settings.uiDir, built: true };
+  if (!ui.built) {
+    io.err('The UI is not built. Run: pnpm build');
+    await giveUp();
+    return 1;
+  }
   const running = await serverAfterClose(dir, io);
   if (running) {
     io.err(alreadyRunning(running.url));

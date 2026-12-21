@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } fro
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { main, type CliIo } from '../src/cli.js';
 import { parseDemoArgs } from '../src/cli/args.js';
@@ -336,7 +336,7 @@ it('refuses every upstream flag, saying why, and connects nowhere', async () => 
   }
   expect(real.connections()).toBe(0);
   expect(parseDemoArgs([], '/x')).toEqual({ dir: null, port: null, open: true, help: false });
-  expect(parseDemoArgs(['--dir', 'here', '--port', '4729', '--no-open'], '/x')).toEqual({ dir: join('/x', 'here'), port: 4729, open: false, help: false });
+  expect(parseDemoArgs(['--dir', 'here', '--port', '4729', '--no-open'], '/x')).toEqual({ dir: resolve('/x', 'here'), port: 4729, open: false, help: false });
   expect(() => parseDemoArgs(['now'], '/x')).toThrow('Unexpected argument: now');
 });
 
