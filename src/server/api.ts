@@ -139,10 +139,13 @@ function openEventStream(req: IncomingMessage, res: ServerResponse, ctx: ApiCont
     'x-content-type-options': 'nosniff',
   });
   res.flushHeaders();
-  const send = (event: ServerEvent) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+  // Closing ends the stream before the recordings still being written are done, and each says so
+  // when it is: written after the end, it would be an 'error' nothing handles, ending the process.
+  const write = (text: string) => void (res.writableEnded || res.destroyed || res.write(text));
+  const send = (event: ServerEvent) => write(`data: ${JSON.stringify(event)}\n\n`);
   for (const event of ctx.takePendingNotices()) send(event);
   const unsubscribe = ctx.events.subscribe(send);
-  const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
+  const ping = setInterval(() => write(': ping\n\n'), PING_MS);
   ctx.streams.add(res);
   req.on('close', () => {
     clearInterval(ping);
