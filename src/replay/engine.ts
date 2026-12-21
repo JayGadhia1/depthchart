@@ -42,11 +42,13 @@ export interface Estimate {
    */
   maxRequests: number;
   cannotReplay: Array<{ callId: string; reason: string }>;
-  /**
-   * How many of the calls counted are kept cases from depthchart/cases (a repository), not this
-   * machine's own recordings, or are written out from a conversation one of them holds.
-   */
+  /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
   fromCases: number;
+  /**
+   * How many calls recorded here are written out from an earlier turn that is a kept case (no
+   * recording gives its id, as when the user kept it): the estimate costs them as kept cases.
+   */
+  fromCaseTurns: number;
   /**
    * How many of the calls counted continue a conversation kept at the provider
    * (previous_response_id, item_reference) and were written out from this folder's recordings:
@@ -458,8 +460,10 @@ interface ActiveRun {
 type Prepared =
   | {
       rec: Recording;
-      /** It is a kept case, or a turn written into it is one. */
+      /** It is a kept case, or a turn written into it is one: costed as a kept case either way. */
       kept: boolean;
+      /** A call recorded here, written out from an earlier turn that is a kept case. */
+      fromCaseTurn: boolean;
       /** For the answer's notes: what was written out from earlier calls. */
       notes: string[];
       rebuilt: boolean;
@@ -558,10 +562,10 @@ export function createEngine(deps: EngineDeps): Engine {
   async function prepare(call: StoredCall | null, conversations: () => Promise<ConversationIndex>): Promise<Prepared> {
     const rec = call?.recording;
     if (!call || !rec) return { reason: 'the recorded call could not be read' };
-    if (!continues(rec) || rec.response.status >= 400) return { rec, kept: call.kept, notes: [], rebuilt: false };
-    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall, call.kept);
+    if (!continues(rec) || rec.response.status >= 400) return { rec, kept: call.kept, fromCaseTurn: false, notes: [], rebuilt: false };
+    const rebuilt = await rebuildConversation(rec, await conversations(), deps.readCall);
     if (!rebuilt.ok) return { reason: rebuilt.reason };
-    return { rec: rebuilt.rec, kept: call.kept || rebuilt.fromKept, notes: rebuilt.notes, rebuilt: true };
+    return { rec: rebuilt.rec, kept: call.kept || rebuilt.fromKept, fromCaseTurn: !call.kept && rebuilt.fromKept, notes: rebuilt.notes, rebuilt: true };
   }
 
   const emit = (run: RunFile, done: number) =>
@@ -1027,6 +1031,7 @@ export function createEngine(deps: EngineDeps): Engine {
       /** Each call that will be sent, with the token counts it recorded. */
       const counted: Array<{ rec: Recording; recorded: Usage; kept: boolean }> = [];
       let fromCases = 0;
+      let fromCaseTurns = 0;
       let rebuilt = 0;
       const conversations = conversationsOnce();
       for (const id of chosen) {
@@ -1045,7 +1050,8 @@ export function createEngine(deps: EngineDeps): Engine {
         else if (fingerprint === null) cannotReplay.push({ callId: id, reason: 'the recorded request could not be read' });
         else {
           confirmed.set(id, fingerprint);
-          if (kept) fromCases += 1;
+          if (prepared.fromCaseTurn) fromCaseTurns += 1;
+          else if (kept) fromCases += 1;
           if (prepared.rebuilt) rebuilt += 1;
           counted.push({ rec, recorded: rec.usage ?? estimateUsage(rec.kind, rec.request.body, rec.response.body), kept });
         }
@@ -1210,6 +1216,7 @@ export function createEngine(deps: EngineDeps): Engine {
         maxRequests: Math.max(requests, Math.min(requests * MAX_ATTEMPTS, limit)),
         cannotReplay,
         fromCases,
+        fromCaseTurns,
         rebuilt,
         undercounted,
         perTarget,

@@ -183,11 +183,13 @@ export interface Estimate {
    */
   maxRequests: number;
   cannotReplay: Array<{ callId: string; reason: string }>;
-  /**
-   * How many of the calls counted are kept cases from depthchart/cases (a repository), not this
-   * machine's own recordings, or are written out from a conversation one of them holds.
-   */
+  /** How many of the calls counted are kept cases from depthchart/cases (a repository), not this machine's own recordings. */
   fromCases: number;
+  /**
+   * How many calls recorded here are written out from an earlier turn that is a kept case (no
+   * recording gives its id, as when the user kept it): the estimate costs them as kept cases.
+   */
+  fromCaseTurns: number;
   /**
    * How many of the calls counted continue a conversation kept at the provider
    * (previous_response_id, item_reference) and were written out from this folder's recordings:

@@ -103,6 +103,12 @@ function printSpendNotes(say: Say, estimate: Estimate, cap: number): void {
     const verb = estimate.fromCases === 1 ? 'comes' : 'come';
     say(`${plural(estimate.fromCases, 'call')} ${verb} from kept cases in depthchart/cases, which a repository can carry, not from recordings made on this machine.`);
   }
+  if (estimate.fromCaseTurns > 0) {
+    const [is, it] = estimate.fromCaseTurns === 1 ? ['is', 'it'] : ['are', 'them'];
+    say(
+      `${plural(estimate.fromCaseTurns, 'call')} recorded here ${is} written out from an earlier turn kept in depthchart/cases, which a repository can carry, so the most it can cost treats ${it} as a kept case.`,
+    );
+  }
   if (estimate.rebuilt > 0) {
     const [verb, them] = estimate.rebuilt === 1 ? ['continues', 'it'] : ['continue', 'them'];
     say(

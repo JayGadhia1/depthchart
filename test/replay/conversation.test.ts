@@ -29,7 +29,7 @@ async function rebuild(target: Recording, recs: Recording[]) {
   const byId = new Map(recs.map((rec) => [rec.id, rec]));
   const readCall = async (id: string): Promise<StoredCall | null> => (byId.has(id) ? { recording: byId.get(id)!, kept: false } : null);
   const summaries = recs.map((rec) => ({ id: rec.id, kind: rec.kind, status: rec.response.status }) as CallSummary);
-  return rebuildConversation(target, await indexConversations(summaries, readCall), readCall, false);
+  return rebuildConversation(target, await indexConversations(summaries, readCall), readCall);
 }
 
 describe('continues', () => {

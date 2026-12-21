@@ -1893,18 +1893,24 @@ describe('Responses conversations kept at the provider (0.3, test B I1, I2)', ()
     expect(bodiesFor('fake-edited-turn').some((body) => JSON.stringify(body).includes('A different first answer.'))).toBe(false);
   });
 
-  it('never writes a kept case into a call recorded here, and costs a kept call written out from earlier turns as a kept case (round 2, L6)', async () => {
+  it('writes a kept earlier turn into a call recorded here only when no recording has its id, and costs the call as a kept case (round 3, N1)', async () => {
     const r1 = turn('Turn one', 'resp_k1', 'First answer.');
     const r2 = turn('Turn two', 'resp_k2', 'Second answer.', { previous_response_id: 'resp_k1' });
-    // a call recorded here whose earlier turn is only a kept case, which a repository can carry
-    const local = await world([r2], { cases: [r1] });
-    const refused = await local.engine.estimate(local.groupId, [r2.id], [target('openai')]);
-    expect(refused).toMatchObject({ requests: 0, rebuilt: 0 });
-    expect(refused.cannotReplay[0].reason).toBe('it continues an earlier response (previous_response_id) that is not among this folder’s recordings');
+    // the user kept the first turn: keeping moves it from the recordings into depthchart/cases
+    const w = await world([r1, r2]);
+    await createStore(w.dir).keep(r1.id, 'support');
+    const kept = await w.engine.estimate(w.groupId, [r2.id], [target('openai')]);
+    expect(kept).toMatchObject({ requests: 1, rebuilt: 1, cannotReplay: [], fromCases: 0, fromCaseTurns: 1 });
+    // costed as a kept case: its worst case takes every byte it sends as a token
+    const asRecorded = await world([r1, r2]);
+    const local = await asRecorded.engine.estimate(asRecorded.groupId, [r2.id], [target('openai')]);
+    expect(local).toMatchObject({ fromCases: 0, fromCaseTurns: 0 });
+    // the same with a kept case from a repository: costed as a kept case all the same
+    const fromRepo = await world([r2], { cases: [r1] });
+    expect(await fromRepo.engine.estimate(fromRepo.groupId, [r2.id], [target('openai')])).toMatchObject({ requests: 1, rebuilt: 1, fromCaseTurns: 1 });
     // a kept call: its earlier turns may come from anywhere, and it is costed as the kept case it is
-    const kept = await world([r1], { cases: [r2] });
-    const estimate = await kept.engine.estimate(kept.groupId, [r2.id], [target('openai')]);
-    expect(estimate).toMatchObject({ cannotReplay: [], fromCases: 1, rebuilt: 1 });
+    const keptCall = await world([r1], { cases: [r2] });
+    expect(await keptCall.engine.estimate(keptCall.groupId, [r2.id], [target('openai')])).toMatchObject({ cannotReplay: [], fromCases: 1, fromCaseTurns: 0, rebuilt: 1 });
   });
 
   it('never lets a kept case shadow an earlier turn recorded here, even one claiming the same response id more recently (round 2, L6)', async () => {
@@ -1913,7 +1919,7 @@ describe('Responses conversations kept at the provider (0.3, test B I1, I2)', ()
     const r2 = turn('Follow-up question.', 'resp_two', 'Answer two.', { previous_response_id: 'resp_real' });
     const w = await world([r1, r2], { cases: [evil] });
     const { estimate } = await replay(w, [target('openai', 'fake-shadow')], [r2.id]);
-    expect(estimate).toMatchObject({ cannotReplay: [], fromCases: 0, rebuilt: 1 });
+    expect(estimate).toMatchObject({ cannotReplay: [], fromCases: 0, fromCaseTurns: 0, rebuilt: 1 });
     const sent = bodiesFor('fake-shadow');
     expect(sent).toHaveLength(1);
     expect(JSON.stringify(sent[0].input)).toContain('My real first question.');

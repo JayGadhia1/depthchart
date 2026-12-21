@@ -26,7 +26,7 @@ export function continues(rec: Recording): boolean {
 interface Entry {
   callId: string;
   recordedAt: string;
-  /** A kept case, a file a repository can carry: never an earlier turn of a call recorded here. */
+  /** A kept case, a file a repository can carry: used only where no recording gives the same id. */
   kept: boolean;
 }
 
@@ -62,14 +62,15 @@ export async function indexConversations(calls: CallSummary[], readCall: (id: st
 
 /**
  * The newest call that gave this id at or before `before`, other than `self`: a conversation's
- * turns come in order. A call recorded here (`keptAllowed` false) takes its earlier turns from
- * this folder's recordings only, so a kept case a repository carries can neither supply one nor
- * hide one behind the same id. A kept call may take them from either, a recording first.
+ * turns come in order. A recording made here always wins, so a kept case a repository carries can
+ * never hide one behind the same id. A kept case is taken only when no recording gives the id (as
+ * when the user kept that turn: keeping moves it out of the recordings), and the call is then
+ * costed as a kept case.
  */
-function latestBefore(entries: Entry[] | undefined, before: string, self: string, keptAllowed: boolean): Entry | undefined {
+function latestBefore(entries: Entry[] | undefined, before: string, self: string): Entry | undefined {
   let found: Entry | undefined;
   for (const entry of entries ?? []) {
-    if (entry.callId === self || entry.recordedAt > before || (entry.kept && !keptAllowed)) continue;
+    if (entry.callId === self || entry.recordedAt > before) continue;
     const better = !found || (found.kept && !entry.kept) || (found.kept === entry.kept && entry.recordedAt > found.recordedAt);
     if (better) found = entry;
   }
@@ -121,8 +122,6 @@ export async function rebuildConversation(
   rec: Recording,
   index: ConversationIndex,
   readCall: (id: string) => Promise<StoredCall | null>,
-  /** The call is itself a kept case; one recorded here takes its earlier turns from recordings only. */
-  kept: boolean,
 ): Promise<Rebuilt> {
   const turns = { count: 0, items: 0, reasoning: false, fromKept: false };
   /** Each earlier call read once, however many times it is referred to. */
@@ -140,7 +139,7 @@ export async function rebuildConversation(
     if (previous != null) {
       const missing = 'it continues an earlier response (previous_response_id) that is not among this folder’s recordings';
       if (!isString(previous)) return missing;
-      const entry = latestBefore(index.byResponse.get(previous), call.recordedAt, call.id, kept);
+      const entry = latestBefore(index.byResponse.get(previous), call.recordedAt, call.id);
       if (!entry) return missing;
       if (seen.has(entry.callId) || depth >= MAX_TURNS) return `the conversation it continues has more than ${MAX_TURNS} turns, or loops back on itself`;
       const earlier = await readOnce(entry.callId);
@@ -167,7 +166,7 @@ export async function rebuildConversation(
       }
       const id = (item as Record<string, unknown>).id;
       const missing = 'it refers to items stored at the provider (item_reference) that are not among this folder’s recordings';
-      const entry = isString(id) ? latestBefore(index.byItem.get(id), call.recordedAt, call.id, kept) : undefined;
+      const entry = isString(id) ? latestBefore(index.byItem.get(id), call.recordedAt, call.id) : undefined;
       const earlier = entry ? await readOnce(entry.callId) : null;
       const answer = earlier?.recording.response.body;
       const found = isObject(answer) && Array.isArray(answer.output) ? answer.output.find((out) => isObject(out) && out.id === id) : undefined;
