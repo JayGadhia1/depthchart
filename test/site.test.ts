@@ -1,8 +1,8 @@
 // The landing page in site/: a static page that must open from the file system or any
-// static host, load nothing from another origin, run no inline script or style, say
-// nothing about a real model, and link out only to the repository. Also its 404 page,
-// robots.txt, the docs pages made from docs/*.md, the sitemap, and how site/Dockerfile and
-// site/Caddyfile serve them.
+// static host, load nothing from another origin, run no inline script or style, name a real
+// model only in the words for the real run's screenshots, and link out only to the repository.
+// Also its 404 page, robots.txt, the docs pages made from docs/*.md, the sitemap, and how
+// site/Dockerfile and site/Caddyfile serve them.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -65,9 +65,16 @@ function imagesWithoutText(html: string): string[] {
   });
 }
 
-/** A real model's name, as a whole word or the start of one: the page shows only the demo's fake models. */
+/** A real model's name, as a whole word or the start of one: the page's own figures show only the demo's fake models. */
 const REAL_MODEL = /\b(?:gpt|claude|gemini|llama|mistral|o1|o3|o4)/gi;
 const realModelNames = (text: string) => text.match(REAL_MODEL) ?? [];
+/**
+ * The page without the words for the real run's screenshot: the product shot's figure (its alt
+ * text and caption) and the link preview's description of its image. Those show a real run, so
+ * they may name its models; nothing else may, least of all beside the demo's made-up figures.
+ */
+const withoutRealRun = (html: string) =>
+  html.replace(/<figure class="product">[\s\S]*?<\/figure>/, '').replace(/<meta property="og:image:alt"[^>]*>/, '');
 
 /** Every href on a link, in order. */
 const links = (html: string) => tagsOf(html).filter((tag) => /^<a\b/i.test(tag)).flatMap((tag) => attrs(tag, 'href'));
@@ -189,8 +196,11 @@ describe('site/index.html', () => {
     expect(read('assets/favicon.svg')).toBe(readFileSync(new URL('../ui/public/favicon.svg', import.meta.url), 'utf8'));
   });
 
-  it('names no real model anywhere in the page', () => {
-    expect(realModelNames(html)).toEqual([]);
+  it('names a real model only in the words for the real run\'s screenshots, which say it is one', () => {
+    expect(realModelNames(withoutRealRun(html))).toEqual([]);
+    const figure = /<figure class="product">[\s\S]*?<\/figure>/.exec(html)![0];
+    expect(figure).toMatch(/<figcaption>A real run on 20 December 2026: /);
+    expect(withoutRealRun(html)).not.toMatch(/og:image:alt|<figure class="product">/);
   });
 
   it('has no placeholder left, marked or in a comment, and no link to nowhere but the logo', () => {
@@ -677,7 +687,7 @@ describe('the hosting: site/Dockerfile, site/Caddyfile and .dockerignore', () =>
     ].sort();
     expect(served()).toEqual(want);
     expect(docs.length).toBeGreaterThan(5);
-    for (const never of ['README.md', 'Dockerfile', 'Caddyfile', 'assets/prompt-models.jpg', 'assets/all-prompts.jpg']) expect(served()).not.toContain(never);
+    for (const never of ['README.md', 'Dockerfile', 'Caddyfile']) expect(served()).not.toContain(never);
   });
 
   it('sends a content security policy that allows exactly what the pages do, with no admin API, listing or access log', () => {
