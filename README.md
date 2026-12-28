@@ -147,8 +147,6 @@ The look is in [docs/brand.md](docs/brand.md). The landing page is in `site/`; [
 
 Never paste an API key into an issue or a discussion, and paste only prompts or recordings you are free to share. Depth Chart never needs your key to debug.
 
-A paid add-on for teams is planned; say what you would want from it: https://github.com/JayGadhia1/depthchart/discussions/1
-
 ## Licence
 
 MIT. The browser UI bundles React and the Inter and JetBrains Mono fonts; their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

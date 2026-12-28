@@ -11,8 +11,6 @@ const REPO = 'https://github.com/JayGadhia1/depthchart';
 const QUESTIONS = `${REPO}/discussions/categories/q-a`;
 const ADVISORY = `${REPO}/security/advisories/new`;
 const CHOOSE = `${REPO}/issues/new/choose`;
-/** The discussion that asks what a paid add-on for teams should do. */
-const TEAMS = `${REPO}/discussions/1`;
 /** What to do while GitHub's private vulnerability reporting is off. */
 const FALLBACK =
   'Or email jay@depthchart.dev, for instance if there is no Report a vulnerability button.';
@@ -35,11 +33,6 @@ describe('the README', () => {
     expect(text).toContain(
       "The command sends nothing itself. It opens GitHub's form in your browser, so GitHub sees what the address holds (the version and, for a bug, the OS and Node version); nothing is posted until you submit it.",
     );
-  });
-
-  it('asks what a paid add-on for teams should do, with the discussion for it', () => {
-    expect(readme).toContain(`A paid add-on for teams is planned; say what you would want from it: ${TEAMS}`);
-    expect(readme).not.toContain('<DISCUSSION_URL>');
   });
 
   it('lists the feedback command with the others', () => {
