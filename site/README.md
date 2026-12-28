@@ -20,12 +20,11 @@ The open items of the draft page, as the owner decided them on 17 December 2026.
 | GitHub | "GitHub" in the header and in the footer. | `https://github.com/JayGadhia1/depthchart` |
 | Docs | "Docs" in the header and in the footer, and both "Read the docs" buttons; "Docs" in the 404 page's header. | `/docs`, the docs on this site (see [Docs](#docs)). Until 21 December 2026 it was the README on GitHub. |
 | Changelog | "Changelog" in the footer. | `https://github.com/JayGadhia1/depthchart/blob/main/CHANGELOG.md` |
-| Price | The line under "Free on your machine." | "Everything on this page is free and stays that way. A paid add-on for sharing runs with a team is planned.", then "Say what you'd want from it", underlined since it sits in a sentence. |
-| The add-on's discussion | "Say what you'd want from it", in the price line. | `https://github.com/JayGadhia1/depthchart/discussions/1`, which asks what a paid add-on for teams should do. |
+| Price | The line under "Free on your machine." | "Everything on this page is free and stays that way." |
 | Feedback | "Feedback" in the footer, after "GitHub". | `https://github.com/JayGadhia1/depthchart/issues/new/choose`: the issue forms (a bug, a feature, a model or provider), with questions sent to Discussions and security reports to a private advisory. |
 | Licence | The right of the footer. | "MIT licence", linked to `https://github.com/JayGadhia1/depthchart/blob/main/LICENSE` |
 
-Still by hand: the version in the footer ("Depth Chart 0.3.1") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`. The docs pages take theirs from `package.json`: run `pnpm site:docs` after the version changes.
+Still by hand: the version in the footer ("Depth Chart 0.3.2") is written in the page, so it needs changing with each release. `test/site.test.ts` fails until it, and this line, match the version in `package.json`. The docs pages take theirs from `package.json`: run `pnpm site:docs` after the version changes.
 
 The link preview is `<meta>` tags in the head (`og:*` and `twitter:*`). They load nothing from the page's side; a crawler fetches `og:image`, which is `assets/og.png` at the page's own address, `https://depthchart.dev`. If the page moves to another domain, change every absolute address in those tags.
 

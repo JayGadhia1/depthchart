@@ -91,8 +91,6 @@ const CHANGELOG = `${REPO}/blob/main/CHANGELOG.md`;
 const LICENCE = `${REPO}/blob/main/LICENSE`;
 /** The issue forms' chooser. */
 const FEEDBACK = `${REPO}/issues/new/choose`;
-/** The discussion that asks what a paid add-on for teams should do. */
-const TEAMS = `${REPO}/discussions/1`;
 /** Where a link may go out to: the repository, or the package on npm. */
 const allowedOut = (href: string) => /^https:\/\/(?:github\.com\/JayGadhia1\/depthchart|www\.npmjs\.com\/package\/depthchart)(?:[/#?]|$)/.test(href);
 
@@ -223,11 +221,11 @@ describe('site/index.html', () => {
     expect(hero.slice(afterInstall)).toMatch(/^<\/div>\s*<p class="under">Then try it without a key or an app: <span class="mono">depthchart demo<\/span><\/p>/);
   });
 
-  it('links out only to the repository: GitHub, the changelog, the licence, the issue forms and the add-on discussion', () => {
+  it('links out only to the repository: GitHub, the changelog, the licence and the issue forms', () => {
     const out = outbound(html);
-    expect(out).toHaveLength(6);
+    expect(out).toHaveLength(5);
     for (const href of out) expect(allowedOut(href), href).toBe(true);
-    expect([...new Set(out)].sort()).toEqual([REPO, CHANGELOG, LICENCE, FEEDBACK, TEAMS].sort());
+    expect([...new Set(out)].sort()).toEqual([REPO, CHANGELOG, LICENCE, FEEDBACK].sort());
     expect(linkTexts(html, REPO)).toEqual(['GitHub', 'GitHub']);
   });
 
@@ -236,18 +234,10 @@ describe('site/index.html', () => {
     expect(linkTexts(html, CHANGELOG)).toEqual(['Changelog']);
     expect(linkTexts(html, LICENCE)).toEqual(['MIT licence']);
     expect(linkTexts(html, FEEDBACK)).toEqual(['Feedback']);
-    expect(linkTexts(html, TEAMS)).toEqual(["Say what you'd want from it"]);
   });
 
-  it('keeps the decided price line, and asks what the paid add-on should do', () => {
-    expect(html).toContain(
-      `<p>Everything on this page is free and stays that way. A paid add-on for sharing runs with a team is planned. <a href="${TEAMS}">Say what you'd want from it</a>.</p>`,
-    );
-  });
-
-  it('marks the link in the price line as a link, not by colour alone', () => {
-    const css = read('styles.css');
-    expect(css).toMatch(/\.price p a \{[^}]*text-decoration: underline;/);
+  it('keeps the decided price line', () => {
+    expect(html).toContain('<p>Everything on this page is free and stays that way.</p>');
   });
 
   it('names the version being released in the footer, as package.json has it', () => {

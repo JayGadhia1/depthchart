@@ -11,8 +11,6 @@ const REPO = 'https://github.com/JayGadhia1/depthchart';
 const QUESTIONS = `${REPO}/discussions/categories/q-a`;
 const ADVISORY = `${REPO}/security/advisories/new`;
 const CHOOSE = `${REPO}/issues/new/choose`;
-/** The discussion that asks what a paid add-on for teams should do. */
-const TEAMS = `${REPO}/discussions/1`;
 /** What to do while GitHub's private vulnerability reporting is off. */
 const FALLBACK =
   'Or email jay@depthchart.dev, for instance if there is no Report a vulnerability button.';
@@ -37,11 +35,6 @@ describe('the README', () => {
     );
   });
 
-  it('asks what a paid add-on for teams should do, with the discussion for it', () => {
-    expect(readme).toContain(`A paid add-on for teams is planned; say what you would want from it: ${TEAMS}`);
-    expect(readme).not.toContain('<DISCUSSION_URL>');
-  });
-
   it('lists the feedback command with the others', () => {
     expect(section('Command line')).toContain('`depthchart feedback [--bug \\| --idea \\| --model]`');
   });
@@ -49,11 +42,11 @@ describe('the README', () => {
   it('never tells people to run npx inside a project, where a cloned repository’s node_modules would answer', () => {
     const install = section('Install');
     expect(install).not.toMatch(/write `npx depthchart-cli` where/);
-    expect(install).toContain('cd ~ && npx depthchart-cli@0.3.1 --dir /path/to/your/project');
+    expect(install).toContain('cd ~ && npx depthchart-cli@0.3.2 --dir /path/to/your/project');
     expect(install).toContain('Never run `npx depthchart-cli` inside a repository you do not trust.');
     // nowhere else either
     for (const doc of ['README.md', 'docs/guide.md', 'docs/cli.md', 'docs/windows.md', 'docs/limits.md']) {
-      expect(read(doc).match(/npx depthchart-cli(?!@0\.3\.1 --dir)(?!` inside a repository)/g), doc).toBeNull();
+      expect(read(doc).match(/npx depthchart-cli(?!@0\.3\.2 --dir)(?!` inside a repository)/g), doc).toBeNull();
     }
   });
 

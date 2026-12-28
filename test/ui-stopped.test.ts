@@ -23,7 +23,7 @@ const state: AppState = {
   calls: 19,
   fromRepository: 0,
   bytes: 1000,
-  version: '0.3.1',
+  version: '0.3.2',
   demo: true,
 };
 
