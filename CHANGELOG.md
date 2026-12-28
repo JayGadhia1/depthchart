@@ -2,6 +2,10 @@
 
 Every change a user of Depth Chart can notice is written down here. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version headings are plain: there is no public release page to link them to yet.
 
+## 0.3.2 - 2026-12-28
+
+Documentation only: wording in the README and on the website. The program is the same as 0.3.1.
+
 ## 0.3.1 - 2026-12-21
 
 Try the whole flow in one command, with no key and no app: `depthchart demo`. And the docs are on the website, at https://depthchart.dev/docs.
